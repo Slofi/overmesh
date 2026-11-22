@@ -13782,6 +13782,17 @@ if (targetEl) {
     _mcRouteRefresh();
   }
 
+  // Store a contact the route API returned and repaint what shows its path:
+  // map markers, the Nodes list, and the DM path bar.
+  function _mcApplyRouteContact(radioId, contact) {
+    if (!mcContacts[radioId]) mcContacts[radioId] = {};
+    const prev = mcContacts[radioId][contact.id] || {};
+    mcContacts[radioId][contact.id] = Object.assign({}, prev, contact);
+    renderMcMapMarkers();
+    if (currentTab === 'nodes') renderLive();
+    if (mcChatTab.startsWith('dm:')) _updateMcInput();
+  }
+
   async function saveMcRouteEditor(clear = false) {
     if (!_mcRouteEditor) return;
     const state = _mcRouteEditor;
@@ -13798,16 +13809,12 @@ if (targetEl) {
       const data = await r.json();
       if (!r.ok || data.error) throw new Error(data.error || `HTTP ${r.status}`);
       const contact = data.contact;
-      if (!mcContacts[state.radioId]) mcContacts[state.radioId] = {};
-      const prev = mcContacts[state.radioId][contact.id] || {};
-      mcContacts[state.radioId][contact.id] = Object.assign({}, prev, contact);
+      _mcApplyRouteContact(state.radioId, contact);
       state.contactId = contact.id;
       state.selected = clear ? [] : _mcStoredRouteHopPrefixes(contact);
       state.pathHashMode = _mcPreferredPathHashMode(state.radioId, contact);
       state.statusMessage = clear ? 'Stored path cleared.' : 'Stored route updated.';
       state.statusKind = 'success';
-      renderMcMapMarkers();
-      if (currentTab === 'nodes') renderLive();
       _mcRouteRefresh();
     } catch(e) {
       state.statusMessage = e.message || 'Request failed.';
@@ -14126,6 +14133,49 @@ if (targetEl) {
     });
   }
 
+  // DM path bar (S517): the stored route to this contact ("1 hop · c2aa"), with
+  // Edit (opens the same route editor pop-up as the Nodes tab) and Clear path
+  // (clears the stored path, so the next DM floods). Shown for any known contact,
+  // so a flood-only contact can get a path too. Unknown contact or no radio = no
+  // bar: there is nothing to edit.
+  function _mcDmPathBarHtml(pre, contact, radioId, connected) {
+    if (!contact || !radioId) return '';
+    const hops   = contact.out_path_len ?? -1;
+    const stored = hops >= 0;
+    const path   = stored ? (contact.out_path || '') : '';
+    const label  = stored ? mcPathHopLabel(hops) : 'No stored path (flood)';
+    const off    = connected ? '' : ' disabled style="opacity:0.35;cursor:default"';
+    const editTitle  = connected ? 'Edit the stored path' : 'MC radio disconnected';
+    const clearTitle = connected ? 'Clear the stored path: the next message floods' : 'MC radio disconnected';
+    const editBtn  = `<button class="act-btn" title="${editTitle}"${off} onclick="openMcRouteEditor('${jsSafe(pre)}','${jsSafe(radioId)}')">Edit</button>`;
+    const clearBtn = stored
+      ? `<button class="act-btn" title="${clearTitle}"${off} onclick="clearMcDmPath('${jsSafe(pre)}','${jsSafe(radioId)}')">Clear path</button>`
+      : '';
+    return `<span style="color:${stored ? 'var(--mc-color)' : 'var(--muted)'};white-space:nowrap">${escHtml(label)}</span>`
+      + (path ? `<span style="font-size:10px;opacity:0.7;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">· ${escHtml(path)}</span>` : '')
+      + `<span style="margin-left:auto;display:flex;gap:6px;flex-shrink:0">${editBtn}${clearBtn}</span>`;
+  }
+
+  function clearMcDmPath(contactId, radioId) {
+    const contact = mcContacts[radioId]?.[contactId];
+    const name = contact?.long_name || mcDmContacts[contactId] || contactId;
+    document.getElementById('confirm-ok').textContent = 'Clear path';
+    showConfirm(`Clear the stored path to <b>${escHtml(name)}</b>?<br><span style="font-size:12px;color:var(--muted)">The next message floods, and a new path is stored when one comes back.</span>`, async () => {
+      try {
+        const r = await fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/contacts/${encodeURIComponent(contactId)}/route`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({clear: true, hops: []}),
+        });
+        const data = await r.json();
+        if (!r.ok || data.error) throw new Error(data.error || `HTTP ${r.status}`);
+        _mcApplyRouteContact(radioId, data.contact);
+      } catch (e) {
+        showAlert(`Clearing the path failed: ${e.message || e}`);
+      }
+    });
+  }
+
   function _updateMcInput() {
     const input   = document.getElementById('mc-chat-input');
     const pathBar = document.getElementById('mc-dm-path-bar');
@@ -14140,15 +14190,9 @@ if (targetEl) {
       input.placeholder = `DM to ${name}…`;
       if (pathBar) {
         const c    = activeMcRadioId ? (mcContacts[activeMcRadioId] || {})[pre] : null;
-        const hops = c?.out_path_len ?? -1;
-        const path = c?.out_path || '';
-        if (hops >= 0 || hops === 255) {
-          const hopLabel = mcPathHopLabel(hops);
-          pathBar.innerHTML = `<span style="color:var(--mc-color)">${escHtml(hopLabel)}</span>${path ? ` · <span style="font-size:10px;opacity:0.7">${escHtml(path)}</span>` : ''}`;
-          pathBar.style.display = 'block';
-        } else {
-          pathBar.style.display = 'none';
-        }
+        const html = _mcDmPathBarHtml(pre, c, activeMcRadioId, mcLastStatus[activeMcRadioId]?.status === 'connected');
+        pathBar.innerHTML = html;
+        pathBar.style.display = html ? 'flex' : 'none';
       }
     }
     _mcUpdateByteCount();

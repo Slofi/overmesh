@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.11.22.2
+
+### Fixed
+
+- **The DM path row shows a newly learned path at once.** After Clear path, the next DM floods, and when it is acknowledged the radio stores the route it came back on. That new path now appears in the DM's path row as soon as the radio reports it, instead of the row showing "No stored path (flood)" until you switched tabs.
+
 ## 2026.11.22.1
 
 ### Added

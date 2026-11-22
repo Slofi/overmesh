@@ -9,7 +9,9 @@
 //    while the radio is disconnected;
 //  - an unknown contact or no radio = no bar;
 //  - Clear path posts clear:true to the same route API the editor uses, and the
-//    editor's save repaints the DM bar through the same merge.
+//    editor's save repaints the DM bar through the same merge;
+//  - a path the radio learns later (ACK -> PATH_UPDATE -> mc_node push) shows
+//    in the open DM row at once.
 const fs = require('fs');
 const path = require('path');
 const REPO = path.join(__dirname, '..');
@@ -91,5 +93,22 @@ const tpl = fs.readFileSync(path.join(REPO, 'templates/index.html'), 'utf8');
 assert(/id="mc-dm-path-bar" style="display:none;align-items:center/.test(tpl), 'the bar centres its buttons');
 const run = fs.readFileSync(path.join(REPO, 'tests/run.sh'), 'utf8');
 assert(run.includes('node tests/test_mc_dm_path_bar.js'), 'registered in tests/run.sh');
+
+// 7. a path learned from an ACK (PATH_UPDATE -> mc_node push) repaints the open DM row
+const shows = (g) => new Function('currentTab', 'chatNetwork', 'activeMcRadioId', 'mcChatTab',
+  extract('_mcDmBarShowsContact') + '\nreturn _mcDmBarShowsContact;')(g.tab, g.net, g.radio, g.mcTab);
+const open = {tab: 'chat', net: 'mc', radio: 'r1', mcTab: 'dm:aabbccddeeff'};
+assert(shows(open)('r1', 'aabbccddeeff') === true, 'open DM of this contact = repaint');
+assert(shows(open)('r1', '112233445566') === false, 'another contact = no repaint');
+assert(shows(open)('r2', 'aabbccddeeff') === false, 'same contact on another radio = no repaint');
+assert(shows({...open, tab: 'nodes'})('r1', 'aabbccddeeff') === false, 'not on the chat tab = no repaint');
+assert(shows({...open, net: 'mt'})('r1', 'aabbccddeeff') === false, 'MT chat showing = no repaint');
+assert(shows({...open, mcTab: 'chan:0'})('r1', 'aabbccddeeff') === false, 'a channel tab = no repaint');
+const hStart = src.indexOf("if (data.type === 'mc_node') {");
+const hEnd = src.indexOf("if (data.type === 'mc_coords_updated')", hStart);
+assert(hStart > 0 && hEnd > hStart, 'mc_node handler found');
+const handler = src.slice(hStart, hEnd);
+assert(handler.includes('if (_mcDmBarShowsContact(data.radio_id, data.id)) _updateMcInput();'), 'mc_node push repaints the open DM row');
+assert(handler.indexOf('mcContacts[data.radio_id][data.id] = _merged;') < handler.indexOf('_mcDmBarShowsContact('), 'repaint comes after the contact is stored');
 
 console.log('test_mc_dm_path_bar: all checks passed');

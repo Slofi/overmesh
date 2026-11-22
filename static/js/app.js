@@ -12811,6 +12811,10 @@ if (targetEl) {
       }
       if (currentTab === 'nodes') renderLive();
       renderMcMapMarkers();
+      // The open DM's path row shows this contact's stored path: a path learned
+      // from an ACK (PATH_UPDATE) must appear there at once, not on the next tab
+      // switch (S517).
+      if (_mcDmBarShowsContact(data.radio_id, data.id)) _updateMcInput();
       // MC Sense panel updates
       if (_senseNet === 'mc' && document.getElementById('sense-panel')?.style.display !== 'none') {
         renderMcSensePanel();
@@ -14174,6 +14178,12 @@ if (targetEl) {
         showAlert(`Clearing the path failed: ${e.message || e}`);
       }
     });
+  }
+
+  // True when the DM path row on screen belongs to this contact on this radio.
+  function _mcDmBarShowsContact(radioId, contactId) {
+    return currentTab === 'chat' && chatNetwork === 'mc'
+      && radioId === activeMcRadioId && mcChatTab === `dm:${contactId}`;
   }
 
   function _updateMcInput() {

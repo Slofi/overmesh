@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.11.22.1
+
+### Added
+
+- **Edit and Clear path in a MeshCore DM.** The row above the DM input that shows the stored path ("1 hop · c2aa") now has two buttons on the right. **Edit** opens the same route editor as the Nodes tab, map picker included, and the row shows the new path as soon as you save. **Clear path** asks first, then clears the stored path, so the next message floods and a new path is stored when one comes back. A contact with no stored path shows "No stored path (flood)" with Edit, so a path can be set from the DM too. Both buttons are off while the radio is disconnected.
+
 ## 2026.11.19.1
 
 ### Fixed

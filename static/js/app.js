@@ -12400,8 +12400,15 @@
   })(); // {text, ts, points} — MC activity log, persisted across refresh
   let _mcChatRouteByKey = {};
   let mcMessages = (() => {
-    try { const s = JSON.parse(localStorage.getItem('mcMessages') || '[]'); return Array.isArray(s) ? s.slice(-500) : []; }
-    catch(e) { return []; }
+    try {
+      const s = JSON.parse(localStorage.getItem('mcMessages') || '[]');
+      const rows = Array.isArray(s) ? s.slice(-500) : [];
+      // S529: before the bot reply was pushed as its stored mc_message, this
+      // client made its own 'system'/'bot' chat row (browser ts, no id) next to
+      // the archive's row. Those twins are not server truth: drop them on load
+      // so an old localStorage copy cannot show twice beside the stored row.
+      return rows.filter(m => !(m && m.subtype === 'system' && m.from_id === 'bot'));
+    } catch(e) { return []; }
   })();
   const _omLogShareImporting = new Set();
   let _omLogShareImported = (() => {
@@ -14697,6 +14704,27 @@
     }, 0);
   }
 
+  // S529: which stored rows belong to a tab. Bot replies are ordinary stored
+  // channel/dm rows now; the old client-made 'system'/'bot' rows are neither
+  // loaded nor matched here, so they cannot appear beside their stored twin.
+  function _mcMessagesForChatTab(msgs, tab) {
+    if (tab.startsWith('chan:')) {
+      const idx = parseInt(tab.slice(5));
+      return msgs.filter(m =>
+        (m.subtype === 'channel' && (m.channel ?? 0) === idx)
+        || (m.subtype === 'system' && m.from_id !== 'bot')
+      );
+    }
+    if (tab.startsWith('dm:')) {
+      const pre = tab.slice(3);
+      return msgs.filter(m =>
+        (m.subtype === 'dm' && (m.from_id === pre || m.to_id === pre || (m.sent && m.to_id === pre)))
+        || (m.subtype === 'system' && m.from_id !== 'bot')
+      );
+    }
+    return msgs.filter(m => m.subtype !== 'system');
+  }
+
   // -- MC chat tab rendering --
   function renderMcMessages() {
     const container = document.getElementById('mc-chat-messages');
@@ -14707,23 +14735,7 @@
     _updateMcInput();
     let msgs = mcMessages.filter(m => !activeMcRadioId || m.radio_id === activeMcRadioId);
     // Filter by active tab
-    if (mcChatTab.startsWith('chan:')) {
-      const idx = parseInt(mcChatTab.slice(5));
-      msgs = msgs.filter(m =>
-        (m.subtype === 'channel' && (m.channel ?? 0) === idx)
-        || (m.subtype === 'system' && m.from_id !== 'bot')
-        || (m.from_id === 'bot' && !m.to_id && (m.channel ?? 0) === idx)
-      );
-    } else if (mcChatTab.startsWith('dm:')) {
-      const pre = mcChatTab.slice(3);
-      msgs = msgs.filter(m =>
-        (m.subtype === 'dm' && (m.from_id === pre || m.to_id === pre || (m.sent && m.to_id === pre)))
-        || (m.subtype === 'system' && m.from_id !== 'bot')
-        || (m.from_id === 'bot' && m.to_id === pre)
-      );
-    } else {
-      msgs = msgs.filter(m => m.subtype !== 'system');
-    }
+    msgs = _mcMessagesForChatTab(msgs, mcChatTab);
     if (!msgs.length) {
       container.innerHTML = '<div class="chat-empty">No messages yet</div>';
       _chatScrollApply(container, _scrollKey);
@@ -14762,15 +14774,18 @@
       }
       // Jump targets for Alerts -> Chat: the exact row, not merely the newest.
       const rowMeta = `data-msg-ts="${escHtml(String(m.ts || ''))}" data-from-id="${escHtml(String(m.from_id || ''))}"`;
-      if (m.subtype === 'system') {
-        if (m.from_id === 'bot') {
-          const radioLabel = mcLastStatus[m.radio_id]?.name || m.radio_id || '';
-          return `<div class="chat-msg sent" style="align-items:flex-end" ${rowMeta}>
-            <div class="msg-meta"><span class="mc-msg-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa;border-color:rgba(167,139,250,0.4)">Bot</span>${escHtml(radioLabel)} → ${escHtml(m.to_name || '?')} · ${ts}${logBtn}</div>
-            <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${escHtml(m.text)}</div>
-          </div>`;
-        }
+      if (m.subtype === 'system' && m.from_id !== 'bot') {
         return `<div ${rowMeta} style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${escHtml(m.text)} <span style="opacity:0.6">${ts}</span></div>`;
+      }
+      // A bot reply is a normal stored channel/dm row now (from_id 'bot',
+      // sent, id), so label it Bot instead of falling into the "Me" branch.
+      if (m.from_id === 'bot') {
+        const radioLabel = mcLastStatus[m.radio_id]?.name || m.radio_name || m.radio_id || '';
+        const target = m.to_name || m.to_id || (m.subtype === 'dm' ? '?' : `CH${m.channel ?? 0}`);
+        return `<div class="chat-msg sent" style="align-items:flex-end" ${rowMeta}>
+          <div class="msg-meta"><span class="mc-msg-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa;border-color:rgba(167,139,250,0.4)">Bot</span>${escHtml(radioLabel)} → ${escHtml(target)} · ${ts}${logBtn}</div>
+          <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${escHtml(m.text)}</div>
+        </div>`;
       }
       const sent = m.sent || m.from_id === 'me';
       if (sent) {
@@ -19956,16 +19971,9 @@
     if (_mcSenseLogEntries.length > 200) _mcSenseLogEntries.pop();
     try { localStorage.setItem('mcSenseLog', JSON.stringify(_mcSenseLogEntries.slice(0, 100))); } catch(e) {}
     renderMcSenseLog();
-    mcMessages.push({
-      network: 'mc', subtype: 'system', from_id: 'bot',
-      radio_id: data.radio_id, channel: data.channel ?? 0,
-      to_id: data.to_id || null,
-      to_name: data.to_name || '?', cmd: data.cmd || '',
-      text: text,
-      ts: Math.floor(Date.now() / 1000), sent: true,
-    });
-    _saveMcMessages();
-    renderMcMessages();
+    // S529: this event feeds the Sense/activity log only. The chat row is the
+    // stored mc_message the server pushes alongside it, so making a second row
+    // here (browser ts, no id) was what doubled every bot reply.
   }
 
   function _mcAddPingLogEntry(data, contact, pathResult) {

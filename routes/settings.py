@@ -244,7 +244,10 @@ def _update_append(line):
 
 
 def _git_info(fetch=False):
-    if not os.path.isdir(os.path.join(BASE_DIR, ".git")):
+    # A linked worktree has a .git FILE (gitdir: ...), not a directory. The gate
+    # runs in one, and refusing it made every update-status test report
+    # "not a Git checkout".
+    if not os.path.exists(os.path.join(BASE_DIR, ".git")):
         return {"managed": False, "error": "This install is not a Git checkout."}
 
     info = {"managed": True}

@@ -1056,7 +1056,9 @@ def store_mc_bot_reply(config_id, text, chan_idx, dest_pre=None, to_name=None):
         msg["to_id"] = dest_pre
         msg["to_name"] = to_name
     try:
-        save_mc_message(msg)
+        stored_id = save_mc_message(msg)
+        if stored_id and not msg.get("id"):
+            msg["id"] = stored_id
     except Exception as e:
         log.warning(f"[MCBot:{config_id}] could not store bot reply: {e}")
     return msg
@@ -1064,7 +1066,15 @@ def store_mc_bot_reply(config_id, text, chan_idx, dest_pre=None, to_name=None):
 
 def send_and_record_mc_bot_response(config_id, text, chan_idx, dest_pre=None, to_name=None, cmd=""):
     if send_mc_bot_response(config_id, text, chan_idx, dest_pre, reply_delay=True):
-        store_mc_bot_reply(config_id, text, chan_idx, dest_pre, to_name)
+        stored = store_mc_bot_reply(config_id, text, chan_idx, dest_pre, to_name)
+        # S529: the archive row is the one truth. Push it exactly as a normal
+        # sent message, id included, so a live browser stores it under the same
+        # key as a later archive fetch instead of adding a second, client-made
+        # bot row. The activity-log event below carries no chat row.
+        if stored.get("id"):
+            push_to_sse(stored)
+        else:
+            log.warning(f"[MCBot:{config_id}] bot reply has no stored id; chat will show it only after a successful archive write")
         push_to_sse({
             "type": "mc_bot_reply",
             "radio_id": config_id,

@@ -201,7 +201,7 @@ class McBotReplyDelayTests(unittest.TestCase):
             mock.patch.object(bot, "_mc_bot_reply_wait", side_effect=lambda: self.events.append("wait")),
             mock.patch.object(mesh_mc, "send_chan_msg", side_effect=lambda *a, **k: self.events.append(("chan", a[1], a[2]))),
             mock.patch.object(mesh_mc, "send_dm", side_effect=lambda *a, **k: self.events.append(("dm", a[1], a[2]))),
-            mock.patch.object(bot, "push_to_sse", side_effect=lambda m: self.events.append(("sse", m["text"]))),
+            mock.patch.object(bot, "push_to_sse", side_effect=lambda m: self.events.append(("sse", m.get("type"), m["text"]))),
         ]
         for p in patches:
             p.start()
@@ -212,7 +212,14 @@ class McBotReplyDelayTests(unittest.TestCase):
 
     def test_command_reply_waits_then_sends_then_shows(self):
         bot.send_and_record_mc_bot_response("mc1", "[OM Bot CD] PONG", 2, None, "EDC-3", "ping")
-        self.assertEqual(self.events, ["wait", ("chan", 2, "[OM Bot CD] PONG"), ("sse", "[OM Bot CD] PONG")])
+        # S529: the chat row is the stored mc_message (with its id), pushed
+        # first; mc_bot_reply only feeds the Sense/activity log.
+        self.assertEqual(self.events, [
+            "wait",
+            ("chan", 2, "[OM Bot CD] PONG"),
+            ("sse", "mc_message", "[OM Bot CD] PONG"),
+            ("sse", "mc_bot_reply", "[OM Bot CD] PONG"),
+        ])
 
     def test_dm_reply_waits_too(self):
         bot.send_and_record_mc_bot_response("mc1", "hi", 0, "abcd", "EDC-3", "ack")

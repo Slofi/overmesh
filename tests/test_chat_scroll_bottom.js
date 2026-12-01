@@ -146,6 +146,7 @@ function makeMc() {
     'function _mcMessageHashByteMeta() { return null; } function _mcAltPathMeta() { return null; }',
     'function _mcRxConfidenceMeta() { return null; }',
     ...HELPERS.map(n => extract(n)),
+    extract('_mcMessagesForChatTab'),
     extract('renderMcMessages'),
     'return { render: renderMcMessages,',
     '  show: key => _chatScrollApply(document.getElementById("mc-chat-messages"), key, { force: true }),',
@@ -155,8 +156,11 @@ function makeMc() {
   return { list, api };
 }
 
+// The stored bot-reply shape S529 made the one truth: a normal channel row
+// with an id, not the old client-made subtype:'system' twin.
 const mcMsg = (radio, channel, text, ts) => ({
-  ts, radio_id: radio, subtype: 'system', from_id: 'bot', to_id: '', channel, text,
+  id: `mc-${radio}-${channel}-${ts}`, ts, radio_id: radio, subtype: 'channel',
+  from_id: 'bot', from_name: 'Bot', channel, text, sent: true,
 });
 
 {

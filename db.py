@@ -1312,10 +1312,17 @@ def _mc_message_dedupe_key(msg):
 
 
 def save_mc_message(msg):
+    """Store one MC message and return its id (the archive's dedupe key).
+
+    S529: the bot reply path needs the id the INSERT assigned, so the live SSE
+    copy and a later archive fetch carry the same key instead of the browser
+    inventing a second row for it.
+    """
     radio_id = msg.get("radio_id")
     if not radio_id:
-        return
+        return None
     msg_id = msg.get("id") or "mc-" + hashlib.sha1(_mc_message_dedupe_key(msg).encode("utf-8")).hexdigest()[:20]
+    msg["id"] = msg_id
     dedupe_key = _mc_message_dedupe_key({**msg, "id": msg_id})
     with get_mc_msgs_db(radio_id) as conn:
         conn.execute('''
@@ -1354,6 +1361,7 @@ def save_mc_message(msg):
                 SELECT id FROM messages ORDER BY ts DESC LIMIT 2000
             )
         ''')
+    return msg_id
 
 
 def update_mc_message_rx(radio_id, msg):

@@ -2552,9 +2552,9 @@
         ['Save current map view', 'Download and cache map tiles for the current map viewport at the current zoom.'],
         ['Search (maps)', 'Find a named region/place to download offline map tiles for.'],
         ['GPS receiver', 'Select and configure the local GPS source (USB NMEA, u-blox, internal).'],
-        ['Manual OM position', 'Set a fallback app origin for distances when no live GPS fix is available.'],
-        ['Set from map', 'Pick the manual OM position by clicking on the map.'],
-        ['Send to nodes now', 'Push the current GPS fix to all connected radios immediately.'],
+        ['Hand-picked OM position', 'Set an app origin for distances, and the point the Share with MT/MC now buttons may send after asking.'],
+        ['Set from map', 'Pick the hand-picked OM position by clicking on the map.'],
+        ['Share with MT/MC now', 'Open the share question for one network: Cancel, Radio only, Advert local or Advert flood. Auto-share still only uses a live GPS fix.'],
         ['Save (Security)', 'Save the authentication username and password. Leave password blank to keep the current one.'],
         ['Disable auth', 'Remove authentication: dashboard will be accessible without login.']
       ]
@@ -4245,6 +4245,7 @@ if (targetEl) {
   }
   function closeModal() {
     document.getElementById('action-modal').classList.remove('open');
+    _gpsShareCleanup();
     _mcRemoteFlushQueuedAdvert();
     _editWpId    = null;
     _editNoteId  = null;
@@ -5639,6 +5640,8 @@ if (targetEl) {
   let _omPosSource    = 'manual'; // OM Position source, chosen by hand in Settings (S471): manual|internal|usb|proxy
   let _localGpsPos    = null;  // {lat, lon} when GPS has fix — set from gps_position SSE
   let _omManualPos    = null;  // {lat, lon} app-only manual origin when GPS is unavailable
+  let _gpsShareNetwork = null; // S529: the question open for mt|mc, null when closed
+  let _gpsShareEsc     = null; // S529: Escape listener while that question is open
   let _distanceUnit   = 'km';   // app-wide distance display unit: km or mi
   let _traceMapLines  = [];
   let _showTrMap      = (() => { try { const v = localStorage.getItem('mapShowTrSnr'); return v === null ? true : v === '1'; } catch(e) { return true; } })();
@@ -11780,7 +11783,7 @@ if (targetEl) {
     show('gps-port-row', (v === 'internal' && !uartSet) || v === 'usb', 'flex');
     show('gps-live-card', v !== 'manual');
     show('gps-share-manual-note', v === 'manual');
-    document.querySelectorAll('.gps-share-now').forEach(b => { b.disabled = v === 'manual'; });
+    // S529: the share buttons stay enabled for the hand-picked source too: they ask first.
     const label = document.getElementById('gps-port-label');
     if (label) label.textContent = v === 'internal' ? 'UART' : 'Dongle';
     const note = document.getElementById('gps-source-note');
@@ -11985,22 +11988,160 @@ if (targetEl) {
       .catch(() => { if (statusEl) statusEl.textContent = '✗ Failed to read GPS data'; });
   }
 
+  // S529: "Share with MT/MC now" is a QUESTION first. These two buttons may share the
+  // hand-picked OM Position; AUTO-share still only ever uses a live GPS fix.
+  function _gpsSharePosition() {
+    if (_omPosSource === 'manual') {
+      return _omManualPos ? {lat: _omManualPos.lat, lon: _omManualPos.lon, manual: true} : null;
+    }
+    return _localGpsPos ? {lat: _localGpsPos.lat, lon: _localGpsPos.lon, manual: false} : null;
+  }
+
+  function _gpsShareNetworkName(network) {
+    return network === 'mc' ? 'MeshCore' : 'Meshtastic';
+  }
+
+  function _gpsShareTitle(network, point) {
+    const what = point.manual ? 'Hand-picked' : 'Live GPS fix';
+    return `Share with ${network === 'mc' ? 'MC' : 'MT'}: ${what} ${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`;
+  }
+
+  // Connected MC radios whose advert-location policy is OFF. Unknown (null) is not OFF:
+  // only a policy the radio actually reported as 0 earns the warning.
+  function _gpsShareOffMcRadios() {
+    return Object.entries(mcLastStatus || {})
+      .filter(([, s]) => s && s.status === 'connected' && s.adv_loc_policy != null && parseInt(s.adv_loc_policy) === 0)
+      .map(([id, s]) => ({id, name: s.name || s.node_name || id}));
+  }
+
+  function _gpsSharePolicyWarning() {
+    const off = _gpsShareOffMcRadios();
+    if (!off.length) return '';
+    const names = off.map(r => `<b>${escHtml(r.name)}</b>`).join(', ');
+    return `<div style="font-size:12px;color:var(--yellow, #facc15);margin:0 0 10px">`
+      + `Location in adverts is OFF on ${names}: the advert would go out without a position. `
+      + `<button class="btn-secondary" style="padding:2px 8px;font-size:11px" onclick="gpsShareTurnOnPolicy()">Turn it on</button></div>`;
+  }
+
+  function _gpsShareBody(network, point) {
+    const what = network === 'mc'
+      ? `MeshCore: the position is set as the radio's location. Radio only leaves it for the radio's next advert. `
+        + `Advert local sends one advert to direct neighbours. Advert flood sends one advert over the mesh.`
+      : `Meshtastic: the position is set as the radio's fixed position. Radio only leaves it for the radio's next advert. `
+        + `Advert local sends one position packet with hop limit 0, direct neighbours only. `
+        + `Advert flood sends one position packet with the radio's normal hop limit.`;
+    const warning = network === 'mc' ? _gpsSharePolicyWarning() : '';
+    return `<p style="margin:0 0 8px;font-size:13px;color:var(--text)">What should the connected <b>${_gpsShareNetworkName(network)}</b> radios do with this position?</p>`
+      + `<p style="margin:0 0 10px;font-size:12px;color:var(--muted)">${what}</p>`
+      + warning
+      + `<div id="gps-share-policy-status" style="font-size:12px;color:var(--red);margin:0 0 8px"></div>`
+      + `<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">`
+      + `<button id="gps-share-cancel" class="btn-secondary" onclick="gpsShareCancel()">Cancel</button>`
+      + `<button class="btn-secondary" onclick="gpsShareSend('radio')">Radio only</button>`
+      + `<button class="btn-secondary" style="border-color:var(--accent);color:var(--accent)" onclick="gpsShareSend('local')">Advert local</button>`
+      + `<button class="btn-secondary" style="border-color:var(--accent);color:var(--accent)" onclick="gpsShareSend('flood')">Advert flood</button>`
+      + `</div>`;
+  }
+
+  function _gpsShareCleanup() {
+    if (_gpsShareEsc) {
+      document.removeEventListener('keydown', _gpsShareEsc);
+      _gpsShareEsc = null;
+    }
+    _gpsShareNetwork = null;
+  }
+
+  function _gpsShareRender() {
+    const network = _gpsShareNetwork;
+    const point = _gpsSharePosition();
+    if (!network || !point) { gpsShareCancel(); return; }
+    openModal(_gpsShareTitle(network, point), _gpsShareBody(network, point));
+    if (!_gpsShareEsc) {
+      _gpsShareEsc = e => { if (e.key === 'Escape') { e.preventDefault(); gpsShareCancel(); } };
+      document.addEventListener('keydown', _gpsShareEsc);
+    }
+    setTimeout(() => {
+      const cancel = document.getElementById('gps-share-cancel');
+      if (cancel) cancel.focus();
+    }, 0);
+  }
+
   function gpsPushToNode(network) {
     const statusEl = document.getElementById('gps-push-status');
     const net = network === 'mc' ? 'mc' : 'mt';
-    statusEl.textContent = 'Sending…';
+    if (!_gpsSharePosition()) {
+      if (statusEl) statusEl.textContent = _omPosSource === 'manual'
+        ? '✗ No hand-picked position: pick one on the map first.'
+        : '✗ No GPS fix: cannot share a position.';
+      return;
+    }
+    _gpsShareNetwork = net;
+    _gpsShareRender();
+  }
+
+  function gpsShareCancel() {
+    _gpsShareCleanup();
+    closeModal();
+  }
+
+  function gpsShareSend(mode) {
+    const network = _gpsShareNetwork;
+    if (!network) return;
+    const chosen = ['radio', 'local', 'flood'].includes(mode) ? mode : 'radio';
+    const statusEl = document.getElementById('gps-push-status');
+    _gpsShareCleanup();
+    closeModal();
+    if (statusEl) statusEl.textContent = 'Sending…';
     fetch(BASE_PATH + '/api/gps/push', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({network: net}),
+      body: JSON.stringify({network, mode: chosen}),
     })
       .then(r => r.json().then(d => ({ok: r.ok, d})))
       .then(({ok, d}) => {
-        if (!ok) { statusEl.textContent = `✗ ${escHtml(d.error || 'Request failed')}`; return; }
-        statusEl.textContent = `✓ Sent to connected ${net === 'mc' ? 'MeshCore' : 'Meshtastic'} radios`;
-        setTimeout(() => { statusEl.textContent = ''; }, 3000);
+        if (!ok) {
+          if (statusEl) statusEl.textContent = `✗ ${escHtml(d.error || 'Request failed')}`;
+          return;
+        }
+        const what = chosen === 'radio' ? 'radio only' : chosen === 'local' ? 'advert local' : 'advert flood';
+        if (statusEl) statusEl.textContent = `✓ Sent to connected ${_gpsShareNetworkName(network)} radios (${what})`;
+        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
       })
-      .catch(e => { statusEl.textContent = `✗ ${escHtml(String(e))}`; });
+      .catch(e => { if (statusEl) statusEl.textContent = `✗ ${escHtml(String(e))}`; });
+  }
+
+  // O3: the user asked for this explicit click only. It changes the saved radio setting;
+  // it does not send the position.
+  function gpsShareTurnOnPolicy() {
+    const off = _gpsShareOffMcRadios();
+    if (!off.length) return Promise.resolve();
+    const busy = document.getElementById('gps-share-policy-status');
+    if (busy) busy.textContent = 'Turning it on…';
+    return Promise.all(off.map(r => fetch(BASE_PATH + `/api/mc/${encodeURIComponent(r.id)}/loc_policy`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({policy: 1}),
+    }).then(resp => resp.json().then(d => ({ok: resp.ok, d})))))
+      .then(results => {
+        let failed = false;
+        results.forEach((res, i) => {
+          if (res.ok && res.d.ok) {
+            if (!mcLastStatus[off[i].id]) mcLastStatus[off[i].id] = {};
+            mcLastStatus[off[i].id].adv_loc_policy = 1;
+          } else {
+            failed = true;
+          }
+        });
+        _gpsShareRender();
+        if (failed) {
+          const err = document.getElementById('gps-share-policy-status');
+          if (err) err.textContent = 'Could not turn it on for every radio.';
+        }
+      })
+      .catch(e => {
+        const err = document.getElementById('gps-share-policy-status');
+        if (err) err.textContent = `Could not turn it on: ${escHtml(String(e && e.message || e))}`;
+      });
   }
 
   function _renderSettingsRadios(data) {

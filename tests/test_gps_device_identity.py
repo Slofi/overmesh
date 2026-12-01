@@ -11,7 +11,8 @@ Contract (identity, not path):
   * internal UARTs (ttyS*, ttyAS*) are fixed wiring: their path is their identity;
   * ONE source, chosen by hand: hand-picked (default, reads nothing) / internal UART / picked USB dongle / OPS-TOC,
     no fallback and no auto-detect between them (Filip, S471: "this time I want no automation");
-  * sharing with radios is per network (MT, MC), off by default, never the hand-picked position;
+  * sharing with radios is per network (MT, MC), off by default; AUTO-share is live-GPS-only
+    (S529: the Share now buttons may share the hand-picked point after asking);
   * a radio whose board is unplugged claims no port, in the GPS conflict check as in the Add-radio list.
 """
 import json

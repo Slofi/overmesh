@@ -204,7 +204,8 @@ class GpsSettingsGetTests(_RouteBase):
 
 
 class GpsShareNowTests(_RouteBase):
-    """Share with radios now: per network, never the hand-picked position."""
+    """Share with radios now: per network. S529: the buttons MAY share the hand-picked point,
+    while auto-share (tested in test_gps_device_identity.py) stays live-GPS-only."""
 
     gps_cfg = {"source": "usb", "usb_port": "/dev/ttyACM2", "precision": 32}
 
@@ -221,11 +222,21 @@ class GpsShareNowTests(_RouteBase):
         targets = [c.kwargs["target"] for c in self.thread.call_args_list]
         self.assertEqual(targets, [gps_routes._gps_push_to_nodes, gps_routes._gps_push_to_mc])
 
-    def test_hand_picked_position_is_never_shared(self):
+    def test_hand_picked_position_is_shared_by_the_buttons(self):
+        gps_routes.CONFIG["gps"] = {"source": "manual", "precision": 32}
+        gps_routes.CONFIG["app"] = {"om_manual_lat": 46.05123, "om_manual_lon": 14.50567}
+        resp = self.client.post("/api/gps/push", json={"network": "mc", "mode": "local"})
+        self.assertEqual(resp.status_code, 200)
+        args = self.thread.call_args.kwargs["args"]
+        self.assertEqual(args[:2], (46.05123, 14.50567))
+        self.assertEqual(args[-1], "local")
+
+    def test_hand_picked_without_a_point_is_refused(self):
         gps_routes.CONFIG["gps"] = {"source": "manual"}
+        gps_routes.CONFIG["app"] = {}
         resp = self.client.post("/api/gps/push", json={"network": "mc"})
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("never sent to radios", resp.get_json()["error"])
+        self.assertIn("hand-picked", resp.get_json()["error"])
         self.thread.assert_not_called()
 
     def test_unknown_network_refused(self):

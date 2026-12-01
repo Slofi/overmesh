@@ -7,8 +7,9 @@
 // What must hold:
 //  - hand-picked source: the origin is the picked position, even while a GPS fix exists;
 //  - a GPS source: the origin is its live fix, and with no fix there is NO origin (no fallback to the pick);
-//  - the selector shows only the chosen source's controls, disables "share now" for hand-picked,
-//    and saves only when the USER changes it (loading the page must not save).
+//  - the selector shows only the chosen source's controls, keeps "share now" enabled for
+//    hand-picked too (S529: the buttons ask before sharing), and saves only when the USER
+//    changes it (loading the page must not save).
 const fs = require('fs');
 const path = require('path');
 const REPO = path.join(__dirname, '..');
@@ -70,7 +71,7 @@ t.el('gps-source-select').value = 'manual';
 t.gpsSourceChanged(false);
 assert(show('om-pos-manual-row') === '' && show('gps-port-row') === 'none' && show('gps-live-card') === 'none',
   'manual: only the hand-picked controls');
-assert(t.buttons.every(b => b.disabled), 'manual: "share now" disabled');
+assert(t.buttons.every(b => !b.disabled), 'manual: "share now" enabled (S529: the buttons may share the hand-picked point)');
 assert(t.saved.length === 0, 'loading the page (save=false) must not save');
 
 t.el('gps-source-select').value = 'usb';

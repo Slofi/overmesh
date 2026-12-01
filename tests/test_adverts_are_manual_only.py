@@ -4,7 +4,8 @@ Filip, after seeing ERA-3's advert on map.meshcore.si: *"I dont want OM to adver
 me telling it to do so."* Every automatic advert path was removed on that order — the
 startup flood advert, both ping/status pre-adverts, the contact-import advert, and the
 re-adverts after a coords or share-position change. What is left is the Advert button,
-Scan, and a managed repeater's own Local/Flood advert.
+Scan, a managed repeater's own Local/Flood advert, and (S529) the OM Position share
+question's explicit Advert local / Advert flood answer.
 
 This is a deliberately *structural* guard: the policy is "never, from anywhere else", and
 allowlisting the call sites is the only way to assert that negative across modules this
@@ -24,7 +25,11 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 #   _send_advert_async / _do_advert  — the TX primitive and its detached task
 #   send_advert                      — the sync wrapper the routes call
 #   api_mc_advert / api_mc_scan      — the two explicit user actions
-ALLOWED_CALLERS = {"_send_advert_async", "_do_advert", "send_advert", "api_mc_advert", "api_mc_scan"}
+#   _gps_push_to_mc                  — S529: only when the user answered the OM Position share
+#                                      question with Advert local / Advert flood; auto-share
+#                                      calls it without a mode and sends no advert
+ALLOWED_CALLERS = {"_send_advert_async", "_do_advert", "send_advert", "api_mc_advert", "api_mc_scan",
+                   "_gps_push_to_mc"}
 
 ADVERT_CALL_NAMES = {"send_advert", "_send_advert_async"}
 
@@ -82,6 +87,8 @@ class AdvertsAreManualOnlyTests(unittest.TestCase):
         self.assertIn("mesh_mc.py:send_advert", callers, "the advert wrapper must still exist")
         self.assertIn("mc.py:api_mc_advert", callers, "the Advert button must still transmit")
         self.assertIn("mc.py:api_mc_scan", callers, "Scan must still transmit its advert")
+        self.assertIn("gps.py:_gps_push_to_mc", callers,
+                      "the OM Position share question's Advert local/flood answer must transmit")
 
 
 if __name__ == "__main__":

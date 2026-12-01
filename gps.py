@@ -362,11 +362,21 @@ def gps_source_port(cfg=None, source=None):
     return ""
 
 
-def _gps_push_to_nodes(lat, lon, alt, precision_bits):
-    """Push GPS position to all connected nodes. Called from background thread."""
+def _gps_push_to_nodes(lat, lon, alt, precision_bits, mode="radio"):
+    """Push a position to all connected MT radios. Called from a background thread.
+
+    S529: `mode` is the answer to the share question:
+      radio - today's behaviour: set the radio's fixed position, no packet now;
+      local - set it, then send ONE position packet with hop limit 0 (direct neighbours);
+      flood - set it, then send ONE position packet with the radio's normal hop limit
+              (meshtastic 2.7.8 sendData: hopLimit=None uses localConfig.lora.hop_limit).
+    Auto-share calls this without `mode`, so it stays exactly radio-only.
+    """
+    if mode not in ("radio", "local", "flood"):
+        mode = "radio"
     if _gps_tx_blocked("GPS push"):
         return
-    from meshtastic.protobuf import mesh_pb2, admin_pb2
+    from meshtastic.protobuf import mesh_pb2, admin_pb2, portnums_pb2
     with connections_lock:
         radio_ids = list(connections.keys())
     for radio_id in radio_ids:
@@ -409,6 +419,20 @@ def _gps_push_to_nodes(lat, lon, alt, precision_bits):
             iface.localNode.ensureSessionKey()
             iface.localNode._sendAdmin(a)
             log.info(f"GPS push → {radio_id} ({lat:.5f}, {lon:.5f}) precision_bits={precision_bits}")
+            if mode in ("local", "flood"):
+                # Meshtastic has no advert: the immediate share IS one position packet. Same
+                # precision_bits as the fixed position, so the privacy slider applies here too.
+                packet = mesh_pb2.Position()
+                packet.latitude_i  = int(lat * 1e7)
+                packet.longitude_i = int(lon * 1e7)
+                if alt:
+                    packet.altitude = int(alt)
+                if precision_bits and precision_bits < 32:
+                    packet.precision_bits = precision_bits
+                iface.sendData(packet, portNum=portnums_pb2.PortNum.POSITION_APP,
+                               hopLimit=0 if mode == "local" else None)
+                log.info(f"GPS push → {radio_id} ({lat:.5f}, {lon:.5f}) position packet "
+                         f"hop_limit={0 if mode == 'local' else 'normal'}")
         except Exception as e:
             log.warning(f"GPS push to {radio_id} firmware failed: {e} (frontend cache still updated)")
 
@@ -426,9 +450,19 @@ def _blur_coord(value, precision_bits):
     return v / 1e7
 
 
-def _gps_push_to_mc(lat, lon, precision_bits):
-    """Set the position on every connected MeshCore companion (local USB command; the companion includes it in
-    its own adverts only if its advert-location policy is on). Same Silent Running gate as the MT push."""
+def _gps_push_to_mc(lat, lon, precision_bits, mode="radio"):
+    """Set the position on every connected MeshCore companion (local USB command).
+
+    S529: `mode` is the answer to the share question:
+      radio - today's behaviour: set the companion location, no advert now;
+      local - set it, then ONE advert with flood=False (direct neighbours);
+      flood - set it, then ONE advert with flood=True.
+    The companion includes the location in its own adverts only if its advert-location
+    policy is on; the question warns about that before anything is sent.
+    Same Silent Running gate as the MT push.
+    """
+    if mode not in ("radio", "local", "flood"):
+        mode = "radio"
     if _gps_tx_blocked("GPS push (MC)"):
         return []
     from mesh_mc import set_device_coords   # lazy: mesh_mc is heavy and imports a lot at load
@@ -443,6 +477,15 @@ def _gps_push_to_mc(lat, lon, precision_bits):
             log.info(f"GPS push → MC {radio_id} ({lat:.5f}, {lon:.5f}) precision_bits={precision_bits}")
         except Exception as e:
             log.warning(f"GPS push to MC {radio_id} failed: {e}")
+            continue
+        if mode in ("local", "flood"):
+            try:
+                from mesh_mc import send_advert   # same wrapper the MC Advert button uses
+                send_advert(radio_id, flood=(mode == "flood"))
+                log.info(f"GPS push → MC {radio_id} ({lat:.5f}, {lon:.5f}) "
+                         f"advert flood={mode == 'flood'}")
+            except Exception as e:
+                log.warning(f"GPS advert to MC {radio_id} failed: {e}")
     return done
 
 

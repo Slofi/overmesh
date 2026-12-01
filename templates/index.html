@@ -2005,7 +2005,7 @@
     <!-- OM Position: ONE source, chosen by hand; hand-picked by default; sharing with radios separate (S471) -->
     <div class="settings-section">
       <div class="st-head"><h2 class="settings-title">OM Position</h2><span class="st-head-hint">private, for orientation only</span></div>
-      <p class="st-intro">Your own position in OverMesh: map origin, range circles, distances. It changes source only when you change it here. Nothing is sent to radios unless you turn it on under <b>Share with radios</b>.</p>
+      <p class="st-intro">Your own position in OverMesh: map origin, range circles, distances. It changes source only when you change it here. Auto-share is off by default; the <b>Share with MT/MC now</b> buttons always ask before anything is sent.</p>
       <div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap">
         <div style="flex:1;min-width:260px">
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
@@ -2060,8 +2060,8 @@
       <!-- Share with radios: optional, off by default, per network -->
       <div id="gps-share-block" class="st-caution">
         <div class="st-sub" style="margin-top:0;color:var(--text)">Share with radios <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(optional, off by default)</span></div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Gives your connected radios your position, which they can send out over the mesh. Only a <b>live GPS fix</b> is ever shared, never the hand-picked position.</div>
-        <div id="gps-share-manual-note" style="display:none;font-size:12px;color:var(--yellow, #facc15);margin-bottom:8px">Source is the hand-picked position: nothing is shared.</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Gives your connected radios a position, which they can send out over the mesh. Auto-share only ever uses a <b>live GPS fix</b>. The buttons below can share the hand-picked position too, after asking what to send.</div>
+        <div id="gps-share-manual-note" style="display:none;font-size:12px;color:var(--yellow, #facc15);margin-bottom:8px">Source is the hand-picked position: auto-share stays off, but the buttons below can share this point after asking.</div>
         <label class="st-notif-item"><span class="bot-toggle"><input type="checkbox" id="gps-auto-push-mt-toggle" onchange="saveGpsSettings()"><span class="bot-toggle-slider"></span></span><span>Auto-share with <b>Meshtastic</b> radios <span class="st-unit" style="margin:0">sets their fixed position</span></span></label>
         <label class="st-notif-item"><span class="bot-toggle"><input type="checkbox" id="gps-auto-push-mc-toggle" onchange="saveGpsSettings()"><span class="bot-toggle-slider"></span></span><span>Auto-share with <b>MeshCore</b> radios <span class="st-unit" style="margin:0">sets the companion's location; sent in its adverts only if its advert location is on</span></span></label>
         <div class="st-row" style="margin-top:10px;align-items:center">
@@ -2081,8 +2081,8 @@
             onchange="saveGpsSettings()">
         </div>
         <div class="st-row" style="margin-top:10px;align-items:center">
-          <button class="btn gps-share-now" onclick="gpsPushToNode('mt')" title="Send the current GPS fix to all connected Meshtastic radios now">Share with MT now</button>
-          <button class="btn gps-share-now" onclick="gpsPushToNode('mc')" title="Send the current GPS fix to all connected MeshCore radios now">Share with MC now</button>
+          <button class="btn gps-share-now" onclick="gpsPushToNode('mt')" title="Ask what to send to all connected Meshtastic radios: radio only, advert local or advert flood">Share with MT now</button>
+          <button class="btn gps-share-now" onclick="gpsPushToNode('mc')" title="Ask what to send to all connected MeshCore radios: radio only, advert local or advert flood">Share with MC now</button>
           <span id="gps-push-status" class="st-unit" style="margin:0"></span>
         </div>
       </div>

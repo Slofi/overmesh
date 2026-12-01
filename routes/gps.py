@@ -117,26 +117,47 @@ def api_settings_gps_set():
 
 @bp.route("/api/gps/push", methods=["POST"])
 def api_gps_push():
-    """Send the current LIVE fix to one network's connected radios (Filip, S471: MT and MC separately)."""
+    """Share one position with one network's connected radios (S529).
+
+    JSON: {network: "mt"|"mc", mode: "radio"|"local"|"flood"}
+      radio  - set the position only (today's behaviour; also the default when mode is absent)
+      local  - set it, then one advert/position packet to direct neighbours
+      flood  - set it, then one advert/position packet with the radio's normal flood setting
+
+    Position: the hand-picked OM Position when the source is manual, otherwise the live fix
+    (no fix = the same 400 as today). Silent Running still answers 409 before anything else.
+    AUTO-share never comes through here, so it stays live-GPS-only.
+    """
     import threading
     data = request.get_json(silent=True) or {}
     network = str(data.get("network") or "mt").strip().lower()
     if network not in ("mt", "mc"):
         return jsonify({"error": "network must be 'mt' or 'mc'"}), 400
+    mode = str(data.get("mode") or "radio").strip().lower()
+    if mode not in ("radio", "local", "flood"):
+        return jsonify({"error": "mode must be 'radio', 'local' or 'flood'"}), 400
     if CONFIG.get("silent_mode"):
         return jsonify({"error": "Silent Running active: transmissions are blocked"}), 409
     if gps_source() == "manual":
-        return jsonify({"error": "OM Position is hand-picked: it is never sent to radios. Choose a GPS source to share a live fix."}), 400
-    with gps_lock:
-        lat  = gps_state.get("lat")
-        lon  = gps_state.get("lon")
-        alt  = gps_state.get("alt") or 0
-        fix  = gps_state.get("fix", False)
-    if not fix or lat is None or lon is None:
-        return jsonify({"error": "No GPS fix: cannot push position"}), 400
+        app_cfg = CONFIG.get("app") or {}
+        lat = app_cfg.get("om_manual_lat")
+        lon = app_cfg.get("om_manual_lon")
+        if lat is None or lon is None:
+            return jsonify({"error": "No hand-picked OM position: pick a point on the map first."}), 400
+        alt = 0
+    else:
+        with gps_lock:
+            lat  = gps_state.get("lat")
+            lon  = gps_state.get("lon")
+            alt  = gps_state.get("alt") or 0
+            fix  = gps_state.get("fix", False)
+        if not fix or lat is None or lon is None:
+            return jsonify({"error": "No GPS fix: cannot push position"}), 400
     precision_bits = (CONFIG.get("gps") or {}).get("precision", 32)
     if network == "mt":
-        threading.Thread(target=_gps_push_to_nodes, args=(lat, lon, alt, precision_bits), daemon=True).start()
+        threading.Thread(target=_gps_push_to_nodes,
+                         args=(lat, lon, alt, precision_bits, mode), daemon=True).start()
     else:
-        threading.Thread(target=_gps_push_to_mc, args=(lat, lon, precision_bits), daemon=True).start()
-    return jsonify({"ok": True, "network": network, "pushed": ["all connected"]})
+        threading.Thread(target=_gps_push_to_mc,
+                         args=(lat, lon, precision_bits, mode), daemon=True).start()
+    return jsonify({"ok": True, "network": network, "mode": mode, "pushed": ["all connected"]})

@@ -1,5 +1,15 @@
 # OverMesh Release Notes
 
+## 2026.12.01.4
+
+### Fixed
+
+- **MeshCore bot replies show once in the chat.** Since the bot's replies were saved (so a browser that was closed still sees them), each reply showed twice in a browser that was open at the time. The saved reply is now the one that is shown, live and after a reload, and old doubled copies kept in the browser are cleaned up on the next load.
+
+### Changed
+
+- **New bot jokes and more varied replies.** The joke list is rewritten: the ones that landed stay, the weak and repeated ones are gone, and there are new ones about repeaters, MeshCore, the field, solar power and the hobby. Ping, ack, test and the reply to a lone dot have more variety. Every reply now fits in one MeshCore message, label and signal report included.
+
 ## 2026.12.01.3
 
 ### Fixed

@@ -1,5 +1,12 @@
 # OverMesh Release Notes
 
+## 2026.12.01.3
+
+### Fixed
+
+- **Chats open at the newest message.** Switching to a channel, a DM, another radio or back to the Chat page now always lands at the bottom, also when messages arrived while you were on another page. If you scrolled up to read older messages, a new message still does not pull you down.
+- **Clicking an alert jumps to that message** in the MeshCore chat, instead of the newest one.
+
 ## 2026.12.01.2
 
 ### Fixed

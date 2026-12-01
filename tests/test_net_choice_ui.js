@@ -84,6 +84,10 @@ const STUBS = [
   'function _closeHopPopover(){}',
   'function _updateMcChatRadioLabel(){}',
   'function renderMcMessages(){}',
+  // S529: setChatNetwork now lands the shown chat at the bottom. This harness
+  // has no message lists; the scroll helper is a no-op here.
+  'function _chatScrollApply(){}',
+  'let activeRadioId = "", activeMcRadioId = "", chatChannel = 0, mcChatTab = "chan:0";',
   'function _updateMcInput(){}',
   'function _updateMtInput(){}',
   'function _updateMapNodeCount(){}',

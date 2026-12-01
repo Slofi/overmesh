@@ -1164,6 +1164,57 @@
   const unreadChannelCounts = Object.create(null);
   const radioUnreadCounts = {};
 
+  // ── Chat scroll: opening a chat lands on the newest message ────────────────
+  // One record per message list. Its key names the conversation the list is
+  // showing: MT radio + channel, MC radio + tab, map DM contact. A new key, the
+  // first render, or a render while the list has no layout (another page, a
+  // hidden MT/MC pane) sets a pending landing at the bottom. That landing is
+  // applied as soon as the list is visible, including on the page-show path.
+  // The same visible chat keeps S485: a live message follows the bottom only
+  // when the reader was already there; a scrolled-up reader stays put.
+  const _chatScrollState = Object.create(null);
+
+  function _chatListVisible(el) {
+    return !!(el && el.clientHeight > 0 && el.getClientRects && el.getClientRects().length);
+  }
+
+  function _chatScrollBottomNow(el) {
+    el.scrollTop = el.scrollHeight;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    }
+  }
+
+  // Call BEFORE the list's content is replaced, with the conversation key.
+  function _chatScrollPlan(el, key, opts = {}) {
+    if (!el) return false;
+    const st = _chatScrollState[el.id] || (_chatScrollState[el.id] = { key: null, pending: false });
+    const first = st.key === null;
+    const keyChanged = !first && st.key !== key;
+    const visible = _chatListVisible(el);
+    const wasAtBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 40;
+    if (first || keyChanged || !visible || opts.force) st.pending = true;
+    else st.pending = wasAtBottom;
+    st.key = key;
+    return st.pending;
+  }
+
+  // Call AFTER replacing content, and when a page/window holding the list
+  // becomes visible. The pending landing waits while the list has no layout.
+  function _chatScrollApply(el, key, opts = {}) {
+    if (!el) return false;
+    let st = _chatScrollState[el.id];
+    if (!st) st = _chatScrollState[el.id] = { key: key === undefined ? null : key, pending: true };
+    if (opts.force) {
+      st.pending = true;
+      if (key !== undefined) st.key = key;
+    }
+    if (!st.pending || !_chatListVisible(el)) return false;
+    st.pending = false;
+    _chatScrollBottomNow(el);
+    return true;
+  }
+
   function _safeUnreadCount(value) {
     const count = parseInt(value, 10);
     return Number.isFinite(count) && count > 0 ? count : 0;
@@ -1499,8 +1550,17 @@
     const btnMc = document.getElementById('chat-net-mc');
     if (btnMt) btnMt.classList.toggle('active', isMt);
     if (btnMc) btnMc.classList.toggle('active', !isMt);
-    if (!isMt) { _updateMcChatRadioLabel(); renderMcMessages(); _updateMcInput(); }
-    else { _updateMtInput(); }
+    if (!isMt) {
+      _updateMcChatRadioLabel();
+      renderMcMessages();
+      _updateMcInput();
+      // Showing the other network's chat is an opening: newest message first.
+      _chatScrollApply(document.getElementById('mc-chat-messages'), `mc|${activeMcRadioId || ''}|${mcChatTab}`, { force: true });
+    }
+    else {
+      _updateMtInput();
+      _chatScrollApply(document.getElementById('chat-messages'), `mt|${activeRadioId || ''}|${chatChannel}`, { force: true });
+    }
     // Keep the paired Sense pill in step — WITHOUT the map-focus part, because the ordinary Map filter must keep its
     // own independent MT/MC state (his 2026-10-16 note: both networks can stay selected there).
     // While Sense is open its network IS the map focus, so sync even when the pills already agree: any path that
@@ -2886,6 +2946,8 @@
 
   function renderMessages() {
     const container = document.getElementById('chat-messages');
+    const _scrollKey = `mt|${activeRadioId || ''}|${chatChannel}`;
+    _chatScrollPlan(container, _scrollKey);
     const isDmTab     = typeof chatChannel === 'string' && chatChannel.startsWith('dm:');
     const dmContactId = isDmTab ? chatChannel.slice(3) : null;
     const activeMsgs = getActiveChatMsgs();
@@ -2894,6 +2956,7 @@
       : activeMsgs.filter(m => m.channel === chatChannel && !m.is_dm);
     if (!filtered.length) {
       container.innerHTML = `<div class="chat-empty">No messages yet</div>`;
+      _chatScrollApply(container, _scrollKey);
       return;
     }
     container.innerHTML = '';
@@ -2919,7 +2982,7 @@
       }
       container.appendChild(buildMsgEl(m));
     });
-    container.scrollTop = container.scrollHeight;
+    _chatScrollApply(container, _scrollKey);
   }
 
   function _attachReactionChip(targetEl, m) {
@@ -2938,19 +3001,21 @@
 
   function appendMessage(m) {
     const container = document.getElementById('chat-messages');
-    const empty = container.querySelector('.chat-empty');
-    if (empty) empty.remove();
-    const wasAtBottom = container.scrollHeight - container.scrollTop <= container.clientHeight + 40;
-    // Emoji reaction — try to attach to original message
+    const _scrollKey = `mt|${activeRadioId || ''}|${chatChannel}`;
+    // Emoji reactions attach to an existing row and add no height, so they must
+    // never move the reader.
     if (m.is_emoji && m.reply_pkt_id) {
       const targetEl = container.querySelector(`[data-pkt-id="${m.reply_pkt_id}"]`);
-if (targetEl) {
+      if (targetEl) {
         _attachReactionChip(targetEl, m);
         return;
       }
     }
+    _chatScrollPlan(container, _scrollKey);
+    const empty = container.querySelector('.chat-empty');
+    if (empty) empty.remove();
     container.appendChild(buildMsgEl(m));
-    if (wasAtBottom) container.scrollTop = container.scrollHeight;
+    _chatScrollApply(container, _scrollKey);
   }
 
   async function sendChat() {
@@ -3013,9 +3078,18 @@ if (targetEl) {
     document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', names[i] === name));
     document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
     if (name === 'nodes')    { initNodesFilterPills(); renderLive(); }
-    if (name === 'chat')     { initChat(); updateUnreadDots(); }
+    if (name === 'chat')     {
+      // Showing the Chat page is an opening: land on the newest message even if
+      // the last render happened while this page (or its MT/MC pane) had no
+      // layout. The other pane stays pending until it is shown.
+      _chatScrollApply(document.getElementById('chat-messages'), undefined, { force: true });
+      _chatScrollApply(document.getElementById('mc-chat-messages'), undefined, { force: true });
+      initChat();
+      updateUnreadDots();
+    }
     if (name === 'log')      { initLogSubtab(); tocLoad(); }
     if (name === 'map')      {
+      _chatScrollApply(document.getElementById('map-dm-msgs'), undefined, { force: true });
       initMapFilterPills();
       if (!window._mapResizeObserver) { window._mapResizeObserver = new ResizeObserver(() => leafletMap && leafletMap.invalidateSize()); window._mapResizeObserver.observe(document.getElementById('map')); }
       requestAnimationFrame(() => {
@@ -9927,12 +10001,14 @@ if (targetEl) {
   function renderMapDM() {
     if (!mapDmContactId) return;
     const container = document.getElementById('map-dm-msgs');
+    const _scrollKey = `mapdm|${mapDmContactId}`;
+    _chatScrollPlan(container, _scrollKey);
     const msgs = getActiveChatMsgs().filter(m => m.is_dm && (m.sent ? m.to_id : m.from_id) === mapDmContactId);
     if (!msgs.length) {
       container.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;margin-top:20px">No messages yet</div>';
+      _chatScrollApply(container, _scrollKey);
       return;
     }
-    const wasAtBottom = container.scrollHeight - container.scrollTop <= container.clientHeight + 30;
     container.innerHTML = msgs.map(m => {
       const t = _formatAppTime(m.ts);
       const statusHtml = m.sent
@@ -9944,7 +10020,7 @@ if (targetEl) {
         <div style="background:${m.sent ? 'var(--accent-dim)' : 'var(--bg3)'};border:1px solid ${m.sent ? 'var(--accent)' : 'var(--border)'};border-radius:6px;padding:5px 9px;font-size:12px;max-width:90%">${escHtml(m.text)}</div>
       </div>`;
     }).join('');
-    if (wasAtBottom) container.scrollTop = container.scrollHeight;
+    _chatScrollApply(container, _scrollKey);
   }
 
   async function sendMapDM() {
@@ -14625,6 +14701,8 @@ if (targetEl) {
   function renderMcMessages() {
     const container = document.getElementById('mc-chat-messages');
     if (!container) return;
+    const _scrollKey = `mc|${activeMcRadioId || ''}|${mcChatTab}`;
+    _chatScrollPlan(container, _scrollKey);
     renderMcChatTabs();
     _updateMcInput();
     let msgs = mcMessages.filter(m => !activeMcRadioId || m.radio_id === activeMcRadioId);
@@ -14648,10 +14726,9 @@ if (targetEl) {
     }
     if (!msgs.length) {
       container.innerHTML = '<div class="chat-empty">No messages yet</div>';
+      _chatScrollApply(container, _scrollKey);
       return;
     }
-    const hadNoContent = !container.children.length || !!container.querySelector('.chat-empty');
-    const wasAtBottom = hadNoContent || container.scrollHeight - container.scrollTop <= container.clientHeight + 40;
     _mcChatRouteByKey = {};
     // Interleave day dividers
     const items = [];
@@ -14683,22 +14760,24 @@ if (targetEl) {
         const datePrefix = isToday ? '' : `${_formatAppDate(d)} `;
         ts = `${datePrefix}${_formatAppTime(d)}`;
       }
+      // Jump targets for Alerts -> Chat: the exact row, not merely the newest.
+      const rowMeta = `data-msg-ts="${escHtml(String(m.ts || ''))}" data-from-id="${escHtml(String(m.from_id || ''))}"`;
       if (m.subtype === 'system') {
         if (m.from_id === 'bot') {
           const radioLabel = mcLastStatus[m.radio_id]?.name || m.radio_id || '';
-          return `<div class="chat-msg sent" style="align-items:flex-end">
+          return `<div class="chat-msg sent" style="align-items:flex-end" ${rowMeta}>
             <div class="msg-meta"><span class="mc-msg-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa;border-color:rgba(167,139,250,0.4)">Bot</span>${escHtml(radioLabel)} → ${escHtml(m.to_name || '?')} · ${ts}${logBtn}</div>
             <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${escHtml(m.text)}</div>
           </div>`;
         }
-        return `<div style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${escHtml(m.text)} <span style="opacity:0.6">${ts}</span></div>`;
+        return `<div ${rowMeta} style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${escHtml(m.text)} <span style="opacity:0.6">${ts}</span></div>`;
       }
       const sent = m.sent || m.from_id === 'me';
       if (sent) {
         const radioLabel = mcLastStatus[m.radio_id]?.name || m.radio_name || m.radio_id || '';
         const statusHtml = `<div class="msg-status ${m.status || 'pending'}" data-msgid="${escHtml(m.id || '')}">${m.status === 'delivered' ? '✓' : m.status === 'failed' ? '✗' : '·'}</div>`;
         const shareHtml = _omLogShareDisplay(m.text);
-        return `<div class="chat-msg sent">
+        return `<div class="chat-msg sent" ${rowMeta}>
           <div class="msg-meta">${escHtml(radioLabel)} · Me · ${ts}${logBtn}</div>
           <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(m.text)}</div>
           ${statusHtml}
@@ -14728,15 +14807,12 @@ if (targetEl) {
         ? `<span class="mc-rx-confidence ${escHtml(confMeta.cls)}" title="${escHtml(confMeta.detail)}">${escHtml(confMeta.label)}</span>`
         : '';
       const shareHtml = _omLogShareDisplay(bodyText);
-      return `<div class="chat-msg received">
+      return `<div class="chat-msg received" ${rowMeta}>
         <div class="msg-meta">${escHtml(m.radio_name || '')} · ${senderHtml}${escHtml(obsSnr)} · ${ts}${routeBtn}${byteBadge}${altBadge}${confBadge}${mcReplyBtn}${logBtn}</div>
         <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(bodyText)}</div>
       </div>`;
     }).join('');
-    if (wasAtBottom) {
-      container.scrollTop = container.scrollHeight;  // immediate — prevents race with SSE re-renders on page load
-      requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });  // deferred for any layout adjustments
-    }
+    _chatScrollApply(container, _scrollKey);
   }
 
   // -- MC contacts in Nodes tab --
@@ -17549,7 +17625,24 @@ if (targetEl) {
       switchMcTab(tab);
       setTimeout(() => {
         const c = document.getElementById('mc-chat-messages');
-        if (c) c.scrollTop = c.scrollHeight;
+        if (!c) return;
+        // An Alerts click names one message: keep the exact row in view. Only
+        // when that row is outside the stored window fall back to the newest.
+        const wantedTs = msgTs == null ? '' : String(msgTs);
+        let row = null;
+        if (wantedTs) {
+          for (const el of c.querySelectorAll('[data-msg-ts]')) {
+            if (el.getAttribute('data-msg-ts') === wantedTs
+                && (!fromId || el.getAttribute('data-from-id') === fromId)) { row = el; break; }
+          }
+        }
+        if (row) {
+          const top = (row.offsetTop || 0) - (c.offsetTop || 0)
+            - Math.max(0, (c.clientHeight - (row.offsetHeight || 0)) / 2);
+          c.scrollTop = Math.max(0, top);
+        } else {
+          c.scrollTop = c.scrollHeight;
+        }
       }, 80);
     }, 80);
   }

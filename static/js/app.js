@@ -11783,6 +11783,10 @@ if (targetEl) {
     show('gps-port-row', (v === 'internal' && !uartSet) || v === 'usb', 'flex');
     show('gps-live-card', v !== 'manual');
     show('gps-share-manual-note', v === 'manual');
+    // S529 (Filip): a share result belongs to the source it was sent from. A new source clears it, so an old
+    // error (or an old "Sent") never sits next to the buttons as if it were about the new source.
+    const shareStatus = document.getElementById('gps-push-status');
+    if (shareStatus) shareStatus.textContent = '';
     // S529: the share buttons stay enabled for the hand-picked source too: they ask first.
     const label = document.getElementById('gps-port-label');
     if (label) label.textContent = v === 'internal' ? 'UART' : 'Dongle';

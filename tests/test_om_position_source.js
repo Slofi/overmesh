@@ -102,6 +102,12 @@ assert(JSON.stringify(t._gpsPortChoices('internal', ports).map(p => p.device)) =
 assert(JSON.stringify(t._gpsPortChoices('usb', ports).map(p => p.device)) === '["/dev/ttyACM0"]', 'usb lists USB only');
 assert(t._gpsUartLabel('/dev/ttyS3') === 'UART3 (/dev/ttyS3)' && t._gpsUartLabel('/dev/ttyAS2') === 'GPIO UART (/dev/ttyAS2)', 'UART names');
 
+// S529 (Filip): an old share result never stays next to the buttons once the source changes.
+t.el('gps-push-status').textContent = '✗ OM Position is hand-picked: it is never sent to radios.';
+t.el('gps-source-select').value = 'usb';
+t.gpsSourceChanged(true);
+assert(t.el('gps-push-status').textContent === '', 'a source change clears the old share status');
+
 t.el('gps-source-select').value = 'proxy';
 t.gpsSourceChanged(true);
 assert(show('gps-port-row') === 'none' && show('om-pos-manual-row') === 'none', 'proxy: no port, no pick');

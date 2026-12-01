@@ -1,5 +1,12 @@
 # OverMesh Release Notes
 
+## 2026.12.01.5
+
+### Changed
+
+- **The MeshCore bot answers sooner.** A reply to a message now waits 2 to 3 seconds instead of 3 to 5. The wait keeps the reply clear of the repeaters that rebroadcast the question; on CD's own records half of those echoes arrive within 2.5 seconds.
+- **The count next to a remote collector's name says what it counts.** It read "N obs", which looked like the collector's buffer. It is how often OM's own radio has heard that node, so it now reads "OM heard it N×". The collector's buffer is still what RC OBS count asks for.
+
 ## 2026.12.01.4
 
 ### Fixed

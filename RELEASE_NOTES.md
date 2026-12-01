@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.01.2
+
+### Fixed
+
+- **The message next to the Share buttons clears when you change the OM Position source.** An old result (an error or "Sent") no longer stays next to the buttons as if it were about the new source.
+
 ## 2026.12.01.1
 
 ### Changed

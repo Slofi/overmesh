@@ -58,108 +58,187 @@ BOT_CONFIG_DEFAULTS = {
     },
 }
 
+# S529 (Claude, at Filip's ask): ONE home per reply list, used by BOTH the Meshtastic and the MeshCore
+# builders. Budgets (bytes, emoji count 4) keep a reply inside one 160-byte MeshCore message after the
+# [label], a channel sender name and the RF info: jokes <= 100, ping/test <= 55, ack <= 50, dot <= 80
+# (pinned by tests/test_bot_texts.py, with no duplicates and no em dashes).
+# Jokes: mesh, MeshCore, radio, field and hobby humour, plus a few about the bot itself.
 BOT_JOKES = [
-    "Why do ham radio operators make great detectives? They always find the source.",
-    "I tried to make a joke about LoRa... but it got lost in transmission.",
-    "What do you call a Meshtastic node with no friends? A standalone router.",
-    "Why did the antenna go to therapy? Too many bad connections.",
-    "What's a ham operator's favorite exercise? Running a net.",
     "Why don't mesh nodes play poker? They always broadcast their hand.",
-    "How do ham radio operators say goodbye? '73', because 'later' wastes bandwidth.",
-    "What do you call a broken SMA connector? An ex-SMA.",
-    "Why was the SDR dongle always happy? Outstanding reception.",
-    "What did the capacitor say to the battery? 'You charge me up.'",
-    "Why did the Meshtastic node cross the road? To extend the mesh coverage.",
-    "What do you call a GPS with attitude? A sassy-tellite.",
-    "Why did the RF engineer stay calm at the party? Good signal management.",
-    "What's a ham operator's least favorite game? Frequency freeze. Nobody moves.",
-    "What do you call a LoRa module that tells stories? A long-range narrator.",
-    "Why do antennas make bad dancers? They always stick to one frequency.",
-    "What did the oscilloscope say at the party? 'I see exactly what you're putting out.'",
-    "Why did the mesh node apply for a promotion? Wanted to improve its hops.",
-    "What do you call a ham operator who can't find a clear frequency? Static Phil.",
-    "Why did the T-Beam go to the gym? To build better range.",
-    "Why do Meshtastic nodes make bad gossips? They repeat everything to everyone.",
-    "What did one resistor say to the other? 'You're too Ohm-work.'",
-    "Why did the dipole break up with the Yagi? Too directional.",
-    "What do you call a mesh network party? Hop till you drop.",
-    "Why did the ham operator fail his driving test? Kept calling CQ at stop signs.",
-    "What's an SDR's favorite music genre? Heavy metal. Maximum bandwidth.",
-    "Why don't LoRa nodes hurry? Built for range, not speed.",
-    "What did the power supply say to the MCU? 'I've got you covered.'",
-    "Why did the Heltec module overheat? Too many hot takes.",
-    "What do you call a Meshtastic node on a mountaintop? A peak performer.",
-    "Why did the spectrum analyzer go to the party? To see what was on the air.",
-    "What's a ham operator's favorite book? 'War and Frequencies.'",
-    "Why did the node change its long name? Too many traceroutes. It needed privacy.",
-    "What do you call two ham operators chatting? A QSO. Three? A net. A hundred? A pile-up.",
-    "Why was the mesh router always tired? Hopping all night.",
-    "What did the soldering iron say? 'Let me make the connection.'",
-    "Why do mesh nodes never get lonely? Always surrounded by peers.",
+    'I tried to tell a LoRa joke, but it got lost in transmission.',
+    "How do hams say goodbye? 73. Saying 'later' wastes bandwidth.",
+    'Why was the SDR dongle so happy? Outstanding reception.',
+    'Why do mesh nodes make terrible gossips? They repeat everything to everyone.',
+    'Two hams talking is a QSO. Three is a net. A hundred is a pile-up.',
     "What's a Raspberry Pi's biggest fear? SD card corruption at 3 AM.",
-    "Why did the GPS fail in the forest? Too many trees. Nature's Faraday cage.",
-    "What do you call a Meshtastic node in airplane mode? A very sad brick.",
-    "Why did the battery only last two days? Too many overhead packets.",
-    "Why did the repeater go to school? To improve its output.",
-    "What do you call a node that only listens? An SWL with Meshtastic hardware.",
-    "What did the multimeter say to the broken circuit? 'You've got no resistance left.'",
-    "Why do ham operators love camping? Best antenna heights, no neighbors to complain.",
-    "What's a mesh network's worst nightmare? A partition. Nobody talks to anyone.",
-    "Why did the packet arrive late? TTL issues and construction on the RF path.",
-    "What do you call a Meshtastic node in space? Very out of range.",
-    "What's a ham operator's favorite chord? The 40-meter dipole.",
-    "Why did the node broadcast its GPS? It had nothing to hide. Or forgot to check the config.",
-    "What's LoRa's dating profile? 'Long range, slow but steady. Low maintenance.'",
-    "Why did the Yagi go on a diet? Too much gain.",
-    "What do you call a mesh network in a storm? A very committed flood fill.",
-    "Why don't ham operators get lost? They always know their heading and their frequency.",
-    "What did the inductor say to the capacitor? 'You complete my circuit.'",
-    "Why did the Faraday cage get no texts? It blocked everything.",
-    "What do you call a node that keeps dropping packets? An influencer.",
-    "Why was the battery always the center of attention? Everyone depended on it.",
-    "Why did the mesh network win the race? Every node routed for each other.",
-    "What do you call a signal that arrives perfectly? A miracle. Probably line of sight.",
-    "Why do Meshtastic nodes make bad politicians? They relay every message, never filter.",
-    "What's a ham operator's favorite movie? 'The Silence of the Bands.'",
-    "Why did the LiPo battery go to court? It swelled up and became a problem.",
-    "What do you call a ham operator at the beach? A saltwater antenna tester.",
-    "Why did the mesh node get a promotion? Best SNR in the network.",
-    "What do you call a node with 0% battery? A doorstop.",
-    "Why did the coax break up with the antenna? Bad match. Too much standing wave.",
-    "What's the difference between a ham operator and a pizza? The pizza can feed a family of four.",
-    "Why did the SDR crash? Too many tabs open. Even software has limits.",
-    "What do you call a Meshtastic node that's always right? A GPS-enabled contrarian.",
-    "Why did the packet take the long route? Hop-timism.",
-    "What's an antenna's least favorite weather? Ice storms. Explains itself.",
-    "Why did the ham operator stay up all night? DX conditions were perfect and sleep is overrated.",
-    "What do you call a radio channel with no traffic? Peaceful. Briefly.",
-    "Why was the BMS always cranky? Constantly under pressure.",
-    "What do you call a ham station with too many radios? A shack. Obviously.",
-    "Why did the Meshtastic firmware update fail? Didn't read the changelog.",
-    "What's a node's favorite snack? Packets. Obviously.",
-    "Why did the ham operator move to the mountains? Lower noise floor, no HOA antenna restrictions.",
-    "What do you call a mesh node that never sleeps? Power-hungry.",
-    "Why did the coax go to the gym? To reduce its loss.",
-    "What do you call a ham operator who talks too much? An AM station. Full carrier, constant output.",
-    "Why did the GPS receiver need glasses? Poor satellite geometry.",
-    "What's a LoRa module's life motto? 'Slow and steady wins the range.'",
-    "Why did the mesh node refuse to be a repeater? Didn't want the extra hops.",
-    "What do you call a node with perfect timing? Crystal-controlled.",
-    "Why did the ham operator cry? QRM on his favorite frequency. Again.",
-    "Why do Meshtastic nodes make the best friends? They relay your message, never judge your SNR, and never drop you, unless the battery dies.",
-    "Why did the SMA connector go to therapy? Attachment issues.",
-    "What do you call a ham operator who only talks about equipment? An Elmer at full power.",
-    "Why did the RF shield win the award? It kept everything in check.",
-    "What do you call a band plan meeting? A spectrum summit.",
-    "What do you call a node that arrived before anyone else? First-hop advantage.",
-    "Why did the mesh node ignore the ping? It was on do-not-disturb.",
-    "What do you call a ham operator with no antenna? An SWL waiting to happen.",
-    "Why did the APRS beacon always seem happy? It always knew exactly where it stood.",
-    "What do you call a ham operator who never logs contacts? A mystery. Much like their antenna.",
-    "Why did the packet get rejected? Wrong channel. Story of its life.",
-    "Why don't Faraday cages make good friends? They keep everything to themselves.",
-    "What did one mesh node say to another? 'I've got you covered, literally, with RF.'",
-    "Why did the LoRa chip win the marathon? Lowest power, longest range. Story of its life.",
+    "A mesh network's worst nightmare? A partition. Nobody talks to anyone.",
+    'Why does the Faraday cage never get any texts? It blocks everyone.',
+    "What's the difference between a ham and a pizza? A pizza can feed a family of four.",
+    'Why did the packet take the long route? Hop-timism.',
+    "LoRa's dating profile: long range, slow but steady, low maintenance.",
+    'Why did the Yagi go on a diet? Too much gain.',
+    'The coax and the antenna broke up. It was a bad match from the start.',
+    'Why did the SMA connector go to therapy? Attachment issues.',
+    "A ham's favourite film: The Silence of the Bands.",
+    'Why did the GPS need glasses? Poor satellite geometry.',
+    'What do you call a node at 0% battery? A very expensive paperweight.',
+    'The Yagi left the dipole. Said it wanted someone more directional.',
+    "What did the oscilloscope say at the party? I see what you're putting out.",
+    'What do you call a node with perfect timing? Crystal-controlled.',
+    'Why did the node ignore the ping? It was on do-not-disturb.',
+    'My repeater and I have a lot in common. We repeat what we hear and take no responsibility.',
+    'A flood advert walks into a bar. Then into every other bar in the region.',
+    'I asked the repeater for directions. It said: hop on.',
+    'Why do repeaters never win arguments? They only repeat the other side.',
+    "Why was the repeater tired? It carried everyone's conversations all night.",
+    "Why don't repeaters take holidays? Someone has to keep the gossip flowing.",
+    "MeshCore repeaters don't gossip. They forward everything and pretend they didn't read it.",
+    'Why did the message take nine hops? It wanted to see the country.',
+    'Two nodes walk into a bar. The third one hears about it four seconds later.',
+    'The mesh is like a rumour: it gets there eventually, slightly changed.',
+    'A mesh with one node is called a diary.',
+    "Zero hops means you're talking to your neighbour. More than most people manage.",
+    "Why did the companion node bring a repeater to the party? It couldn't reach anyone alone.",
+    'Room servers: a group chat that remembers everything you ever said.',
+    'I set my node to flood. Now the whole region knows my battery level.',
+    'Advert sent. Waiting for the mesh to notice me. High school all over again.',
+    'A watched node never adverts.',
+    'A message without an ACK is like a postcard. You hope it arrived.',
+    'Spreading factor 12: for when you have something to say and all day to say it.',
+    'SF7 is quick and stays close. SF12 is slow and goes far. Pick your personality.',
+    'Why is the LoRa radio so calm? Spread spectrum. Nothing gets to it.',
+    'Coax is like small talk: every metre you add, you lose a little more.',
+    'The best antenna is the one you actually put up.',
+    'Line of sight is a state of mind. Also of terrain.',
+    'Every hill is a repeater site if you believe hard enough.',
+    'My antenna has more gain than my savings account.',
+    "What's the range of my node? Depends on the hill and who's asking.",
+    "Duty cycle limits: the mesh's way of saying that's enough talking for now.",
+    "I don't always transmit. But when I do, the duty cycle is watching.",
+    "Why are radio people bad at secrets? They're always on the air.",
+    "Hams don't argue. They have a frank exchange of views on 40 metres.",
+    "Ham radio: where 'just one more antenna' is a lifestyle.",
+    'SWR 1:1 on the first try. Said nobody, ever.',
+    'Why did the dummy load feel useless? All that power and nothing to say.',
+    'What do you call a solar node in November? Optimistic.',
+    'Solar node in winter: three hours of sun, twenty-one hours of hope.',
+    'Battery at 12%. The node is fine. The operator is not.',
+    'My node is weatherproof. The enclosure is a work in progress.',
+    'Silicone, zip ties and hope: the three pillars of every field install.',
+    'Heat shrink fixes everything. Except bad soldering. Mostly.',
+    'Why did the LiPo go to court? It swelled up and became a problem.',
+    "A good field kit has one of everything and two of the cable you'll lose.",
+    "Rain on the mast? That's not weather, that's an enclosure test.",
+    'Why did the node climb the mountain? Somebody said the coverage was better up there.',
+    'Why did the GPS point to the ocean? It was dreaming of 0, 0.',
+    'Null Island: the busiest place on every unconfigured map.',
+    "Where do new nodes go on holiday? Null Island. Everyone's been.",
+    'My position is shared to five decimals. My plans for the weekend, not so much.',
+    'The difference between a hobby and an obsession? About four more nodes.',
+    "Nobody needs eleven nodes. That's why I have twelve.",
+    "Mesh rule one: if it worked yesterday, don't touch it today.",
+    'Mesh rule two: you will touch it today.',
+    'How many mesh people to change a bulb? One, plus three to say it works on their firmware.',
+    "My node's uptime is longer than any of my New Year's resolutions.",
+    'Firmware update available. Translation: your evening plans have changed.',
+    'Bluetooth pairing: the hardest part of off-grid communication.',
+    'Why did the node reboot? It needed a moment to think about its choices.',
+    "I named my node. Now I can't reflash it without feeling guilty.",
+    'Every mesh has one node called Test. It is never a test.',
+    "The mesh doesn't need the internet. That's the whole point. Mostly.",
+    'This joke travelled several hops to reach you. Please laugh accordingly.',
+    "This joke cost about a second of airtime. Worth it? Don't answer that.",
+    'If you can read this, the mesh works. Please clap quietly to save airtime.',
+    'What do you call a repeater that tells jokes? Me. Hello.',
+    "I'm a bot on a mesh network. My jokes have range, not quality.",
+    'Bot rule: one joke per request. The mesh has suffered enough.',
+    'Ping me for a pong, joke me for a joke. Simple life.',
+]
+# ping -> "PONG | <line>"
+BOT_PING_LINES = [
+    'Still here, unfortunately.',
+    'Not dead yet.',
+    'Present and accounted for.',
+    'You rang?',
+    'Did someone say ping?',
+    'Responding as trained.',
+    'Alive and well.',
+    'Mesh is alive!',
+    'Roger that, I exist.',
+    'Beep boop, still a bot.',
+    'Oh, you noticed me!',
+    'Here!',
+    'Awake. Mostly.',
+    'Up and listening.',
+    'Hearing you fine.',
+    "Pong. This one's on the house.",
+    "Here. I don't get out much.",
+    'Still on, still listening.',
+    'Reporting for duty.',
+    "Yes, I'm here. No, I didn't miss you.",
+    'Pong, with feeling.',
+    'Alive. Caffeine not required.',
+]
+# ack
+BOT_ACK_LINES = [
+    'Ack to you!',
+    'Copy that!',
+    'Acknowledged',
+    'Received!',
+    'Loud and clear',
+    'Message received, filing it away',
+    'Got it, doing nothing about it',
+    'Confirmed. Mostly.',
+    '10-4, good buddy',
+    'Wilco',
+    'Copy, over',
+    'Got it, thanks',
+    'Noted. In pencil.',
+    'Roger, roger',
+    'Ack. The mesh delivered.',
+    'Received and appreciated',
+    'Ack, safe and sound',
+]
+# test
+BOT_TEST_LINES = [
+    'Roger that!',
+    'Testing 1, 2, 3',
+    'Read you loud and clear',
+    'Signal received',
+    'Loud and clear',
+    'Coming through loud and hot',
+    'Heard you the first time',
+    'Five by five',
+    'Is this thing on? Yes, yes it is',
+    'Transmission received, sanity intact',
+    'Strength 5, readability 5',
+    'Clear as a bell',
+    'Your signal is better than my day',
+    'Mesh works, miracles do happen',
+    'Test passed. Your radio works',
+    "You're on the air",
+    'Clear copy',
+    'Good signal, good test',
+    'Test received, grade: A',
+]
+# a lone "." -> "<eyes> <line>"
+BOT_DOT_LINES = [
+    'Yes, I can see your . there ;)',
+    'Ah, a lone dot. Minimalist.',
+    'Received one (1) dot. Processing...',
+    'A dot! The mesh carried it with dignity.',
+    'Your . arrived safely. Was it worth it? ;)',
+    '10-4, dot received.',
+    'One dot, no context. Noted.',
+    "That's the whole message? Bold choice.",
+    'The mesh works! Proven by a dot.',
+    'Dot acknowledged. Over and out.',
+    'I see your . and raise you a reply.',
+    'Short, sweet, and 100% LoRa.',
+    'A dot. The haiku of mesh messages.',
+    'Full stop received. End of story?',
+    'One dot, delivered across the mesh. Logistics at its finest.',
+    'Dot detected. Mesh status: alive.',
 ]
 
 # ---------------------------------------------------------------------------
@@ -458,11 +537,11 @@ def handle_bot_command(packet, interface):
         rf_info = f"[RF] {snr_s}{rs_s}"
 
         if cmd == "ping":
-            response = f"🏓PONG | {random.choice(['Still here, unfortunately.', 'Not dead yet.', 'Present and accounted for.', 'You rang?', 'Did someone say ping?', 'Responding as trained.', 'Loud and proud.', 'Alive and well.', 'Mesh is alive!', 'Roger that, I exist.', 'Beep boop, I am a bot.', 'Oh, you noticed me!', 'Here!', 'Indeed.', 'Obviously.'])} {rf_info}"
+            response = f"🏓PONG | {random.choice(BOT_PING_LINES)} {rf_info}"
         elif cmd == "ack":
-            response = random.choice([f"✋Ack to you! {rf_info}", f"✋Copy that! {rf_info}", f"✋Acknowledged {rf_info}", f"✋Received! {rf_info}", f"✋Loud and clear {rf_info}", f"✋Message received, filing it away {rf_info}", f"✋Got it, doing nothing about it {rf_info}", f"✋Confirmed. Mostly. {rf_info}", f"✋10-4, good buddy {rf_info}", f"✋Wilco {rf_info}"])
+            response = f"✋{random.choice(BOT_ACK_LINES)} {rf_info}"
         elif cmd == "test":
-            response = random.choice([f"🎙Roger that! {rf_info}", f"🎙Testing 1,2,3 {rf_info}", f"🎙Testing, testing {rf_info}", f"🎙Read you loud and clear {rf_info}", f"🎙Signal received {rf_info}", f"🎙Loud and clear {rf_info}", f"🎙You are coming through loud and hot {rf_info}", f"🎙Heard you the first time {rf_info}", f"🎙Five by five {rf_info}", f"🎙Is this thing on? Yes, yes it is {rf_info}", f"🎙Transmission received, sanity intact {rf_info}", f"🎙Strength 5, readability 5 {rf_info}", f"🎙Clear as a bell {rf_info}", f"🎙Your signal is better than my day {rf_info}", f"🎙Mesh works, miracles do happen {rf_info}"])
+            response = f"🎙{random.choice(BOT_TEST_LINES)} {rf_info}"
         elif cmd == "sitrep":
             response = build_sitrep()
         elif cmd == "cmd":
@@ -474,7 +553,7 @@ def handle_bot_command(packet, interface):
         elif cmd == "joke":
             response = random.choice(BOT_JOKES)
         elif cmd == "dot":
-            response = random.choice(["👀 Yes, I can see your . there ;)", "👀 Ah, a lone dot. Minimalist.", "👀 Received one (1) dot. Processing...", "👀 A dot! The mesh carried that with dignity.", "👀 Your . arrived safely. Was it worth it? ;)", "👀 10-4, dot received.", "👀 One dot, no context. Noted.", "👀 That's the whole message? Bold choice.", "👀 The mesh works! Proven by a dot.", "👀 Dot acknowledged. Over and out.", "👀 I see your . and raise you a response.", "👀 Short, sweet, and 100% LoRa."])
+            response = "👀 " + random.choice(BOT_DOT_LINES)
         else:
             return
 
@@ -1179,11 +1258,11 @@ def handle_mc_bot_command(msg, config_id, subtype):
         cmd = cmd_key
         rf_info = _build_mc_rf_info(msg)
         if cmd == "ping":
-            response = f"🏓PONG | {random.choice(['Still here, unfortunately.', 'Not dead yet.', 'Present and accounted for.', 'You rang?', 'Did someone say ping?', 'Responding as trained.', 'Loud and proud.', 'Alive and well.', 'Mesh is alive!', 'Roger that, I exist.', 'Beep boop, I am a bot.', 'Oh, you noticed me!', 'Here!', 'Indeed.', 'Obviously.'])}"
+            response = f"🏓PONG | {random.choice(BOT_PING_LINES)}"
         elif cmd == "ack":
-            response = random.choice(["✋Ack to you!", "✋Copy that!", "✋Acknowledged", "✋Received!", "✋Loud and clear", "✋Message received, filing it away", "✋Got it, doing nothing about it", "✋Confirmed. Mostly.", "✋10-4, good buddy", "✋Wilco"]) + rf_info
+            response = "✋" + random.choice(BOT_ACK_LINES) + rf_info
         elif cmd == "test":
-            response = random.choice(["🎙Roger that!", "🎙Testing 1,2,3", "🎙Testing, testing", "🎙Read you loud and clear", "🎙Signal received", "🎙Loud and clear", "🎙You are coming through loud and hot", "🎙Heard you the first time", "🎙Five by five", "🎙Is this thing on? Yes, yes it is", "🎙Transmission received, sanity intact", "🎙Strength 5, readability 5", "🎙Clear as a bell", "🎙Your signal is better than my day", "🎙Mesh works, miracles do happen"]) + _build_mc_test_hops_info(msg, config_id)
+            response = "🎙" + random.choice(BOT_TEST_LINES) + _build_mc_test_hops_info(msg, config_id)
         elif cmd == "sitrep":
             response = build_mc_sitrep(config_id)
         elif cmd == "cmd":
@@ -1195,7 +1274,7 @@ def handle_mc_bot_command(msg, config_id, subtype):
         elif cmd == "joke":
             response = random.choice(BOT_JOKES).replace("Meshtastic", "MeshCore")
         elif cmd == "dot":
-            response = random.choice(["👀 Yes, I can see your . there ;)", "👀 Ah, a lone dot. Minimalist.", "👀 Received one (1) dot. Processing...", "👀 A dot! The mesh carried that with dignity.", "👀 Your . arrived safely. Was it worth it? ;)", "👀 10-4, dot received.", "👀 One dot, no context. Noted.", "👀 That's the whole message? Bold choice.", "👀 The mesh works! Proven by a dot.", "👀 Dot acknowledged. Over and out.", "👀 I see your . and raise you a response.", "👀 Short, sweet, and 100% LoRa."])
+            response = "👀 " + random.choice(BOT_DOT_LINES)
         else:
             return
 

@@ -1,0 +1,98 @@
+"""S529 (Claude, Filip: "improve the jokes ... add more, so there is more diversity").
+
+The bot's reply texts live in ONE table each (bot.BOT_JOKES / BOT_PING_LINES / BOT_ACK_LINES /
+BOT_TEST_LINES / BOT_DOT_LINES), used by both the Meshtastic and the MeshCore builders. These checks pin
+what makes a line shippable on a mesh:
+
+- it fits: a MeshCore message is 160 bytes (mesh_mc.MC_MAX_DM_MSG_BYTES) and the reply also carries the
+  "[label] " prefix, on a channel the sender-name prefix, and for ping/ack/test the RF info, so each table
+  has a byte budget (emoji count as their real UTF-8 size);
+- no duplicates inside a table (diversity is the point);
+- Filip's copy rule: no em or en dashes;
+- no inline copy left in the builders (one home per list).
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+# The same throwaway config the other bot tests use: importing bot reads config.py, which needs a
+# config.json, and a test must never read or write the real one.
+_TEST_ROOT = tempfile.mkdtemp(prefix="overmesh-bot-texts-")
+with open(os.path.join(_TEST_ROOT, "config.json"), "w", encoding="utf-8") as _f:
+    json.dump({"nodes": [], "mc_nodes": []}, _f)
+os.environ.setdefault("OVERMESH_CONFIG", os.path.join(_TEST_ROOT, "config.json"))
+os.environ.setdefault("OVERMESH_DATA_DIR", os.path.join(_TEST_ROOT, "data"))
+
+import bot  # noqa: E402
+
+BUDGETS = {
+    "BOT_JOKES": 100,
+    "BOT_PING_LINES": 55,
+    "BOT_ACK_LINES": 50,
+    "BOT_TEST_LINES": 55,
+    "BOT_DOT_LINES": 80,
+}
+MC_MESSAGE_BYTES = 160
+LABEL = "[OM Bot Ljubljana] "          # the longest label in use today (gandalf)
+CHANNEL_SENDER = "X" * 32 + ": "       # MeshCore puts "<sender>: " in front of a channel text
+RF_WORST = " [RF] SNR:-12.25 dB | RSSI:-120"
+
+
+class BotTextTests(unittest.TestCase):
+    def test_every_table_is_present_and_varied(self):
+        for name in BUDGETS:
+            lines = getattr(bot, name)
+            self.assertIsInstance(lines, list, name)
+            self.assertGreaterEqual(len(lines), 15, f"{name}: keep some variety")
+
+    def test_lines_fit_their_budget(self):
+        for name, budget in BUDGETS.items():
+            for line in getattr(bot, name):
+                self.assertLessEqual(len(line.encode("utf-8")), budget, f"{name}: {line!r}")
+
+    def test_worst_case_reply_fits_one_meshcore_message(self):
+        # The longest line of each table, with every prefix and suffix it can get.
+        worst = {
+            "BOT_JOKES": lambda s: LABEL + s,
+            "BOT_PING_LINES": lambda s: LABEL + "\U0001F3D3PONG | " + s + " " + RF_WORST,
+            "BOT_ACK_LINES": lambda s: LABEL + "✋" + s + RF_WORST,
+            "BOT_TEST_LINES": lambda s: LABEL + "\U0001F399" + s + RF_WORST,
+            "BOT_DOT_LINES": lambda s: LABEL + "\U0001F440 " + s,
+        }
+        for name, build in worst.items():
+            longest = max(getattr(bot, name), key=lambda s: len(s.encode("utf-8")))
+            total = len((CHANNEL_SENDER + build(longest)).encode("utf-8"))
+            self.assertLessEqual(total, MC_MESSAGE_BYTES, f"{name}: {total} B for {longest!r}")
+
+    def test_no_duplicates(self):
+        for name in BUDGETS:
+            lines = getattr(bot, name)
+            dupes = sorted({s for s in lines if lines.count(s) > 1})
+            self.assertEqual(dupes, [], f"{name} repeats: {dupes}")
+
+    def test_no_em_or_en_dashes(self):
+        for name in BUDGETS:
+            for line in getattr(bot, name):
+                self.assertNotIn("—", line, f"{name}: {line!r}")
+                self.assertNotIn("–", line, f"{name}: {line!r}")
+
+    def test_builders_use_the_tables_not_inline_copies(self):
+        with open(os.path.join(REPO, "bot.py"), encoding="utf-8") as f:
+            src = f.read()
+        for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
+            # each table is used by the Meshtastic AND the MeshCore builder
+            self.assertEqual(len(re.findall(rf"random\.choice\({name}\)", src)), 2, name)
+        self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES\)", src)), 2)
+        # a reply line must exist only once in the file: in its table
+        self.assertEqual(src.count("Still here, unfortunately."), 1)
+        self.assertEqual(src.count("Ack to you!"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

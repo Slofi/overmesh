@@ -11,25 +11,39 @@ what makes a line shippable on a mesh:
 - Filip's copy rule: no em or en dashes;
 - no inline copy left in the builders (one home per list).
 """
-import json
+import ast
 import os
 import re
-import sys
-import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO)
+BOT_SRC = os.path.join(REPO, "bot.py")
 
-# The same throwaway config the other bot tests use: importing bot reads config.py, which needs a
-# config.json, and a test must never read or write the real one.
-_TEST_ROOT = tempfile.mkdtemp(prefix="overmesh-bot-texts-")
-with open(os.path.join(_TEST_ROOT, "config.json"), "w", encoding="utf-8") as _f:
-    json.dump({"nodes": [], "mc_nodes": []}, _f)
-os.environ.setdefault("OVERMESH_CONFIG", os.path.join(_TEST_ROOT, "config.json"))
-os.environ.setdefault("OVERMESH_DATA_DIR", os.path.join(_TEST_ROOT, "data"))
+# The tables are plain literal lists, so they are READ from the source with ast instead of importing bot.
+# Importing bot at module load imports config.py, and the first module to do that fixes OverMesh's config
+# for the whole discover run (it broke the update tests when this file did it). No side effects here.
+def _tables():
+    with open(BOT_SRC, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    out = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name.startswith("BOT_") and isinstance(node.value, ast.List):
+                try:
+                    out[name] = ast.literal_eval(node.value)
+                except ValueError:
+                    pass
+    return out
 
-import bot  # noqa: E402
+
+class _Bot:
+    pass
+
+
+bot = _Bot()
+for _name, _value in _tables().items():
+    setattr(bot, _name, _value)
 
 BUDGETS = {
     "BOT_JOKES": 100,
@@ -83,7 +97,7 @@ class BotTextTests(unittest.TestCase):
                 self.assertNotIn("–", line, f"{name}: {line!r}")
 
     def test_builders_use_the_tables_not_inline_copies(self):
-        with open(os.path.join(REPO, "bot.py"), encoding="utf-8") as f:
+        with open(BOT_SRC, encoding="utf-8") as f:
             src = f.read()
         for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
             # each table is used by the Meshtastic AND the MeshCore builder

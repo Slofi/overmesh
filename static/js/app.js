@@ -4894,7 +4894,7 @@
           <div>
             <span style="font-weight:700;font-size:13px">${escHtml(c.label || c.key)}</span>
             <span style="font-family:monospace;font-size:11px;color:var(--muted);margin-left:6px">${escHtml(c.key)}</span>
-            ${obsCount ? `<span style="font-size:11px;color:var(--muted);margin-left:6px">· ${obsCount} obs</span>` : ''}
+            ${obsCount ? `<span style="font-size:11px;color:var(--muted);margin-left:6px" title="How often OM's own radio has heard this node (OM's database). Not the collector's buffer: press RC OBS count for that.">· OM heard it ${obsCount}×</span>` : ''}
           </div>
           <button class="btn" style="font-size:11px;padding:2px 8px;color:var(--red);border-color:var(--red);white-space:nowrap;flex-shrink:0" onclick="removePassiveCollector(${i})" title="Remove this collector">✕ Remove</button>
         </div>

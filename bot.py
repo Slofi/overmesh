@@ -1073,7 +1073,11 @@ def _build_mc_test_hops_info(msg, config_id):
 # and the asker loses both (S470: EDC-3 in the next room got none of CD's
 # replies; the one PONG that arrived answered the only ping no repeater
 # relayed). Random, so two bots answering the same command do not collide.
-MC_BOT_REPLY_DELAY_S = (3.0, 5.0)
+# 2-3 s since S530 (was 3-5 s, Filip: too long). Measured on CD's own records,
+# 442 messages 2026-10-24..12-01: half of all repeater echoes arrive within
+# 2.5 s of the first copy, the last echo of a typical message at 2.65 s; MeshCore
+# repeaters wait random 0..2.5x airtime (tx_delay_factor 0.5), ~1.6-2.2 s here.
+MC_BOT_REPLY_DELAY_S = (2.0, 3.0)
 
 
 def _mc_bot_reply_wait():

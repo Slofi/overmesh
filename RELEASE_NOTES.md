@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.01.1
+
+### Changed
+
+- **Share with MT now and Share with MC now ask what to send.** In Settings › OM Position, both buttons now open a short question: **Cancel** (nothing is sent), **Radio only** (the radios get the position and send it with their next advert, as before), **Advert local** or **Advert flood** (the position is set and one advert goes out now). On Meshtastic, local means direct neighbours only (hop limit 0) and flood uses the radio's normal hop limit. The buttons can now share the hand-picked position too; automatic sharing still sends only a live GPS fix. If a MeshCore radio has location in adverts turned off, the question says so and offers to turn it on.
+
 ## 2026.11.22.2
 
 ### Fixed

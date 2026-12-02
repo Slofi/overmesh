@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.02.2
+
+### Changed
+
+- **One ping reply reworded** at Filip's ask, so it stays friendly.
+
 ## 2026.12.02.1
 
 ### Changed

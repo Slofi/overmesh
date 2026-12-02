@@ -102,6 +102,16 @@ class BotTextTests(unittest.TestCase):
                 self.assertNotIn("—", line, f"{name}: {line!r}")
                 self.assertNotIn("–", line, f"{name}: {line!r}")
 
+    def test_references_are_winks_not_explained(self):
+        # S533 (Claude, Filip: "A single dot. Douglas Adams would call it mostly harmless" is too much on
+        # the nose; Marvin in a line is fine, naming the author is not). In-world names (Marvin, Vogon,
+        # Yoda, the Force) stay; the author, the work's title and "as X would say" do not.
+        banned = re.compile(r"douglas adams|hitchhiker'?s|hitchhiker-|star trek|star wars|monty python|"
+                            r"tolkien|george lucas|doctor who|hemingway|would say|would call|as they say", re.I)
+        for name in BUDGETS:
+            for line in getattr(bot, name):
+                self.assertIsNone(banned.search(line), f"{name}: {line!r}")
+
     def test_builders_use_the_tables_not_inline_copies(self):
         with open(BOT_SRC, encoding="utf-8") as f:
             src = f.read()

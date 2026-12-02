@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.02.4
+
+### Changed
+
+- **A bunch more bot replies.** Ping, ack, test and dot now have 50 each, and there are 20 new jokes. Friendly, sometimes cheeky, with a nod to The Hitchhiker's Guide and Star Wars here and there.
+
 ## 2026.12.02.3
 
 ### Changed

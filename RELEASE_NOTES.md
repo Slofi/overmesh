@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.02.6
+
+### Changed
+
+- **Bot references stay a wink.** A few replies named the author or the film outright, which spelled the joke out. They now stay inside the story.
+
 ## 2026.12.02.5
 
 ### Changed

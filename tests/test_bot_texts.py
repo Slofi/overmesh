@@ -65,6 +65,11 @@ class BotTextTests(unittest.TestCase):
             self.assertIsInstance(lines, list, name)
             self.assertGreaterEqual(len(lines), 15, f"{name}: keep some variety")
 
+    def test_reply_tables_hold_thirty_lines(self):
+        # S533 (Claude, Filip: "add 8 more, so there are 30 random replies ... for all of BOT replies")
+        for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
+            self.assertEqual(len(getattr(bot, name)), 30, name)
+
     def test_lines_fit_their_budget(self):
         for name, budget in BUDGETS.items():
             for line in getattr(bot, name):
@@ -104,7 +109,7 @@ class BotTextTests(unittest.TestCase):
             self.assertEqual(len(re.findall(rf"random\.choice\({name}\)", src)), 2, name)
         self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES\)", src)), 2)
         # a reply line must exist only once in the file: in its table
-        self.assertEqual(src.count("Still here, unfortunately."), 1)
+        self.assertEqual(src.count("Beep, Boop, Bop, still a bot."), 1)
         self.assertEqual(src.count("Ack to you!"), 1)
 
 

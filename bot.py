@@ -156,7 +156,7 @@ BOT_JOKES = [
 ]
 # ping -> "PONG | <line>"
 BOT_PING_LINES = [
-    'Still here, unfortunately.',
+    'Still here, and glad you asked.',
     'Not dead yet.',
     'Present and accounted for.',
     'You rang?',
@@ -165,7 +165,7 @@ BOT_PING_LINES = [
     'Alive and well.',
     'Mesh is alive!',
     'Roger that, I exist.',
-    'Beep boop, still a bot.',
+    'Beep, Boop, Bop, still a bot.',
     'Oh, you noticed me!',
     'Here!',
     'Awake. Mostly.',
@@ -175,9 +175,17 @@ BOT_PING_LINES = [
     "Here. I don't get out much.",
     'Still on, still listening.',
     'Reporting for duty.',
-    "Yes, I'm here. No, I didn't miss you.",
-    'Pong, with feeling.',
+    "Yes, I'm here. Always nice to hear from you!",
+    'Here and smiling. In spirit, anyway.',
     'Alive. Caffeine not required.',
+    "Don't panic. I'm here.",
+    'Mostly harmless, fully awake.',
+    'Here, and I know where my towel is.',
+    'So long, and thanks for the ping!',
+    'Listening. The answer is still 42.',
+    'Here! Thanks for checking on me.',
+    'Your ping made it. So did I.',
+    'Here, keeping the mesh company.',
 ]
 # ack
 BOT_ACK_LINES = [
@@ -198,6 +206,19 @@ BOT_ACK_LINES = [
     'Ack. The mesh delivered.',
     'Received and appreciated',
     'Ack, safe and sound',
+    "Ack! Don't panic, it arrived",
+    'Received, logged, appreciated',
+    'Copy. Thanks for the message!',
+    'Got it, towel and all',
+    'Ack. Mostly harmless, fully received',
+    'Received with a friendly wave',
+    'Ack, the mesh says hi back',
+    'Message in, smile out',
+    'Got it, it made the trip',
+    "Copy that, you're coming through",
+    'Ack! Nice and clean',
+    'Received. Have a good one!',
+    'Ack, filed under Good News',
 ]
 # test
 BOT_TEST_LINES = [
@@ -207,7 +228,7 @@ BOT_TEST_LINES = [
     'Signal received',
     'Loud and clear',
     'Coming through loud and hot',
-    'Heard you the first time',
+    'Heard you, and happy to report it',
     'Five by five',
     'Is this thing on? Yes, yes it is',
     'Transmission received, sanity intact',
@@ -220,6 +241,17 @@ BOT_TEST_LINES = [
     'Clear copy',
     'Good signal, good test',
     'Test received, grade: A',
+    "Test complete. Don't panic, it works",
+    'Test result: 42. Also, it works',
+    'Mostly harmless, fully readable',
+    'Your radio and I are on speaking terms',
+    'Received. You can put the towel away',
+    'Test received, the mesh approves',
+    'Coming in nice and clean',
+    'Got your test, sending a wave back',
+    'Test heard, all systems friendly',
+    'Signal solid, operator excellent',
+    'Test OK. Carry on, good work',
 ]
 # a lone "." -> "<eyes> <line>"
 BOT_DOT_LINES = [
@@ -239,6 +271,20 @@ BOT_DOT_LINES = [
     'Full stop received. End of story?',
     'One dot, delivered across the mesh. Logistics at its finest.',
     'Dot detected. Mesh status: alive.',
+    'A single dot. Douglas Adams would call it mostly harmless.',
+    "Dot received. Don't panic, it's only punctuation.",
+    'One dot. The answer is 42, the question is still a mystery.',
+    'Got your dot. Keeping it safe, next to my towel.',
+    'A dot! Short messages save airtime. Thank you.',
+    'Dot spotted. Hello to you too!',
+    'That dot travelled far to say hi. Hi back!',
+    'One small dot for you, one giant hop for the mesh.',
+    'Dot logged. Every great story starts somewhere.',
+    "A dot! I'll take it as a friendly wave.",
+    'Your dot made it. The mesh is proud of it.',
+    'Dot received. Waiting eagerly for the sequel.',
+    'One dot. Morse code fans approve.',
+    'A tiny dot with a big journey. Welcome!',
 ]
 
 # ---------------------------------------------------------------------------

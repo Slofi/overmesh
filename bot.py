@@ -175,7 +175,7 @@ BOT_PING_LINES = [
     "Here. I don't get out much.",
     'Still on, still listening.',
     'Reporting for duty.',
-    "Yes, I'm here. Always nice to hear from you!",
+    "Yes, I'm here. I didn't miss your message.",
     'Here and smiling. In spirit, anyway.',
     'Alive. Caffeine not required.',
     "Don't panic. I'm here.",

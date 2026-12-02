@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.02.1
+
+### Changed
+
+- **The bot has 30 different replies for ping, ack, test and a lone dot.** It picks one at random, so the same answer comes round less often. A few lines that read cold were rewritten to stay friendly, and some new ones borrow from The Hitchhiker's Guide to the Galaxy. Jokes keep their longer list.
+
 ## 2026.12.01.5
 
 ### Changed

@@ -153,6 +153,11 @@ BOT_JOKES = [
     "I'm a bot on a mesh network. My jokes have range, not quality.",
     'Bot rule: one joke per request. The mesh has suffered enough.',
     'Ping me for a pong, joke me for a joke. Simple life.',
+    "A packet walks into a bar. Barman: we don't serve your type. Packet: I'm just passing through.",
+    'Why did the antenna get invited to every party? It picked up everything.',
+    'I asked my repeater how it felt. It said: same as you, just louder.',
+    "Why did the node pack a towel? A hitchhiker said it's the most useful thing you can carry.",
+    "My node has 99 problems. It's still counting the hops to number 100.",
 ]
 # ping -> "PONG | <line>"
 BOT_PING_LINES = [
@@ -186,6 +191,11 @@ BOT_PING_LINES = [
     'Here! Thanks for checking on me.',
     'Your ping made it. So did I.',
     'Here, keeping the mesh company.',
+    'Here. Oh no, not again, said the bowl of petunias.',
+    "I'd stand up, but I'm a bot. Here anyway!",
+    'Pong! My one move, and I nail it every time.',
+    'Here, pretending this is a busy day.',
+    'Here! I was just practising my pong.',
 ]
 # ack
 BOT_ACK_LINES = [
@@ -219,6 +229,11 @@ BOT_ACK_LINES = [
     'Ack! Nice and clean',
     'Received. Have a good one!',
     'Ack, filed under Good News',
+    'Ack! Your message has been hugged',
+    'Received. I read it twice, it was that good',
+    'Ack! The mesh did a little dance',
+    'Got it. Framing it for the wall',
+    'Ack: stamped, approved, mildly admired',
 ]
 # test
 BOT_TEST_LINES = [
@@ -252,6 +267,11 @@ BOT_TEST_LINES = [
     'Test heard, all systems friendly',
     'Signal solid, operator excellent',
     'Test OK. Carry on, good work',
+    'Test passed. The Babel fish got every word',
+    'Loud, clear, and slightly handsome',
+    'Test received. Your radio deserves a biscuit',
+    'Test OK. Somewhere a repeater is very proud',
+    'Signal so clear I can see my reflection',
 ]
 # a lone "." -> "<eyes> <line>"
 BOT_DOT_LINES = [
@@ -285,6 +305,11 @@ BOT_DOT_LINES = [
     'Dot received. Waiting eagerly for the sequel.',
     'One dot. Morse code fans approve.',
     'A tiny dot with a big journey. Welcome!',
+    'A dot! The mesh carried it like a tiny, precious egg.',
+    'Dot received. Framed and hung in the server room.',
+    'One dot. Deep Thought is still working out what it means.',
+    "A dot! In Morse that's an E. E for excellent.",
+    'Your dot joins my collection. The other one was lonely.',
 ]
 
 # ---------------------------------------------------------------------------

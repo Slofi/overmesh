@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.02.5
+
+### Changed
+
+- **Twenty more bot replies for every trigger word.** Ping, ack, test and dot now have 70 each, and there are 134 jokes. More variety: The Hitchhiker's Guide, Star Wars, Star Trek, Middle-earth and other films, plus mesh and field life.
+
 ## 2026.12.02.4
 
 ### Changed

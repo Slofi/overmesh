@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.02.3
+
+### Changed
+
+- **Five more bot replies for every trigger word** (ping, ack, test, dot and joke), on the funnier side. Ping, ack, test and dot now have 35 each.
+
 ## 2026.12.02.2
 
 ### Changed

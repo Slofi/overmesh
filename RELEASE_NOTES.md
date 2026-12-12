@@ -1,5 +1,18 @@
 # OverMesh Release Notes
 
+## 2026.12.12.3
+
+### Fixed
+
+- **The warning mark sits where the path is unknown.** When a hop in the middle of a path has no known position, the mark now sits on the first known repeater after it, not on your radio at the end. The line also breaks at the right place on uneven paths.
+- **No more double pong.** Ping replies no longer say pong twice. A few replies bring their own pong, on purpose.
+- **Each network gets its own jokes.** Jokes about things only MeshCore has are told on MeshCore only, and Meshtastic got a few of its own.
+- **MeshCore ping reports the signal**, like ack and test already did.
+
+### Changed
+
+- **More bot replies.** Ten more for ping, ack, test and dot each, and ten more jokes.
+
 ## 2026.12.12.2
 
 ### Fixed

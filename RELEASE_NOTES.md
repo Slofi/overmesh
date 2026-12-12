@@ -1,5 +1,17 @@
 # OverMesh Release Notes
 
+## 2026.12.12.2
+
+### Fixed
+
+- **No more "node seen" flood after a restart.** Every known Meshtastic node was announced again after OverMesh restarted. A node now counts as new only if this browser has never shown it.
+- **No grid lines over the map.** With the page zoom above 100%, thin lines could show where map tiles meet. Tiles now overlap slightly and are drawn without the blending that turned the overlap white.
+- **Alternate paths end at your radio.** When the sender's position is unknown, an alternate path now runs from its first known repeater to your radio, and the warning mark sits at the unknown sender end. Before, the line stopped at the last repeater with the mark on it.
+
+### Changed
+
+- **Repeater names on hover.** In the alternate paths list, hovering a repeater shows its name on the map.
+
 ## 2026.12.12.1
 
 ### Fixed

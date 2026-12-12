@@ -627,6 +627,17 @@
     return p;
   }
 
+  // Contacts that appeared while no page was open (S541): bell only, silent.
+  // Called from both contact loads (page start, and a radio that connects later);
+  // only the first non-empty list per radio per page is compared.
+  function _mcKnownFirstList(radioId, contacts) {
+    _knownNodesFirstList('mc:' + radioId, (contacts || []).map(c => c && c.id)).forEach(cid => {
+      const c = (mcContacts[radioId] || {})[cid] || {};
+      const label = _mcNotificationContactLabel(radioId, cid, c.long_name || c.name || cid);
+      _logAlert('node-new', 'MC contact seen', escHtml(label), {nodeType:'mc', contactId: cid, radioId, nodeName: label});
+    });
+  }
+
   function _scheduleMcNodeSeenNotification(radioId, contactId, fallbackLabel) {
     if (!notifReady || !radioId || !contactId) return;
     const tag = `toast-node-mc-${radioId}-${contactId}`;
@@ -1663,9 +1674,23 @@
   });
   const _knownNodesChecked = new Set();
   const _knownNodesLive = Object.create(null);   // key → ids announced live by this page
+  const _knownNodeSets = Object.create(null);    // key → Set of the saved list, kept in step
+  function _knownNodesSet(key) {
+    if (!_knownNodeSets[key]) _knownNodeSets[key] = new Set(Array.isArray(_knownNodes[key]) ? _knownNodes[key] : []);
+    return _knownNodeSets[key];
+  }
+  // The live "node seen" checks ask this (S541, Filip: "after every restart, all
+  // MT nodes generate a notification"). They compared only with the page's
+  // previous list, and right after an OM restart that list is empty (the MT radio
+  // is still connecting; the Restart button reloads the page as soon as the
+  // server answers), so every node looked new. A node is new only when this
+  // browser was never shown it, and only after the page has taken one real list.
+  function _knownNodesIsNew(key, id) {
+    return _knownNodesChecked.has(key) && !!id && !_knownNodesSet(key).has(id);
+  }
   function _knownNodesNote(key, ids, opts = {}) {
     const list = Array.isArray(_knownNodes[key]) ? _knownNodes[key] : (_knownNodes[key] = []);
-    const have = new Set(list);
+    const have = _knownNodesSet(key);
     let changed = false;
     (ids || []).forEach(id => {
       if (!id || typeof id !== 'string') return;
@@ -1674,7 +1699,10 @@
       have.add(id); list.push(id); changed = true;
     });
     if (!changed) return;
-    if (list.length > _KNOWN_NODES_MAX) list.splice(0, list.length - _KNOWN_NODES_MAX);
+    if (list.length > _KNOWN_NODES_MAX) {
+      list.splice(0, list.length - _KNOWN_NODES_MAX);
+      _knownNodeSets[key] = new Set(list);
+    }
     try { localStorage.setItem(_KNOWN_NODES_KEY, JSON.stringify(_knownNodes)); } catch (e) {}
   }
   // Once per key per page, on a non-empty list: the ids new since the last visit.
@@ -4365,7 +4393,7 @@
           const id = n.id;
           const prevSeen = _prevMtNodeSeen.get(id) || 0;
           const curSeen = n.last_heard_ts || 0;
-          if (!prevNodeIds.has(id)) {
+          if (!prevNodeIds.has(id) && _knownNodesIsNew('mt', id)) {
             const label = `${n.long_name} (${n.short_name})`;
             maybeShowInAppNodeSeen('MT node seen', `<b>${escHtml(label)}</b>`, `toast-node-mt-${id}`);
             sendNotif('Node online', `${label} appeared on mesh`, `node-${id}`, 'node');
@@ -6112,6 +6140,33 @@
     '{cartokey}':  { title: 'CARTO ★',         note: 'API key required — set it in Settings → Map.' },
     '{stadiakey}': { title: 'Stadia Maps ★',   note: 'API key required — set it in Settings → Map.' },
   };
+
+  // Hairline grid over the map (Filip, S541: "tile edges are visible, forming a
+  // visible grid"). OM's page zoom (Settings; CSS `zoom` on the body, gandalf runs
+  // 110 %) makes a 256 px tile 281.6 px, and Chromium rounds each tile's place and
+  // size on its own: tiles then leave a 1 px GAP (the map background shows) or
+  // OVERLAP by 1 px, and Leaflet 1.9.4's own `mix-blend-mode: plus-lighter` on
+  // tiles (leaflet.css, meant for exactly-touching edges) ADDS two overlapping
+  // tiles' colours there, so the overlap draws a pure white line. Measured in
+  // Chromium (1.25x / 1.5x screen, 100 / 110 % page, whole + half map zoom, OSM,
+  // ESRI topo, satellite; map background painted magenta to count gaps): default
+  // up to 6,880 gap px + white lines; plus-lighter off alone: gaps stay; overlap
+  // alone: white lines; BOTH (this + `mix-blend-mode: normal` in app.css): 0 gap px
+  // and no white line in 23 of 24 cases. Each tile is drawn 1 px larger than its
+  // grid step so the neighbour covers any gap; done in JS from the layer's own
+  // tile size so 512 px layers stay right (Leaflet 1.9.4's _initTile sets exactly
+  // these two). Keep it together with the app.css rule: either alone is worse.
+  if (window.L && L.GridLayer && typeof L.GridLayer.prototype._initTile === 'function') {
+    const _omInitTile = L.GridLayer.prototype._initTile;
+    L.GridLayer.include({
+      _initTile(tile) {
+        _omInitTile.call(this, tile);
+        const size = this.getTileSize();
+        tile.style.width = (size.x + 1) + 'px';
+        tile.style.height = (size.y + 1) + 'px';
+      },
+    });
+  }
 
   const TILE_LAYERS = {
     osm:              { label: 'OpenStreetMap',   url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 },
@@ -12527,6 +12582,7 @@
   let _senseNet     = _netChoice;   // paired with the Chat pill: one remembered choice, not two
   let _mcPathLines  = [];      // L.polyline objects for MC path lines
   let _mcHoverLines = [];      // temporary hover highlight polylines
+  let _mcAltHopLabelLayer = null;   // name label of a hovered alternate-copy hop (S541)
   let _mcActiveHoverPath = null;
   let _mcRouteEditor = null;
   let _mcSenseLogEntries = (() => {
@@ -13135,6 +13191,7 @@
             // keep whatever was already cached. _retry_contacts_async will push via SSE.
             if (!mcContacts[data.radio_id]) mcContacts[data.radio_id] = {};
             (cd.contacts || []).forEach(c => { mcContacts[data.radio_id][c.id] = c; });
+            _mcKnownFirstList(data.radio_id, cd.contacts);
             // Update any DM tab names that are still showing the raw prefix
             _mcRefreshDmContactNames(data.radio_id);
             renderMcMapMarkers();
@@ -13205,7 +13262,7 @@
       const nowTs = Math.floor(Date.now() / 1000);
       const contactLabel = _merged.long_name || _merged.name || data.id || '?';
       if (notifReady) {
-        if (isNew) {
+        if (isNew && _knownNodesIsNew('mc:' + data.radio_id, data.id)) {
           _knownNodesNote('mc:' + data.radio_id, [data.id], { live: true });
           _scheduleMcNodeSeenNotification(data.radio_id, data.id, contactLabel);
         } else if (prevSeenTs && curSeenTs > prevSeenTs && (curSeenTs - prevSeenTs) >= _returnedGapThresholdSeconds() && (nowTs - curSeenTs) <= INAPP_NODE_RECENT_WINDOW_S) {
@@ -16135,6 +16192,7 @@
   }
 
   function showMcHoverPath(pathResult, on) {
+    _mcAltHopLabelClear();
     _mcHoverLines.forEach(l => leafletMap && leafletMap.removeLayer(l));
     _mcHoverLines = [];
     _mcActiveHoverPath = on && pathResult ? pathResult : null;
@@ -16796,6 +16854,8 @@
         <span class="mc-alt-hop-idx">hop ${i + 1}</span>`;
       if (hopLat != null && hopLon != null) {
         rows.push(`<button class="mc-hop-focus mc-alt-hop-btn" title="Center the map on ${escHtml(label)} via this copy's path"
+          onmouseenter="_mcAltHopLabel(event,${entryIdx},${copyIdx},${i},true)"
+          onmouseleave="_mcAltHopLabel(event,${entryIdx},${copyIdx},${i},false)"
           onclick="event.stopPropagation();_mcFocusAltCopyHop(event,${entryIdx},${copyIdx},${i})">${inner}</button>`);
       } else {
         rows.push(`<div class="mc-alt-hop" title="No GPS position for this hop">${inner}
@@ -16912,9 +16972,13 @@
     return _mcAltCopyRelayChain(entry, copy, radioLat, radioLon);
   }
 
-  // What is left when the endpoints are unknown: the resolved repeaters of this
-  // copy, in the order the packet collected them. Honest, labelled, and better
-  // than a click that appears to do nothing.
+  // What is left when the copy could not be decoded with both ends known: its
+  // resolved repeaters in the order the packet collected them (first = nearest
+  // the sender), plus whichever END is known. The receiver is always us: when
+  // our radio has a position the line ends there (Filip, S541: the fallback
+  // dropped ERA-3 although its position was known, and put the "!" on the last
+  // repeater, blaming "the sender or our own position"). The "!" sits on the end
+  // that is actually unknown, and the text names it, like the main path does.
   function _mcAltCopyRelayChain(entry, copy, radioLat, radioLon) {
     const hashBytes = Number(copy?.path_hash_size ?? (copy?.path_hash_mode != null ? Number(copy.path_hash_mode) + 1 : 0));
     const charsPerHop = (Number.isFinite(hashBytes) && hashBytes > 0 ? hashBytes : 2) * 2;
@@ -16926,7 +16990,9 @@
     if (!hopCount || !raw) return null;
     const senderLat = entry?.lat ?? null;
     const senderLon = entry?.lon ?? null;
-    const points = [];
+    const senderKnown = senderLat != null && senderLon != null;
+    const radioKnown = radioLat != null && radioLon != null;
+    const relays = [];
     let unresolved = 0;
     for (let i = 0; i < hopCount; i++) {
       const hash = raw.slice(i * charsPerHop, (i + 1) * charsPerHop);
@@ -16937,17 +17003,40 @@
       const contact = resolution?.contact || findMcContactByKeyPrefix(hash, entry?.radioId);
       const lat = contact?.latitude ?? contact?.lat;
       const lon = contact?.longitude ?? contact?.lon;
-      if (lat != null && lon != null) points.push([lat, lon]);
+      if (lat != null && lon != null) relays.push([lat, lon]);
       else unresolved += 1;
     }
+    if (!relays.length) return null;
+    const points = [...(senderKnown ? [[senderLat, senderLon]] : []), ...relays, ...(radioKnown ? [[radioLat, radioLon]] : [])];
     if (points.length < 2) return null;
+    let warnPointIndex = null, warningText = '', statusNote = '';
+    if (!senderKnown && !radioKnown) {
+      warnPointIndex = 0;
+      warningText = 'Sender and our own position unknown: this copy is drawn between its known repeaters only.';
+      statusNote = 'sender and our own position unknown, repeaters only';
+    } else if (!senderKnown) {
+      warnPointIndex = 0;
+      warningText = 'Sender position unknown: this copy is drawn from its first known repeater to us.';
+      statusNote = 'sender position unknown, the line starts at the first known repeater';
+    } else if (!radioKnown) {
+      warnPointIndex = points.length - 1;
+      warningText = 'Our own position unknown: this copy is drawn from the sender to its last known repeater.';
+      statusNote = 'our own position unknown, the line ends at the last known repeater';
+    } else {
+      warningText = 'Drawn from the sender through its known repeaters to us.';
+      statusNote = 'drawn through its known repeaters';
+    }
     return {
       points,
       kind: 'message',
       partial: true,
       relayChainOnly: true,
+      senderKnown,
+      radioKnown,
       unresolvedHops: unresolved,
-      warningText: 'Relay chain only: the sender or our own position is unknown, so this copy is drawn from its repeaters alone.',
+      ...(warnPointIndex != null ? { warnPointIndex } : {}),
+      warningText,
+      statusNote,
     };
   }
 
@@ -16956,8 +17045,8 @@
   function _mcAltCopyStatusText(pathResult) {
     if (!pathResult?.points?.length) return '';
     const parts = ['Shown on map'];
-    if (pathResult.relayChainOnly) {
-      parts.push('relay chain only, no sender or own position');
+    if (pathResult.relayChainOnly && pathResult.statusNote) {
+      parts.push(pathResult.statusNote);
     }
     const unknown = Number(pathResult.unresolvedHops) || 0;
     if (unknown) {
@@ -16969,15 +17058,18 @@
     if (ambiguous) {
       parts.push(`${ambiguous} hop id${ambiguous !== 1 ? 's are' : ' is'} ambiguous, so this line is a best guess`);
     }
-    return parts.join('. ') + '.';
+    // Each part is its own sentence: capital first letter (S541).
+    return parts.map(t => t.charAt(0).toUpperCase() + t.slice(1)).join('. ') + '.';
   }
 
   function _mcAltCopyNoPathText(entry) {
     const [radioLat] = _mcSenseRadioPos(entry?.radioId);
     const noSender = entry?.lat == null || entry?.lon == null;
-    if (noSender && radioLat == null) return 'Not shown on map: neither this message nor our radio has a known position.';
-    if (noSender) return 'Not shown on map: this message has no sender position, and fewer than two of its repeaters are known.';
-    if (radioLat == null) return 'Not shown on map: our radio has no position, and fewer than two of this copy\'s repeaters are known.';
+    // One known end + one known repeater is already a line (S541), so with an end
+    // known, "nothing drawn" means no repeater of this copy has a position.
+    if (noSender && radioLat == null) return 'Not shown on map: neither the sender nor our radio has a known position, and fewer than two of this copy\'s repeaters are known.';
+    if (noSender) return 'Not shown on map: this message has no sender position, and none of this copy\'s repeaters has a known position.';
+    if (radioLat == null) return 'Not shown on map: our radio has no position, and none of this copy\'s repeaters has a known position.';
     return 'Not shown on map: no hop in this copy matched a known position.';
   }
 
@@ -17139,6 +17231,48 @@
     return { hash: raw.slice(hopIdx * chars, (hopIdx + 1) * chars), chars };
   }
 
+  // The contact a hop row of an alternate copy stands for: the same resolution
+  // the row itself shows (sender + our position as anchors, hop index, count).
+  function _mcAltCopyHopContact(entry, copy, hopIdx) {
+    const { hash, chars } = _mcAltCopyHashAt(copy, hopIdx);
+    if (!hash) return null;
+    const declared = Number(copy.path_len);
+    const hopCount = Number.isFinite(declared) && declared >= 0 && declared !== 255
+      ? declared
+      : Math.ceil(String(copy.path || '').length / chars);
+    const [radioLat, radioLon] = _mcSenseRadioPos(entry.radioId);
+    const resolution = _mcPickPathHopResolution(hash, entry.radioId, radioLat, radioLon,
+      entry.lat ?? null, entry.lon ?? null, hopIdx, hopCount, { requireGps: false });
+    return resolution?.contact || findMcContactByKeyPrefix(hash, entry.radioId);
+  }
+
+  // Hovering a repeater row in the alternate paths list shows that repeater's
+  // name on the map, in the map's own label style, while the mouse is on the row
+  // (Filip, S541). One label at a time; it also goes whenever the drawn path
+  // changes or clears (showMcHoverPath), so a popup closed mid-hover leaves none.
+  function _mcAltHopLabelClear() {
+    if (_mcAltHopLabelLayer && leafletMap) leafletMap.removeLayer(_mcAltHopLabelLayer);
+    _mcAltHopLabelLayer = null;
+  }
+  function _mcAltHopLabel(ev, entryIdx, copyIdx, hopIdx, on) {
+    _mcAltHopLabelClear();
+    if (!on || !leafletMap) return;
+    const here = _mcAltEntryArg(entryIdx, ev);
+    if (!here.entry) return;
+    const copy = _mcAltPathCopies(here.entry)[copyIdx];
+    if (!copy) return;
+    const c = _mcAltCopyHopContact(here.entry, copy, hopIdx);
+    const lat = c?.latitude ?? c?.lat;
+    const lon = c?.longitude ?? c?.lon;
+    if (lat == null || lon == null) return;
+    const name = c.long_name || c.adv_name || c.name || c.id || '?';
+    _mcAltHopLabelLayer = L.marker([lat, lon], {
+      icon: L.divIcon({ className: '', html: '', iconSize: [0, 0] }),
+      interactive: false, keyboard: false,
+    }).bindTooltip(escHtml(name), { permanent: true, direction: 'right', className: 'map-label', offset: [8, 0] })
+      .addTo(leafletMap);
+  }
+
   // Clicking a repeater inside an alternate copy draws THAT copy's path and
   // centres the map on the hop: the same gesture the main path offers, so the
   // alternate list is not a dead end.
@@ -17153,15 +17287,7 @@
     _mcAltPathPinned = { entry, uid: _mcEntryUid(entry), copyIdx, domIdx: here.domIdx };
     _mcShowAltCopyPath(here.idx, copyIdx, here.domIdx);
     _mcSetAltCopyActive(here.domIdx, copyIdx);
-    const { hash, chars } = _mcAltCopyHashAt(copy, hopIdx);
-    const declared = Number(copy.path_len);
-    const hopCount = Number.isFinite(declared) && declared >= 0 && declared !== 255
-      ? declared
-      : Math.ceil(String(copy.path || '').length / chars);
-    const [radioLat, radioLon] = _mcSenseRadioPos(entry.radioId);
-    const resolution = _mcPickPathHopResolution(hash, entry.radioId, radioLat, radioLon,
-      entry.lat ?? null, entry.lon ?? null, hopIdx, hopCount, { requireGps: false });
-    const contact = resolution?.contact || findMcContactByKeyPrefix(hash, entry.radioId);
+    const contact = _mcAltCopyHopContact(entry, copy, hopIdx);
     const hopLat = contact?.latitude ?? contact?.lat;
     const hopLon = contact?.longitude ?? contact?.lon;
     const markerId = String(contact?.id || contact?.full_key || '').slice(0, 12);
@@ -17887,12 +18013,7 @@
               .then(cd => {
                 if (!mcContacts[n.id]) mcContacts[n.id] = {};
                 (cd.contacts || []).forEach(c => { mcContacts[n.id][c.id] = c; });
-                // Contacts that appeared while no page was open (S541): bell only, silent.
-                _knownNodesFirstList('mc:' + n.id, (cd.contacts || []).map(c => c && c.id)).forEach(cid => {
-                  const c = mcContacts[n.id][cid] || {};
-                  const label = _mcNotificationContactLabel(n.id, cid, c.long_name || c.name || cid);
-                  _logAlert('node-new', 'MC contact seen', escHtml(label), {nodeType:'mc', contactId: cid, radioId: n.id, nodeName: label});
-                });
+                _mcKnownFirstList(n.id, cd.contacts);
                 _mcRefreshDmContactNames(n.id);
                 renderMcMapMarkers();
                 renderMcSensePanel();

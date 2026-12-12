@@ -53,13 +53,34 @@ function build(opts) {
 
 const COPY = { path: 'ead8c2aa9da4', path_len: 3, path_hash_size: 2, path_hash_mode: 1 };
 
-// 1. Sender position unknown: the relay chain is drawn from the repeaters.
-const noSender = build({ radioPos: [46.04, 14.50] });
+// 1. Sender position unknown, our radio known: repeaters in packet order, then US.
+//    S541 (Filip): the fallback dropped ERA-3 although its position was known, and
+//    put the "!" on the last repeater with "the sender or our own position is
+//    unknown". The receiver ends the line; the "!" marks the unknown SENDER end.
+const RADIO = [46.04, 14.50];
+const noSender = build({ radioPos: RADIO });
 const chain = noSender.copyPath({ radioId: 'r1', lat: null, lon: null }, COPY);
 assert(chain, 'a copy with no sender position must still draw its relay chain');
 assert(chain.relayChainOnly === true, 'the relay-chain result must say so');
-assert(chain.points.length === 3, `expected 3 relay points, got ${chain.points.length}`);
-assert(/repeaters|relay chain/i.test(chain.warningText || ''), 'the chain must be labelled honestly');
+assert(chain.points.length === 4, `expected 3 relays + our radio, got ${chain.points.length}`);
+assert(JSON.stringify(chain.points[0]) === JSON.stringify([46.05, 14.51]), 'the line starts at the first repeater (ead8)');
+assert(JSON.stringify(chain.points[3]) === JSON.stringify(RADIO), 'the line ends at our own radio');
+assert(chain.warnPointIndex === 0, 'the "!" marks the unknown sender end, not the last repeater');
+assert(/sender position unknown/i.test(chain.warningText) && !/own position/i.test(chain.warningText),
+  'the warning names only what is unknown: ' + chain.warningText);
+
+// 1b. Our radio unknown, sender known: sender first, "!" at our end.
+const noRadio = build({ radioPos: [null, null] });
+const fromSender = noRadio.copyPath({ radioId: 'r1', lat: 46.1, lon: 14.6 }, COPY);
+assert(fromSender && fromSender.points.length === 4, 'sender + 3 relays');
+assert(JSON.stringify(fromSender.points[0]) === JSON.stringify([46.1, 14.6]), 'the line starts at the sender');
+assert(fromSender.warnPointIndex === 3, 'the "!" marks our unknown end');
+assert(/own position unknown/i.test(fromSender.warningText), 'the warning names our position');
+
+// 1c. Both unknown: repeaters only, said so.
+const neither = noRadio.copyPath({ radioId: 'r1', lat: null, lon: null }, COPY);
+assert(neither && neither.points.length === 3 && neither.warnPointIndex === 0, 'repeaters only');
+assert(/sender and our own position unknown/i.test(neither.warningText), 'both named');
 
 // 2. Every endpoint known: the normal decoded path is used, not the chain.
 const full = build({
@@ -75,9 +96,12 @@ const nothing = build({ radioPos: [46.04, 14.50] });
 const none = nothing.copyPath({ radioId: 'r1', lat: null, lon: null }, { path: 'ffff', path_len: 1, path_hash_size: 2 });
 assert(none === null, 'a copy with no positioned hop and no endpoints stays undrawable');
 
-// 4. A single positioned hop is not a line.
+// 4. A single positioned hop: with our radio known it is the last leg (hop -> us),
+//    as on the main path; with no end known it is no line.
 const oneHop = nothing.copyPath({ radioId: 'r1', lat: null, lon: null }, { path: 'ead8', path_len: 1, path_hash_size: 2 });
-assert(oneHop === null, 'one point is not a path');
+assert(oneHop && oneHop.points.length === 2, 'one repeater + our radio is a line');
+const oneHopNoEnds = noRadio.copyPath({ radioId: 'r1', lat: null, lon: null }, { path: 'ead8', path_len: 1, path_hash_size: 2 });
+assert(oneHopNoEnds === null, 'one point and no known end is not a path');
 
 // 5. A click that cannot draw must not leave a silent pin behind.
 const click = extract('_mcAltCopyClick');
@@ -88,8 +112,45 @@ assert(click.includes("_mcSetAltCopyActive(here.domIdx, -1)"),
 
 // 6. The status line says which kind of line is on the map.
 const status = extract('_mcAltCopyStatusText');
-assert(status.includes('relayChainOnly'), 'the status text must mention the relay-chain case');
+assert(status.includes('relayChainOnly') && status.includes('statusNote'), 'the status text must mention the relay-chain case');
+const statusFn = new Function(status + '\nreturn _mcAltCopyStatusText;')();
+const st = statusFn(chain);
+assert(/\. Sender position unknown/.test(st) && !/own position/i.test(st), 'the status line names only what is unknown, as a sentence: ' + st);
 const noPath = extract('_mcAltCopyNoPathText');
 assert(noPath.includes('repeaters'), 'the no-path text must explain what was missing');
+
+// 7. Hovering a repeater row shows its name label on the map (Filip, S541),
+//    one at a time, escaped, gone on leave, and gone whenever the path changes.
+{
+  const added = [], removed = [];
+  const L = { divIcon: o => o, marker: (ll, o) => ({ ll, o, bindTooltip(c, t) { this.tip = c; this.topt = t; return this; },
+                                                     addTo() { added.push(this); return this; } }) };
+  const map = { removeLayer: l => removed.push(l) };
+  const contact = { long_name: 'SI-LJ <Askerceva>', latitude: 46.05, longitude: 14.51 };
+  const body = [
+    'let _mcAltHopLabelLayer = null;',
+    'function escHtml(x) { return String(x).replace(/</g, "&lt;").replace(/>/g, "&gt;"); }',
+    'function _mcAltEntryArg() { return { entry: { radioId: "r1" }, idx: 0 }; }',
+    'function _mcAltPathCopies() { return [{ path: "ead8" }]; }',
+    'function _mcAltCopyHopContact(e, c, i) { return i === 0 ? CONTACT : { long_name: "nogps" }; }',
+    extract('_mcAltHopLabelClear'),
+    extract('_mcAltHopLabel'),
+    'return { hover: _mcAltHopLabel, clear: _mcAltHopLabelClear };',
+  ].join('\n');
+  const api = new Function('L', 'leafletMap', 'CONTACT', body)(L, map, contact);
+  api.hover(null, 0, 0, 0, true);
+  assert(added.length === 1 && added[0].ll[0] === 46.05 && added[0].ll[1] === 14.51, 'a label at the repeater');
+  assert(added[0].tip === 'SI-LJ &lt;Askerceva&gt;' && added[0].topt.className === 'map-label' && added[0].topt.permanent,
+         'its name, escaped, in the map label style');
+  api.hover(null, 0, 0, 0, false);
+  assert(removed.length === 1 && removed[0] === added[0], 'gone when the mouse leaves');
+  api.hover(null, 0, 0, 1, true);
+  assert(added.length === 1, 'a hop with no position shows no label');
+  api.hover(null, 0, 0, 0, true); api.hover(null, 0, 0, 0, true);
+  assert(added.length === 3 && removed.length === 2, 'one label at a time');
+  assert(/function showMcHoverPath\(pathResult, on\) \{\s*_mcAltHopLabelClear\(\);/.test(src), 'a path change clears the label');
+  assert(src.indexOf('let _mcAltHopLabelLayer') < src.indexOf('function showMcHoverPath'), 'declared before its first possible use');
+  assert(/onmouseenter="_mcAltHopLabel\(event,\$\{entryIdx\},\$\{copyIdx\},\$\{i\},true\)"/.test(src), 'the hop rows call it');
+}
 
 console.log('ok: alternate copies draw what is known, and a failed click says so');

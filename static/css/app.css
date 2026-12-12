@@ -2424,3 +2424,10 @@
   line-height: 1.25;
 }
 .leaflet-control-attribution::-webkit-scrollbar { display: none; }
+
+    /* Map tiles: normal blending (S541). Leaflet 1.9.4 sets plus-lighter on tiles;
+       with OM's page zoom tiles overlap by a pixel and plus-lighter ADDS them into
+       a white line. Paired with the 1 px tile overlap in app.js (see the comment
+       above L.GridLayer.include there); either alone is worse. leaflet.css loads
+       first; the selector is also more specific than its rule, so order cannot undo it. */
+    .leaflet-container .leaflet-tile-pane img.leaflet-tile { mix-blend-mode: normal; }

@@ -210,7 +210,7 @@ function makeSeen(stored, nowMs = 1000 * 1000, nodes = null) {
                   omKnownNodes: nodes == null ? null : (typeof nodes === 'string' ? nodes : JSON.stringify(nodes)) };
   const ls = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
   const api = new Function('localStorage', 'Date', seenBlock + `
-    return { floor: _chatSeenFloor, note: _chatSeenNote,
+    return { floor: _chatSeenFloor, note: _chatSeenNote, nodesIsNew: _knownNodesIsNew,
              nodesFirst: _knownNodesFirstList, nodesNote: _knownNodesNote };`)(ls, { now: () => nowMs });
   api.saved = () => JSON.parse(store.omChatSeen || '{}');
   api.store = store;
@@ -530,11 +530,38 @@ assert(!/playNotificationSound|maybeShowInAppMessage|sendNotif/.test(mcMark + mt
   assert(kept.length === 5000 && kept[0] === '!n3', 'capped at 5000 per list, oldest dropped');
 }
 
+// 18b. The restart flood (Filip, S541): after an OM restart the page's first list
+//      is empty, then every node came back "new". New = never shown in this
+//      browser, and only after one real list.
+{
+  const r = makeSeen(null, 1000 * 1000, { mt: ['!a', '!b'] });
+  assert(!r.nodesIsNew('mt', '!zz'), 'before the first real list nothing is new (no baseline yet)');
+  r.nodesFirst('mt', []);                                 // the empty list right after a restart
+  assert(!r.nodesIsNew('mt', '!zz'), 'an empty list is not a baseline');
+  r.nodesFirst('mt', ['!a', '!b']);
+  assert(!r.nodesIsNew('mt', '!a') && !r.nodesIsNew('mt', '!b'), 'known nodes coming back after a restart are not new');
+  assert(r.nodesIsNew('mt', '!c'), 'a node never shown is new');
+  r.nodesNote('mt', ['!c'], { live: true });
+  assert(!r.nodesIsNew('mt', '!c'), 'once announced it is known');
+  const fresh = makeSeen(null, 1000 * 1000, null);       // first visit ever
+  fresh.nodesFirst('mt', ['!a']);
+  assert(!fresh.nodesIsNew('mt', '!a') && fresh.nodesIsNew('mt', '!new'), 'first visit: the first list is the baseline');
+  const capped = makeSeen(null, 1000 * 1000, { mt: [] });
+  capped.nodesFirst('mt', ['!seed']);
+  capped.nodesNote('mt', Array.from({ length: 5001 }, (_, i) => '!k' + i));
+  assert(capped.nodesIsNew('mt', '!seed') && !capped.nodesIsNew('mt', '!k5000'), 'the in-memory set follows the cap');
+}
+
 // 19. Wiring: both first-list checks write silent bell entries; the live paths mark
 //     their announcements; the Chat tab dot no longer hides on the Chat tab.
 {
   assert(/_knownNodesFirstList\('mt', \[\.\.\.curIds\]\)\.forEach[\s\S]{0,300}_logAlert\('node-new', 'MT node seen'/.test(src), 'MT first list goes to the bell');
-  assert(/_knownNodesFirstList\('mc:' \+ n\.id,[\s\S]{0,300}_logAlert\('node-new', 'MC contact seen'/.test(src), 'MC first list goes to the bell');
+  assert(/function _mcKnownFirstList\(radioId, contacts\) \{[\s\S]{0,300}_logAlert\('node-new', 'MC contact seen'/.test(src), 'MC first list goes to the bell');
+  assert((src.match(/_mcKnownFirstList\((n\.id|data\.radio_id), cd\.contacts\);/g) || []).length === 2,
+         'both MC contact loads (page start + late connect) take the first list');
+  // S541 restart flood: the live checks ask the saved list, not only the previous poll.
+  assert(/if \(!prevNodeIds\.has\(id\) && _knownNodesIsNew\('mt', id\)\) \{/.test(src), 'MT live "seen" asks the saved list');
+  assert(/if \(isNew && _knownNodesIsNew\('mc:' \+ data\.radio_id, data\.id\)\) \{/.test(src), 'MC live "seen" asks the saved list');
   assert(/_knownNodesNote\('mt', \[id\], \{ live: true \}\)/.test(src), 'a live MT announcement is marked');
   assert(/_knownNodesNote\('mc:' \+ data\.radio_id, \[data\.id\], \{ live: true \}\)/.test(src), 'a live MC announcement is marked');
   const firstMt = src.slice(src.indexOf("_knownNodesFirstList('mt'"), src.indexOf('prevNodeIds = curIds;'));

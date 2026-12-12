@@ -200,10 +200,29 @@ const mergeBlock = src.slice(mergeStart, mergeEnd);
 assert(!/playNotificationSound\s*\(/.test(mergeBlock),
        'a catch-up must never play a sound');
 
+// ── S541: the real "already received" record, with a fake localStorage ─────
+const seenStart = src.indexOf('  // ── What this browser already received (S541)');
+const seenEnd = src.indexOf('  // ── Live chat feed ownership');
+assert(seenStart > 0 && seenEnd > seenStart, 'the received-record block must sit before the feed block');
+const seenBlock = src.slice(seenStart, seenEnd);
+function makeSeen(stored, nowMs = 1000 * 1000, nodes = null) {
+  const store = { omChatSeen: stored == null ? null : (typeof stored === 'string' ? stored : JSON.stringify(stored)),
+                  omKnownNodes: nodes == null ? null : (typeof nodes === 'string' ? nodes : JSON.stringify(nodes)) };
+  const ls = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
+  const api = new Function('localStorage', 'Date', seenBlock + `
+    return { floor: _chatSeenFloor, note: _chatSeenNote,
+             nodesFirst: _knownNodesFirstList, nodesNote: _knownNodesNote };`)(ls, { now: () => nowMs });
+  api.saved = () => JSON.parse(store.omChatSeen || '{}');
+  api.store = store;
+  return api;
+}
+
 function makeMerge(state) {
+  const seen = state.seen || makeSeen(null);
   const code = mergeBlock + `
     return { mtMerge: _mtMergeHistory, mcMerge: _mcMergeMessages };`;
   return new Function(
+    '_chatSeenFloor', '_chatSeenNote', '_mtPruneRestoredUnread',
     'mcMessages', 'chatMsgs', 'currentTab', 'chatNetwork', 'chatChannel', 'mcChatTab',
     'activeRadioId', 'document', 'mcUnreadTabs', 'mcUnreadCounts',
     'unreadChannels', 'unreadChannelCounts', 'inactiveRadioUnread',
@@ -214,6 +233,7 @@ function makeMerge(state) {
     '_mcRebuildMessageTabs', 'chatChannels', '_msgNotifParts', '_logAlert', '_mcSenderInfo',
     '_mcMsgText', 'mcKnownChannels', 'closedMcDmTabs', 'saveMcClosedDmTabs', code
   )(
+    seen.floor, seen.note, () => { state.pruned = (state.pruned || 0) + 1; },
     state.mcMessages, state.chatMsgs, state.currentTab, state.chatNetwork,
     state.chatChannel, state.mcChatTab, state.activeRadioId, state.document,
     state.mcUnreadTabs, state.mcUnreadCounts, state.unreadChannels,
@@ -254,7 +274,7 @@ function newState() {
 
 // S486: the server replays MT history through the feed before the catch-up fetch
 // answers, so that row reaches the merge as already held. It must count on the replay.
-assert(/if \(data\.is_history\) _mtMarkCatchUpUnread\(data, _mtReplayFloor\);/.test(src),
+assert(/if \(data\.is_history\) _mtMarkCatchUpUnread\(data, _mtReplayFloorFor\(data\)\);/.test(src),
   'a replayed MT row new to the page is counted unread');
 // S486: a missed row reaches the bell's history too, on both networks, and a missed
 // DM reopens a closed tab. Filip's real sleep test found the bell empty.
@@ -317,10 +337,12 @@ assert(!/playNotificationSound|maybeShowInAppMessage|sendNotif/.test(mcMark + mt
   s.chatChannel = 1;
   const m = makeMerge(s);
   m.mtMerge([{ id: 'here', ts: 200, channel: 1, radio_id: 'r1' }], { catchUp: true });
-  assert(s.unreadChannels.size === 0, 'the channel being looked at stays clean');
+  // Filip, S541: a missed row gets its dot on ANY chat, the one on screen included.
+  assert(s.unreadChannels.has(1) && s.unreadChannelCounts[1] === 1, 'a missed row on the chat on screen gets its dot');
+  assert(s.alerts.length === 1, 'and its bell entry');
   s.document.hidden = true;
   m.mtMerge([{ id: 'hidden-row', ts: 300, channel: 1, radio_id: 'r1' }], { catchUp: true });
-  assert(s.unreadChannels.has(1), 'a hidden page is not "being looked at"');
+  assert(s.unreadChannelCounts[1] === 2, 'a hidden page counts too');
 }
 
 // 11. MC: same rules, dot and count, never on first load, never twice.
@@ -351,7 +373,175 @@ assert(!/playNotificationSound|maybeShowInAppMessage|sendNotif/.test(mcMark + mt
   const m2 = makeMerge(s);   // the tab state is captured when the harness is built
   m2.mcMerge([{ id: 'm-open', radio_id: 'r1', ts: 400, subtype: 'channel', channel: 1 }],
              { silent: true, catchUp: true });
-  assert(!s.mcUnreadTabs.has('chan:1'), 'the MC tab being looked at stays clean');
+  assert(s.mcUnreadTabs.has('chan:1'), 'a missed row on the MC chat on screen gets its dot (S541)');
+}
+
+// ── S541: a page opened fresh counts what arrived while no page was open ────
+// 12. The record itself: received rows only, strictly newer, frozen at load.
+{
+  const r = makeSeen({ 'mc:r1': 200 });
+  assert(r.floor('mc', 'r1') === 201, 'a fresh page counts rows strictly newer than the record');
+  assert(r.floor('mc', 'r2') === Infinity, 'a radio with no record counts nothing');
+  assert(r.floor('mt', 'r1') === Infinity, 'networks are kept apart');
+  r.note('mc', [{ radio_id: 'r1', ts: 300 }, { radio_id: 'r1', ts: 900, sent: true },
+                { radio_id: 'r1', ts: 1000 + 3601 }, { radio_id: 'r1', ts: 'x' }]);
+  assert(r.saved()['mc:r1'] === 300, 'sent, far-future and broken ts never move the record');
+  assert(r.floor('mc', 'r1') === 201, 'the floor stays what the page loaded with');
+  r.note('mc', [{ radio_id: 'r1', ts: 250 }]);
+  assert(r.saved()['mc:r1'] === 300, 'the record never moves backwards');
+  assert(makeSeen('{not json').floor('mc', 'r1') === Infinity, 'a broken record counts nothing');
+  assert(makeSeen('[1,2]').floor('mc', 'r1') === Infinity, 'a record of the wrong shape counts nothing');
+}
+
+// 13. MC: the first archive per radio counts the rows newer than the record, once;
+//     a live merge before it does not use the first load up; later pulls do not count.
+{
+  const s = newState();
+  s.seen = makeSeen({ 'mc:r1': 200 });
+  s.closedMcDmTabs.add('dddddddddddd');
+  s.mcMessages.push({ id: 'held', radio_id: 'r1', ts: 200, subtype: 'channel', channel: 0 });
+  const m = makeMerge(s);
+  m.mcMerge([{ id: 'live', radio_id: 'r1', ts: 260, subtype: 'channel', channel: 0 }], { silent: true });
+  assert(s.alerts.length === 0, 'a live row merged here is counted by the live path, not as missed');
+  m.mcMerge([
+    { id: 'old', radio_id: 'r1', ts: 150, subtype: 'channel', channel: 2 },
+    { id: 'held', radio_id: 'r1', ts: 200, subtype: 'channel', channel: 0 },
+    { id: 'same-second', radio_id: 'r1', ts: 200, subtype: 'channel', channel: 3 },
+    { id: 'missed', radio_id: 'r1', ts: 250, subtype: 'channel', channel: 1 },
+    { id: 'missed-dm', radio_id: 'r1', ts: 255, subtype: 'dm', from_id: 'dddddddddddd99' },
+    { id: 'live', radio_id: 'r1', ts: 260, subtype: 'channel', channel: 0 },
+    { id: 'mine', radio_id: 'r1', ts: 300, subtype: 'channel', channel: 1, sent: 1 },
+  ], { silent: true, archive: true });
+  assert(s.mcUnreadTabs.has('chan:1') && s.mcUnreadCounts['chan:1'] === 1, 'a missed channel row gets its dot, once');
+  assert(s.mcUnreadTabs.has('dm:dddddddddddd'), 'a missed DM gets its dot');
+  assert(!s.closedMcDmTabs.has('dddddddddddd'), 'a missed DM reopens its closed tab');
+  assert(!s.mcUnreadTabs.has('chan:2') && !s.mcUnreadTabs.has('chan:3'), 'rows at or before the record are history');
+  assert(s.alerts.length === 2, 'the bell logs the two missed rows, got ' + s.alerts.length);
+  assert(s.seen.saved()['mc:r1'] === 260, 'the record moves to the newest received row, not the sent one');
+  m.mcMerge([{ id: 'later', radio_id: 'r1', ts: 400, subtype: 'channel', channel: 4 }],
+            { silent: true, archive: true });
+  assert(!s.mcUnreadTabs.has('chan:4') && s.alerts.length === 2, 'only the first pull per radio is a first load');
+  m.mcMerge([{ id: 'r2-row', radio_id: 'r2', ts: 500, subtype: 'channel', channel: 5 }],
+            { silent: true, archive: true });
+  assert(!s.mcUnreadTabs.has('chan:5'), 'a radio with no record counts nothing');
+}
+
+// 14. MC: the page opening straight into a chat still marks that chat's missed
+//     rows (Filip, S541: "a notification dot on any chat with new MSGs").
+{
+  const s = newState();
+  s.seen = makeSeen({ 'mc:r1': 200 });
+  s.currentTab = 'chat'; s.chatNetwork = 'mc'; s.mcChatTab = 'chan:1';
+  makeMerge(s).mcMerge([{ id: 'x', radio_id: 'r1', ts: 250, subtype: 'channel', channel: 1 }],
+                       { silent: true, archive: true });
+  assert(s.mcUnreadTabs.has('chan:1') && s.alerts.length === 1, 'the chat opened into gets its dot and its bell entry');
+}
+
+// 15. MT: the first open (no catch-up) counts rows newer than the record, once.
+{
+  const s = newState();
+  s.seen = makeSeen({ 'mt:r1': 200 });
+  const m = makeMerge(s);
+  m.mtMerge([
+    { id: 'a', ts: 150, channel: 1, radio_id: 'r1' },
+    { id: 'b', ts: 200, channel: 1, radio_id: 'r1' },
+    { id: 'c', ts: 250, channel: 1, radio_id: 'r1', text: 'missed' },
+    { id: 'd', ts: 260, channel: 1, radio_id: 'r1', sent: true },
+    { id: 'e', ts: 270, channel: 2, radio_id: 'r2' },
+  ]);
+  assert(s.unreadChannels.has(1) && s.unreadChannelCounts[1] === 1, 'one missed MT row on the active radio');
+  assert(!s.radioUnreadChannels.r2, 'a radio with no record counts nothing');
+  assert(s.alerts.length === 1, 'the bell logs the missed MT row');
+  assert(s.seen.saved()['mt:r1'] === 250, 'the MT record moves to the newest received row');
+  assert(s.pruned === 1, 'the first open checks the restored dots once');
+  m.mtMerge([{ id: 'c', ts: 250, channel: 1, radio_id: 'r1' }]);
+  assert(s.unreadChannelCounts[1] === 1, 'the same row arriving again does not count twice');
+  const prunedBefore = s.pruned;
+  m.mtMerge([{ id: 'f', ts: 300, channel: 1, radio_id: 'r1' }], { catchUp: true });
+  assert(s.pruned === prunedBefore, 'a catch-up does not call the prune');
+}
+
+// 16. The feed's first open switches the MT replay to the record; a reopen does not.
+{
+  assert(/_mtReplayFirstLoad = !catchUp;/.test(feedBlock), 'the first open marks the replay as a first load');
+  assert(/return _mtReplayFirstLoad \? _chatSeenFloor\('mt', row && row\.radio_id\) : _mtReplayFloor;/.test(feedBlock),
+         'a first-load replay counts against the record, a reopen against the held window');
+  assert(/_mcMergeMessages\(d\.messages \|\| \[\], \{ silent: true, catchUp: opts\.catchUp === true, archive: true \}\)/.test(src),
+         'the archive pull is marked as one');
+}
+
+// 17. Dots survive a reload: MC restored for chats that still hold a received row;
+//     MT restored dots pruned once when their channel holds no received row.
+{
+  const restoreStart = src.indexOf('  const _MC_UNREAD_KEY');
+  const restoreEnd = src.indexOf('  })();', restoreStart);
+  assert(restoreStart > 0 && restoreEnd > restoreStart, 'the MC restore block must be findable');
+  const restoreSrc = src.slice(restoreStart, restoreEnd + 8);
+  const tabSrc = src.slice(src.indexOf('  function _mcCatchUpTab(msg) {'), src.indexOf('  function _mcMarkCatchUpUnread('));
+  const tabs = new Set(); const counts = Object.create(null);
+  const store = { mcUnreadState: JSON.stringify({ tabs: ['chan:1', 'chan:7', 'dm:aaaaaaaaaaaa', 5], counts: { 'chan:1': 3 } }) };
+  new Function('localStorage', 'mcMessages', 'mcUnreadTabs', 'mcUnreadCounts', '_safeUnreadCount',
+    '_copyUnreadCountStore', tabSrc + restoreSrc)(
+    { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
+    [{ subtype: 'channel', channel: 1 }, { subtype: 'dm', from_id: 'aaaaaaaaaaaa11' }],
+    tabs, counts, v => Math.max(0, Math.floor(Number(v) || 0)), x => ({ ...x }));
+  assert(tabs.has('chan:1') && counts['chan:1'] === 3, 'an MC dot with its count comes back');
+  assert(tabs.has('dm:aaaaaaaaaaaa'), 'an MC DM dot comes back');
+  assert(!tabs.has('chan:7') && tabs.size === 2, 'a dot whose chat holds no row does not come back');
+
+  const pruneSrc = src.slice(src.indexOf('  function _mtPruneRestoredUnread() {'), src.indexOf('  loadUnreadState();'));
+  const unread = new Set([1, 2, 'dm:!abc']); const uc = { 1: 2, 2: 1, 'dm:!abc': 1 };
+  const restored = new Set([1, 2, 'dm:!abc']);
+  let dots = 0;
+  const prune = new Function('_mtRestoredUnread', 'chatMsgs', 'activeRadioId', 'unreadChannels',
+    'unreadChannelCounts', 'dmContactId', '_clearUnreadCount', 'updateUnreadDots', 'renderChannelTabs',
+    pruneSrc + 'return _mtPruneRestoredUnread;')(
+    restored, [{ channel: 1, radio_id: 'r1' }, { is_dm: true, from_id: '!abc', radio_id: 'r1' },
+               { channel: 2, radio_id: 'r1', sent: true }],
+    'r1', unread, uc, m => (m.sent ? m.to_id : m.from_id), (st, k) => { delete st[k]; },
+    () => { dots++; }, () => {});
+  prune();
+  assert(unread.has(1) && unread.has('dm:!abc'), 'restored MT dots with a received row stay');
+  assert(!unread.has(2) && uc[2] === undefined, 'a restored MT dot whose channel holds only our own row goes');
+  assert(dots === 1 && restored.size === 0, 'the prune runs once and redraws');
+}
+
+// 18. Nodes seen while no page was open (S541): the first non-empty list per key
+//     is compared with the saved one, by id; live announcements never repeat.
+{
+  const r = makeSeen(null, 1000 * 1000, { mt: ['!a', '!b'], 'mc:r1': ['c1'] });
+  assert(r.nodesFirst('mt', []).length === 0, 'an empty first list compares nothing');
+  r.nodesNote('mt', ['!live'], { live: true });          // announced live by the open page
+  const mtNew = r.nodesFirst('mt', ['!a', '!b', '!c', '!c', '!live']);
+  assert(mtNew.join() === '!c', 'only the node new since the last visit, once, not the live one: ' + mtNew);
+  assert(r.nodesFirst('mt', ['!a', '!d']).length === 0, 'only the first list per page is compared');
+  const saved = JSON.parse(r.store.omKnownNodes);
+  assert(['!a', '!b', '!c', '!live', '!d'].every(id => saved.mt.includes(id)), 'every id shown is saved');
+  assert(r.nodesFirst('mc:r1', ['c1', 'c2']).join() === 'c2', 'MC contacts per radio');
+  assert(r.nodesFirst('mc:r2', ['x']).length === 0, 'a list with no saved record announces nothing');
+  assert(JSON.parse(r.store.omKnownNodes)['mc:r2'].includes('x'), 'but starts its record');
+  const fresh = makeSeen(null, 1000 * 1000, null);
+  assert(fresh.nodesFirst('mt', ['!a']).length === 0, 'the first visit ever announces nothing');
+  assert(makeSeen(null, 1000 * 1000, '{bad').nodesFirst('mt', ['!a']).length === 0, 'a broken record announces nothing');
+  assert(makeSeen(null, 1000 * 1000, { mt: 'oops' }).nodesFirst('mt', ['!a']).length === 0, 'a list of the wrong shape announces nothing');
+  const big = makeSeen(null, 1000 * 1000, { mt: [] });
+  big.nodesNote('mt', Array.from({ length: 5003 }, (_, i) => '!n' + i));
+  const kept = JSON.parse(big.store.omKnownNodes).mt;
+  assert(kept.length === 5000 && kept[0] === '!n3', 'capped at 5000 per list, oldest dropped');
+}
+
+// 19. Wiring: both first-list checks write silent bell entries; the live paths mark
+//     their announcements; the Chat tab dot no longer hides on the Chat tab.
+{
+  assert(/_knownNodesFirstList\('mt', \[\.\.\.curIds\]\)\.forEach[\s\S]{0,300}_logAlert\('node-new', 'MT node seen'/.test(src), 'MT first list goes to the bell');
+  assert(/_knownNodesFirstList\('mc:' \+ n\.id,[\s\S]{0,300}_logAlert\('node-new', 'MC contact seen'/.test(src), 'MC first list goes to the bell');
+  assert(/_knownNodesNote\('mt', \[id\], \{ live: true \}\)/.test(src), 'a live MT announcement is marked');
+  assert(/_knownNodesNote\('mc:' \+ data\.radio_id, \[data\.id\], \{ live: true \}\)/.test(src), 'a live MC announcement is marked');
+  const firstMt = src.slice(src.indexOf("_knownNodesFirstList('mt'"), src.indexOf('prevNodeIds = curIds;'));
+  assert(!/playNotificationSound|maybeShowInApp|sendNotif/.test(firstMt), 'the away nodes make no sound and no pop-up');
+  assert(/chatTabEl\.classList\.toggle\('has-unread',\s+unreadChannels\.size > 0\);/.test(src), 'MT dot on the Chat tab while any chat is unread');
+  assert(/chatTabEl\.classList\.toggle\('has-mc-unread', mcUnreadTabs\.size\s+> 0\);/.test(src), 'MC dot on the Chat tab while any chat is unread');
+  assert(!/Clear unread dot for the channel that's now visible/.test(src), 'initChat no longer clears the visible MT dot');
 }
 
 console.log('ok: chat wake feed watchdog and catch-up unread');

@@ -72,6 +72,10 @@ function makeMerge(initial) {
     'function _saveMcMessages() {}',
     'function _omLogShareProcessMessages() {}',
     'function renderMcMessages() {}',
+    // S541: the first-load record. None here, so it counts nothing, as before.
+    'const _mcArchiveMerged = new Set();',
+    'function _chatSeenFloor() { return Infinity; }',
+    'function _chatSeenNote() {}',
     "const currentTab = 'nodes'; const chatNetwork = 'mt';",
     mergeSrc,
     'return { merge: _mcMergeMessages, list: () => mcMessages };',

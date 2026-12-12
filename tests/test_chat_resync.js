@@ -37,10 +37,16 @@ assert(mergeSrc, '_mtMergeHistory() must exist');
 const chatMsgs = [
   { id: 'seen-1', ts: 20, text: 'on screen before sleep' },
 ];
+// S541: a non-catch-up merge is a fresh page's first open and counts against the
+// browser's saved record. With no record (Infinity) nothing may count, as before.
+const counted = [];
 const merge = new Function(
   'chatMsgs', 'currentTab', 'chatNetwork', 'renderChannelTabs', 'renderMessages',
+  '_mtMarkCatchUpUnread', '_chatSeenFloor', '_chatSeenNote', '_mtPruneRestoredUnread',
   'return ' + mergeSrc[0]
-)(chatMsgs, 'nodes', 'mt', () => {}, () => {});
+)(chatMsgs, 'nodes', 'mt', () => {}, () => {},
+  (raw, floor) => { if ((raw.ts || 0) >= floor) counted.push(raw.id); },
+  () => Infinity, () => {}, () => {});
 
 const added = merge([
   { id: 'seen-1', ts: 20, text: 'on screen before sleep' },
@@ -61,5 +67,6 @@ const again = merge([
   { id: 'missed-2', ts: 10, text: 'arrived while asleep' },
 ]);
 assert(again === 0 && chatMsgs.length === 2, 'a repeated resync must be a no-op');
+assert(counted.length === 0, 'with no saved record a first open counts nothing');
 
 console.log('ok: chat sleep/reconnect resync');

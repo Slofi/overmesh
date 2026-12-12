@@ -1293,11 +1293,6 @@
           ? entry
           : Array.isArray(entry?.channels) ? entry.channels : [];
         if (!channels.length) return;
-        // Don't restore unread for the active radio on page load — history replay
-        // already shows those messages when chat is opened, so restoring stale
-        // unread state here only causes phantom dots on every refresh.
-        if (rid === activeRadioId) return;
-        radioUnreadChannels[rid] = new Set(channels);
         const counts = entry && !Array.isArray(entry) && entry.counts && typeof entry.counts === 'object'
           ? entry.counts
           : {};
@@ -1306,10 +1301,46 @@
           const key = String(ch);
           restoredCounts[key] = _safeUnreadCount(counts[key] ?? 1) || 1;
         });
+        // The active radio's dots come back too (S541). They used to be dropped
+        // here ("phantom dots on every refresh"), back when a history replay
+        // counted as unread; it no longer does, and dropping them lost every dot
+        // a reload happened over. A restored dot is checked once against the
+        // rows the first open brings (_mtPruneRestoredUnread), so one whose
+        // message is gone does not stay.
+        if (rid === activeRadioId) {
+          channels.forEach(ch => {
+            unreadChannels.add(ch);
+            _mtRestoredUnread.add(ch);
+            unreadChannelCounts[ch] = restoredCounts[String(ch)];
+          });
+          return;
+        }
+        radioUnreadChannels[rid] = new Set(channels);
         if (Object.keys(restoredCounts).length) radioUnreadCounts[rid] = restoredCounts;
         inactiveRadioUnread.add(rid);
       });
     } catch(e) {}
+  }
+  const _mtRestoredUnread = new Set();
+  // Once, after the first open's stored rows are in: a restored dot whose channel
+  // holds no received row is dropped. Dots counted by this page are not touched.
+  function _mtPruneRestoredUnread() {
+    if (!_mtRestoredUnread.size) return;
+    const have = new Set();
+    chatMsgs.forEach(m => {
+      if (!m || m.sent) return;
+      if (m.radio_id && activeRadioId && m.radio_id !== activeRadioId) return;
+      have.add(m.is_dm ? ('dm:' + dmContactId(m)) : m.channel);
+    });
+    let changed = false;
+    _mtRestoredUnread.forEach(ch => {
+      if (have.has(ch)) return;
+      unreadChannels.delete(ch);
+      _clearUnreadCount(unreadChannelCounts, ch);
+      changed = true;
+    });
+    _mtRestoredUnread.clear();
+    if (changed) { updateUnreadDots(); renderChannelTabs(); }
   }
   loadUnreadState();
 
@@ -1570,6 +1601,94 @@
     }
   }
 
+  // ── What this browser already received (S541) ──────────────────────────────
+  // Filip, S541: with no OM page open, messages arrived, and a page opened later
+  // showed them as plain history: no unread dot, nothing in the bell. The S486
+  // catch-up counts only what an OPEN page missed (sleep, dropped feed); a fresh
+  // page had no record of what this browser had already seen, so it counted
+  // nothing. This is that record: per network and radio, the newest RECEIVED
+  // message ts this browser has held. Like is compared with like: an MC ts is
+  // the server's receive time, an MT ts the radio's rxTime. Sent rows never set
+  // it (an MT sent row carries the server clock, a different one), and a ts more
+  // than an hour ahead of this machine is ignored so a wrong clock cannot block
+  // counting. A fresh page counts rows strictly newer than the record it loaded.
+  const _CHAT_SEEN_KEY = 'omChatSeen';
+  const _chatSeen = (() => {
+    try {
+      const o = JSON.parse(localStorage.getItem(_CHAT_SEEN_KEY) || '{}');
+      return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+    } catch (e) { return {}; }
+  })();
+  const _chatSeenAtLoad = Object.freeze({ ..._chatSeen });   // the first-load window
+  function _chatSeenNote(net, rows) {
+    const ahead = Date.now() / 1000 + 3600;
+    let changed = false;
+    (rows || []).forEach(r => {
+      if (!r || r.sent) return;
+      const ts = Number(r.ts);
+      if (!Number.isFinite(ts) || ts <= 0 || ts > ahead) return;
+      const k = net + ':' + (r.radio_id || '');
+      if (ts > (Number(_chatSeen[k]) || 0)) { _chatSeen[k] = ts; changed = true; }
+    });
+    if (changed) { try { localStorage.setItem(_CHAT_SEEN_KEY, JSON.stringify(_chatSeen)); } catch (e) {} }
+  }
+  // Rows strictly newer than what this browser held when the page loaded (ts are
+  // whole seconds). No record = Infinity = count nothing, the S486 first load.
+  function _chatSeenFloor(net, rid) {
+    const v = Number(_chatSeenAtLoad[net + ':' + (rid || '')]);
+    return Number.isFinite(v) && v > 0 ? v + 1 : Infinity;
+  }
+
+  // ── Nodes this browser has already been shown (S541) ───────────────────────
+  // "Node seen" was worked out inside the open page only (a node missing from the
+  // page's previous list), so a node that appeared while no page was open never
+  // reached the bell (Filip, S541: "that goes to the notifications"). Per list
+  // (MT, and MC per radio) this keeps every node id the browser has been shown.
+  // A page's FIRST list per key is compared with the saved one: ids not in it
+  // go to the bell. By id, so no clock is involved. No saved list yet = nothing
+  // (the first visit after this update). An id the open page already announced
+  // live is never announced again by the first-list check.
+  const _KNOWN_NODES_KEY = 'omKnownNodes';
+  const _KNOWN_NODES_MAX = 5000;   // per list; oldest dropped first
+  const _knownNodes = (() => {
+    try {
+      const o = JSON.parse(localStorage.getItem(_KNOWN_NODES_KEY) || '{}');
+      return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+    } catch (e) { return {}; }
+  })();
+  const _knownNodesAtLoad = Object.create(null);
+  Object.keys(_knownNodes).forEach(k => {
+    if (Array.isArray(_knownNodes[k])) _knownNodesAtLoad[k] = new Set(_knownNodes[k]);
+    else delete _knownNodes[k];
+  });
+  const _knownNodesChecked = new Set();
+  const _knownNodesLive = Object.create(null);   // key → ids announced live by this page
+  function _knownNodesNote(key, ids, opts = {}) {
+    const list = Array.isArray(_knownNodes[key]) ? _knownNodes[key] : (_knownNodes[key] = []);
+    const have = new Set(list);
+    let changed = false;
+    (ids || []).forEach(id => {
+      if (!id || typeof id !== 'string') return;
+      if (opts.live) (_knownNodesLive[key] || (_knownNodesLive[key] = new Set())).add(id);
+      if (have.has(id)) return;
+      have.add(id); list.push(id); changed = true;
+    });
+    if (!changed) return;
+    if (list.length > _KNOWN_NODES_MAX) list.splice(0, list.length - _KNOWN_NODES_MAX);
+    try { localStorage.setItem(_KNOWN_NODES_KEY, JSON.stringify(_knownNodes)); } catch (e) {}
+  }
+  // Once per key per page, on a non-empty list: the ids new since the last visit.
+  function _knownNodesFirstList(key, ids) {
+    const clean = (ids || []).filter(id => id && typeof id === 'string');
+    if (!clean.length || _knownNodesChecked.has(key)) { _knownNodesNote(key, clean); return []; }
+    _knownNodesChecked.add(key);
+    const prev = _knownNodesAtLoad[key];
+    const live = _knownNodesLive[key];
+    _knownNodesNote(key, clean);
+    if (!prev) return [];
+    return [...new Set(clean)].filter(id => !prev.has(id) && !(live && live.has(id)));
+  }
+
   // ── Live chat feed ownership ───────────────────────────────────────────────
   // ONE owner for the chat EventSource. A tab that sleeps with the page visible
   // fires no visibilitychange, no pageshow and no online event, and a half-dead
@@ -1593,6 +1712,12 @@
   // the page before the catch-up fetch answers. A replayed row that is new to the
   // page is a missed message too, so it is counted here against the same window.
   let _mtReplayFloor      = Infinity;
+  // The first open of a fresh page has no held window: a replayed row counts
+  // against what this browser received on its last visit instead (S541).
+  let _mtReplayFirstLoad  = false;
+  function _mtReplayFloorFor(row) {
+    return _mtReplayFirstLoad ? _chatSeenFloor('mt', row && row.radio_id) : _mtReplayFloor;
+  }
 
   function _liveFeedTouch() { _liveFeedLastSeen = Date.now(); }
 
@@ -1622,6 +1747,7 @@
       _mtReplayFloor = catchUp && chatMsgs.length
         ? Math.max(...chatMsgs.map(m => m.ts || 0))
         : Infinity;
+      _mtReplayFirstLoad = !catchUp;
       _resyncChatFromServer({ catchUp });
     };
     feed.onmessage = e => { _liveFeedTouch(); _liveFeedOnMessage(e); };
@@ -1674,12 +1800,10 @@
           : chs.some(ch => ch.index === chatChannel);
         if (!validChannel) chatChannel = chs[0]?.index ?? 0;
         renderChannelTabs();
-        // Clear unread dot for the channel that's now visible
+        // The visible channel's dot is NOT cleared here (S541): this runs on every
+        // page load, Chat-tab switch and Refresh, so it wiped the dot of a message
+        // that arrived unseen. A dot clears when its chat is clicked, as on MC.
         if (currentTab === 'chat') {
-          unreadChannels.delete(chatChannel);
-          _clearUnreadCount(unreadChannelCounts, chatChannel);
-          updateUnreadDots();
-          renderChannelTabs();
           renderMessages();  // always sync message area with active channel/tab
           _updateMtInput();
         }
@@ -1912,8 +2036,9 @@
         updateUnreadDots();
       } else {
         if (!chatMsgs.find(m => m.id === data.id)) {
-          if (data.is_history) _mtMarkCatchUpUnread(data, _mtReplayFloor);
+          if (data.is_history) _mtMarkCatchUpUnread(data, _mtReplayFloorFor(data));
           chatMsgs.push(data);
+          _chatSeenNote('mt', [data]);
           if (chatMsgs.length > 500) chatMsgs.splice(0, chatMsgs.length - 500);
           // Ignored senders: keep the message stored (so un-ignore restores it) but
           // suppress unread/sound/notification and the live append — messages blocked.
@@ -3052,12 +3177,14 @@
 
   function updateUnreadDots() {
     saveUnreadState();
+    _saveMcUnreadState();
     _updateDocumentUnreadBadge();
     // Chat is the 2nd main tab (index 1)
     const chatTabEl = document.querySelectorAll('.tab')[1];
     if (chatTabEl) {
-      chatTabEl.classList.toggle('has-unread',    unreadChannels.size > 0 && currentTab !== 'chat');
-      chatTabEl.classList.toggle('has-mc-unread', mcUnreadTabs.size   > 0 && (currentTab !== 'chat' || chatNetwork !== 'mc'));
+      // Shown on the Chat tab too, while any chat holds new messages (Filip, S541).
+      chatTabEl.classList.toggle('has-unread',    unreadChannels.size > 0);
+      chatTabEl.classList.toggle('has-mc-unread', mcUnreadTabs.size   > 0);
     }
     // MC toggle button in chat toolbar — dot when MC has unread and MT pane is active
     const btnMt = document.getElementById('chat-net-mt');
@@ -4244,12 +4371,20 @@
             sendNotif('Node online', `${label} appeared on mesh`, `node-${id}`, 'node');
             playNotificationSound('node');
             _logAlert('node-new', 'MT node seen', escHtml(label), {nodeType:'mt', nodeId: id, nodeName: label});
+            _knownNodesNote('mt', [id], { live: true });
           } else if (prevSeen && curSeen > prevSeen && (curSeen - prevSeen) >= _returnedGapThresholdSeconds() && (nowTs - curSeen) <= INAPP_NODE_RECENT_WINDOW_S) {
             maybeShowInAppNodeReturned('MT node seen again', `<b>${escHtml(n.long_name)}</b> returned after a long gap`, `toast-node-return-mt-${id}`);
             _logAlert('node-return', 'MT node seen again', escHtml(n.long_name) + ' returned after a long gap', {nodeType:'mt', nodeId: id, nodeName: n.long_name});
           }
         });
       }
+      // Nodes that appeared while no page was open (S541): bell only, silent.
+      const _mtById = new Map(allNodes.map(n => [n.id, n]));
+      _knownNodesFirstList('mt', [...curIds]).forEach(id => {
+        const n = _mtById.get(id) || {};
+        const label = n.long_name ? `${n.long_name} (${n.short_name || '?'})` : id;
+        _logAlert('node-new', 'MT node seen', escHtml(label), {nodeType:'mt', nodeId: id, nodeName: label});
+      });
       prevNodeIds = curIds;
       _prevMtNodeSeen = new Map(allNodes.filter(n => n.id && !n.is_local).map(n => [n.id, n.last_heard_ts || 0]));
       notifReady  = true;
@@ -12472,7 +12607,10 @@
       const fk = msg.from_id.slice(0, 12);
       if (closedMcDmTabs.has(fk)) { closedMcDmTabs.delete(fk); saveMcClosedDmTabs(); }
     }
-    if (currentTab !== 'chat' || chatNetwork !== 'mc' || mcChatTab !== msgTab || document.hidden) {
+    // Filip, S541: a missed row gets its dot and its bell entry on ANY chat,
+    // the one the page opens into included: arriving unseen is the point,
+    // not which chat happens to be on screen. The dot clears on a click.
+    {
       mcUnreadTabs.add(msgTab);
       _incrementUnreadCount(mcUnreadCounts, msgTab);
       // The bell's history records it too, as a live message does: no sound and
@@ -12491,6 +12629,12 @@
       });
     }
   }
+  // Radios whose stored rows this page has already pulled once. The FIRST pull
+  // per radio is a fresh page's look at what arrived while no page was open
+  // (S541): it counts against what this browser received last time. Whichever
+  // pull answers first is the first, so the boot load and the feed's first open
+  // cannot race each other out of counting.
+  const _mcArchiveMerged = new Set();
   function _mcMergeMessages(incoming, opts = {}) {
     const before = mcMessages.length;
     const seen = new Set(mcMessages.map(_mcMessageKey));
@@ -12500,6 +12644,13 @@
       mcMessages.forEach(m => {
         const rid = m.radio_id || '';
         catchUpFloor[rid] = Math.max(catchUpFloor[rid] || 0, m.ts || 0);
+      });
+    }
+    const firstFloor = Object.create(null);
+    if (!opts.catchUp && opts.archive === true) {
+      (incoming || []).forEach(r => {
+        const rid = (r && r.radio_id) || '';
+        if (!_mcArchiveMerged.has(rid) && !(rid in firstFloor)) firstFloor[rid] = _chatSeenFloor('mc', rid);
       });
     }
     let changed = false;
@@ -12524,8 +12675,13 @@
         // counts nothing: that is a first load by another name.
         _mcMarkCatchUpUnread(msg, rid in catchUpFloor ? catchUpFloor[rid] : Infinity);
         counted = true;
+      } else if ((msg.radio_id || '') in firstFloor) {
+        _mcMarkCatchUpUnread(msg, firstFloor[msg.radio_id || '']);
+        counted = true;
       }
     });
+    if (opts.archive === true) (incoming || []).forEach(r => _mcArchiveMerged.add((r && r.radio_id) || ''));
+    _chatSeenNote('mc', incoming);
     mcMessages.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (mcMessages.length > 500) mcMessages.splice(0, mcMessages.length - 500);
     if (counted) updateUnreadDots();
@@ -12542,7 +12698,7 @@
     if ((raw.ts || 0) < floorTs) return;
     if (raw.from_id && mtIgnoredIdSet().has(raw.from_id)) return;
     const msgCh = raw.is_dm ? ('dm:' + dmContactId(raw)) : raw.channel;
-    if (currentTab === 'chat' && chatNetwork === 'mt' && chatChannel === msgCh && !document.hidden) return;
+    // No "being looked at" exception for a missed row (Filip, S541): see MC above.
     if (raw.radio_id && raw.radio_id !== activeRadioId) {
       inactiveRadioUnread.add(raw.radio_id);
       if (!radioUnreadChannels[raw.radio_id]) radioUnreadChannels[raw.radio_id] = new Set();
@@ -12590,9 +12746,13 @@
       const existing = chatMsgs.find(m => m.id === raw.id);
       if (existing) { Object.assign(existing, raw); return; }
       chatMsgs.push({ ...raw, is_history: true });
-      if (catchUp) _mtMarkCatchUpUnread(raw, floorTs);
+      // Not a catch-up = the fresh page's first open: count against what this
+      // browser received last time (S541). No record = Infinity = nothing.
+      _mtMarkCatchUpUnread(raw, catchUp ? floorTs : _chatSeenFloor('mt', raw.radio_id));
       added++;
     });
+    _chatSeenNote('mt', rows);
+    if (!catchUp) _mtPruneRestoredUnread();
     if (!added) return 0;
     chatMsgs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (chatMsgs.length > 500) chatMsgs.splice(0, chatMsgs.length - 500);
@@ -12623,7 +12783,7 @@
       .then(r => r.ok ? r.json() : null)
       .then(d => {
         if (!d) return;
-        _mcMergeMessages(d.messages || [], { silent: true, catchUp: opts.catchUp === true });
+        _mcMergeMessages(d.messages || [], { silent: true, catchUp: opts.catchUp === true, archive: true });
         if (currentTab === 'chat' && chatNetwork === 'mc') renderMcMessages();
       })
       .catch(e => console.warn('MC message archive load failed:', e));
@@ -12655,6 +12815,30 @@
   let mcChatTab       = localStorage.getItem('mcChatTab') || 'chan:0';
   const mcUnreadTabs      = new Set();
   const mcUnreadCounts    = Object.create(null);
+  // MC dots survive a reload (S541): they were never saved, so a reload wiped
+  // every dot, and the record of received rows then kept them from coming back.
+  // Restored only for a chat that still holds a received row in the saved list.
+  const _MC_UNREAD_KEY = 'mcUnreadState';
+  function _saveMcUnreadState() {
+    try {
+      localStorage.setItem(_MC_UNREAD_KEY, JSON.stringify({
+        tabs: [...mcUnreadTabs], counts: _copyUnreadCountStore(mcUnreadCounts),
+      }));
+    } catch (e) {}
+  }
+  (() => {
+    try {
+      const d = JSON.parse(localStorage.getItem(_MC_UNREAD_KEY) || '{}');
+      if (!d || !Array.isArray(d.tabs) || !d.tabs.length) return;
+      const have = new Set(mcMessages.map(_mcCatchUpTab).filter(Boolean));
+      const counts = d.counts && typeof d.counts === 'object' ? d.counts : {};
+      d.tabs.forEach(tab => {
+        if (typeof tab !== 'string' || !have.has(tab)) return;
+        mcUnreadTabs.add(tab);
+        mcUnreadCounts[tab] = _safeUnreadCount(counts[tab] ?? 1) || 1;
+      });
+    } catch (e) {}
+  })();
   let _mcLastReconnectTs  = 0;  // timestamp of last MC radio connect — used to suppress archive-replay notifications
   const mcKnownChannels   = {0: 'Public'};  // idx → display name
   const mcDmContacts      = {};             // pubkey_pre → display name
@@ -13022,6 +13206,7 @@
       const contactLabel = _merged.long_name || _merged.name || data.id || '?';
       if (notifReady) {
         if (isNew) {
+          _knownNodesNote('mc:' + data.radio_id, [data.id], { live: true });
           _scheduleMcNodeSeenNotification(data.radio_id, data.id, contactLabel);
         } else if (prevSeenTs && curSeenTs > prevSeenTs && (curSeenTs - prevSeenTs) >= _returnedGapThresholdSeconds() && (nowTs - curSeenTs) <= INAPP_NODE_RECENT_WINDOW_S) {
           const label = _mcNotificationContactLabel(data.radio_id, data.id, contactLabel);
@@ -17702,6 +17887,12 @@
               .then(cd => {
                 if (!mcContacts[n.id]) mcContacts[n.id] = {};
                 (cd.contacts || []).forEach(c => { mcContacts[n.id][c.id] = c; });
+                // Contacts that appeared while no page was open (S541): bell only, silent.
+                _knownNodesFirstList('mc:' + n.id, (cd.contacts || []).map(c => c && c.id)).forEach(cid => {
+                  const c = mcContacts[n.id][cid] || {};
+                  const label = _mcNotificationContactLabel(n.id, cid, c.long_name || c.name || cid);
+                  _logAlert('node-new', 'MC contact seen', escHtml(label), {nodeType:'mc', contactId: cid, radioId: n.id, nodeName: label});
+                });
                 _mcRefreshDmContactNames(n.id);
                 renderMcMapMarkers();
                 renderMcSensePanel();
@@ -20195,6 +20386,55 @@
     return matches[0];
   }
 
+  // A RELAYED packet has the same gap one step further out: the RX log holds the
+  // relay hops only, so the line began at the first repeater and the leg from
+  // the sender was missing (Filip, S541, testing from EDA1: EDA1 → ead8 → ERA-3
+  // drew ead8 → ERA-3 only). The received message names the sender, and the
+  // backend stores every copy it heard of that message (rx_copies) with the
+  // copy's own path, RSSI and SNR, copied from the very RX row drawn here.
+  // So the match is exact: same path AND same RSSI AND same SNR, inside the
+  // time window. Checked on gandalf's data (S541): all 8 of EDA1's messages
+  // that day, every stored copy equals one RX row on all three values.
+  // Ambiguity rule as above: two senders at different positions = no line.
+  function _mcRxHexPath(p) {
+    return String(p || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  }
+  function _mcRxRelayedSender(row, rid) {
+    const type = row.payload_type;
+    if (type !== 'TEXT_MSG' && type !== 'GRP_TXT') return null;
+    const ts = Number(row.ts);
+    if (!Number.isFinite(ts)) return null;
+    if (row.rssi == null || row.snr == null) return null;
+    const hex = _mcRxHexPath(row.path);
+    if (!hex) return null;   // no relay hops: that is _mcRxDirectSender's case
+    const rssi = Number(row.rssi), snr = Number(row.snr);
+    const matches = [];
+    for (const e of _mcSenseLogEntries) {
+      if (e.kind !== 'message') continue;
+      if (rid && e.radioId && e.radioId !== rid) continue;
+      const isChan = !e.fromId || e.fromId === '?';
+      if ((type === 'GRP_TXT') !== isChan) continue;
+      const lat = Number(e.lat), lon = Number(e.lon);
+      if (e.lat == null || e.lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      // msgTs is the server's receive time, the same clock as the RX row.
+      const eTs = Number(e.msgTs ?? e.ts_epoch);
+      const dt = Math.abs(eTs - ts);
+      if (!(dt <= MC_RX_DIRECT_MATCH_S)) continue;
+      const copies = [{ path: e.path ?? e.rawPath, rx_rssi: e.rx_rssi, rx_snr: e.rx_snr }]
+        .concat(Array.isArray(e.rx_copies) ? e.rx_copies : []);
+      const hit = copies.some(c => c && c.rx_rssi != null && c.rx_snr != null
+        && _mcRxHexPath(c.path) === hex
+        && Number(c.rx_rssi) === rssi && Number(c.rx_snr) === snr);
+      if (!hit) continue;
+      matches.push({dt, pt: [lat, lon], name: e.name || '?'});
+    }
+    if (!matches.length) return null;
+    const first = matches[0].pt;
+    if (matches.some(m => m.pt[0] !== first[0] || m.pt[1] !== first[1])) return null;
+    matches.sort((a, b) => a.dt - b.dt);
+    return matches[0];
+  }
+
   // Build the polyline for one overheard packet: relay hops in order, ending at
   // our own radio (we are the receiver). Hops that cannot be resolved to a known
   // contact are skipped rather than guessed — 1-byte hashes are ambiguous.
@@ -20227,6 +20467,17 @@
       points.push(hop.pt);
       hopMeta.push({hash, name: hop.name});
     });
+    // The sender starts the line when the packet is one of a received message's
+    // copies. Only with at least one relay drawn: with every hop unresolved, a
+    // sender → us line would hide the relays (same rule as the direct case).
+    let relayedSender = null;
+    if (hops.length > 0 && points.length > 0) {
+      relayedSender = _mcRxRelayedSender(row, rid);
+      if (relayedSender && relayedSender.pt[0] === points[0][0] && relayedSender.pt[1] === points[0][1]) {
+        relayedSender = null;   // sender and first hop at one spot: nothing to add
+      }
+      if (relayedSender) points.unshift(relayedSender.pt);
+    }
     // Our own radio is the receiver, so it terminates the path — but a radio
     // without GPS must not blank the whole view: draw hop-to-hop instead, the
     // same way _mcTracePathData omits an unknown radio position rather than
@@ -20256,6 +20507,7 @@
     }
     return {
       points, hopMeta, row, direct: false,
+      relayedSender: relayedSender ? relayedSender.name : null,
       resolvedHops: hopMeta.length, totalHops: hops.length,
       anchored: radioLat != null,
     };
@@ -20341,7 +20593,8 @@
         ? `from <b>${escHtml(res.sender)}</b>, heard direct<br>`
         : `${res.totalHops} hop(s)`
           + (res.resolvedHops < res.totalHops ? ` (${res.totalHops - res.resolvedHops} unresolved)` : '') + '<br>'
-          + (hops ? `${escHtml(hops)} → us<br>` : ''))
+          + (res.relayedSender ? `from <b>${escHtml(res.relayedSender)}</b><br>` : '')
+          + (hops ? `${res.relayedSender ? escHtml(res.relayedSender) + ' → ' : ''}${escHtml(hops)} → us<br>` : ''))
       + `${res.row.rssi != null ? res.row.rssi + ' dBm' : ''} ${res.row.snr != null ? '/ ' + res.row.snr + ' SNR' : ''}<br>`
       + `${escHtml(when)}`, {sticky: true});
     _mcRxAnims.push({
@@ -23941,6 +24194,14 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     _evictStaleSenseNodes();
     updateHeaderNodeCount(allNodes);
   }, 30000);
+  // Keep the saved node lists current with every node this page holds, whichever
+  // fetch brought it (S541): every 30 s and when the page goes away.
+  function _knownNodesNoteAll() {
+    _knownNodesNote('mt', allNodes.filter(n => n.id && !n.is_local).map(n => n.id));
+    Object.keys(mcContacts).forEach(rid => _knownNodesNote('mc:' + rid, Object.keys(mcContacts[rid] || {})));
+  }
+  setInterval(_knownNodesNoteAll, 30000);
+  window.addEventListener('pagehide', _knownNodesNoteAll);
   // Init MC support
   initMc();
   // Restore persisted MC sense log from localStorage

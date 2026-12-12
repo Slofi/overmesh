@@ -1,5 +1,18 @@
 # OverMesh Release Notes
 
+## 2026.12.12.1
+
+### Fixed
+
+- **Messages that arrive while OverMesh is closed now show up.** When you open the page, each chat with new messages gets its dot, the Chat tab gets its dot, and each message goes to the bell. No sound and no pop-up. Each browser keeps its own record of what it has already shown.
+- **Unread dots survive a reload.** MeshCore dots were lost on every reload, and so were the Meshtastic dots of the active radio.
+- **Traces start at the sender.** A relayed message's trace now starts at the sender when its position is known, then follows the repeaters to your radio. Before, it started at the first repeater.
+
+### Changed
+
+- **Nodes that appeared while OverMesh was closed go to the bell** when you open the page, once each.
+- **A missed message marks its chat even when that chat is on screen.** A dot clears when you open its chat. The Chat tab keeps its dot while any chat has new messages.
+
 ## 2026.12.02.6
 
 ### Changed

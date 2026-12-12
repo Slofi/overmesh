@@ -47,6 +47,8 @@ for _name, _value in _tables().items():
 
 BUDGETS = {
     "BOT_JOKES": 100,
+    "BOT_JOKES_MC": 100,   # S541: jokes only MeshCore gets (flood adverts, room servers, 160 bytes ...)
+    "BOT_JOKES_MT": 100,   # S541: jokes only Meshtastic gets (LongFast, hop limit, nodeinfo ...)
     "BOT_PING_LINES": 55,
     "BOT_ACK_LINES": 50,
     "BOT_TEST_LINES": 55,
@@ -63,13 +65,16 @@ class BotTextTests(unittest.TestCase):
         for name in BUDGETS:
             lines = getattr(bot, name)
             self.assertIsInstance(lines, list, name)
-            self.assertGreaterEqual(len(lines), 15, f"{name}: keep some variety")
+            # the per-network joke tables are additions to the shared one, so they may be short
+            floor = 5 if name in ("BOT_JOKES_MC", "BOT_JOKES_MT") else 15
+            self.assertGreaterEqual(len(lines), floor, f"{name}: keep some variety")
 
-    def test_reply_tables_hold_seventy_lines(self):
+    def test_reply_tables_hold_eighty_lines(self):
         # S533 (Claude, Filip: "add 8 more, so there are 30 random replies ... for all of BOT replies")
         # then (same session): "5 more for all bot trigger words" -> 35, then "a bunch more" -> 50, then "20 more for each" -> 70
+        # S541 (Filip: "add some more while there and not just for the ping") -> 80
         for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
-            self.assertEqual(len(getattr(bot, name)), 70, name)
+            self.assertEqual(len(getattr(bot, name)), 80, name)
 
     def test_lines_fit_their_budget(self):
         for name, budget in BUDGETS.items():
@@ -80,6 +85,8 @@ class BotTextTests(unittest.TestCase):
         # The longest line of each table, with every prefix and suffix it can get.
         worst = {
             "BOT_JOKES": lambda s: LABEL + s,
+            "BOT_JOKES_MC": lambda s: LABEL + s,
+            "BOT_JOKES_MT": lambda s: LABEL + s,
             "BOT_PING_LINES": lambda s: LABEL + "\U0001F3D3PONG | " + s + " " + RF_WORST,
             "BOT_ACK_LINES": lambda s: LABEL + "✋" + s + RF_WORST,
             "BOT_TEST_LINES": lambda s: LABEL + "\U0001F399" + s + RF_WORST,
@@ -118,10 +125,65 @@ class BotTextTests(unittest.TestCase):
         for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
             # each table is used by the Meshtastic AND the MeshCore builder
             self.assertEqual(len(re.findall(rf"random\.choice\({name}\)", src)), 2, name)
-        self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES\)", src)), 2)
+        # S541: each network draws the shared jokes plus its own, never the other's
+        self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES \+ BOT_JOKES_MT\)", src)), 1)
+        self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES \+ BOT_JOKES_MC\)", src)), 1)
+        self.assertNotIn("random.choice(BOT_JOKES)", src)
+        self.assertNotIn('.replace("Meshtastic", "MeshCore")', src)
         # a reply line must exist only once in the file: in its table
         self.assertEqual(src.count("Beep, Boop, Bop, still a bot."), 1)
         self.assertEqual(src.count("Ack to you!"), 1)
+
+
+    def _ping_text(self):
+        # the real helper, read from the source (bot is not imported here, see _tables)
+        with open(BOT_SRC, encoding="utf-8") as f:
+            src = f.read()
+        node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "bot_ping_text")
+        ns = {}
+        exec(ast.get_source_segment(src, node), ns)
+        return ns["bot_ping_text"]
+
+    def test_ping_reply_never_says_pong_twice_in_a_row(self):
+        # S541 (Filip: "some 'ping' responses have double pong"): "PONG | Pong." is gone; a line that
+        # opens with its own Pong goes out after the paddle alone, and those stay rare.
+        ping_text = self._ping_text()
+        for line in bot.BOT_PING_LINES:
+            reply = ping_text(line)
+            self.assertNotRegex(reply, r"(?i)pong\W*\|?\W*pong\b", line)
+            if line[:4].lower() == "pong":
+                self.assertEqual(reply, "\U0001F3D3" + line)
+            else:
+                self.assertEqual(reply, "\U0001F3D3PONG | " + line)
+            if line[:4].lower() != "pong":
+                # after "PONG | " a second standalone Pong ("... I can. Pong!") is the double Filip
+                # meant; pong as a word inside wordplay ("practising my pong") stays fine
+                self.assertNotRegex(line, r"(?i)(^|[.!?]\s+)pong[.!?,]", line)
+        own = [s for s in bot.BOT_PING_LINES if s[:4].lower() == "pong"]
+        self.assertLessEqual(len(own), 8, f"own-Pong lines should stay rare: {len(own)}")
+        self.assertGreaterEqual(len(own), 1, "some lines keep their own Pong (Filip: rare cases allowed)")
+
+    def test_ping_builders_use_the_helper_and_mc_ping_reports_signal(self):
+        with open(BOT_SRC, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count("bot_ping_text(random.choice(BOT_PING_LINES))"), 2)
+        self.assertNotIn("PONG | {random.choice", src)
+        # MeshCore ping carries the RF info like MC ack and the Meshtastic ping (S541)
+        self.assertIn("response = bot_ping_text(random.choice(BOT_PING_LINES)) + rf_info", src)
+
+    def test_each_network_gets_only_its_own_jokes(self):
+        # S541 (Filip: "BOT replies to MT and MC ... each system correct reply").
+        mc_only = re.compile(r"advert|meshcore|room server|companion|160 bytes|flood", re.I)
+        mt_only = re.compile(r"meshtastic|longfast|hop limit|nodeinfo|mqtt|channel util|router node", re.I)
+        for name in ("BOT_JOKES", "BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
+            for line in getattr(bot, name):
+                self.assertIsNone(mc_only.search(line), f"{name} is sent on both networks: {line!r}")
+                self.assertIsNone(mt_only.search(line), f"{name} is sent on both networks: {line!r}")
+        for line in bot.BOT_JOKES_MC:
+            self.assertIsNone(mt_only.search(line), f"BOT_JOKES_MC: {line!r}")
+        for line in bot.BOT_JOKES_MT:
+            self.assertIsNone(mc_only.search(line), f"BOT_JOKES_MT: {line!r}")
+        self.assertEqual(set(bot.BOT_JOKES) & (set(bot.BOT_JOKES_MC) | set(bot.BOT_JOKES_MT)), set(), "a joke lives in one table")
 
 
 if __name__ == "__main__":

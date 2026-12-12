@@ -87,22 +87,15 @@ BOT_JOKES = [
     'What do you call a node with perfect timing? Crystal-controlled.',
     'Why did the node ignore the ping? It was on do-not-disturb.',
     'My repeater and I have a lot in common. We repeat what we hear and take no responsibility.',
-    'A flood advert walks into a bar. Then into every other bar in the region.',
     'I asked the repeater for directions. It said: hop on.',
     'Why do repeaters never win arguments? They only repeat the other side.',
     "Why was the repeater tired? It carried everyone's conversations all night.",
     "Why don't repeaters take holidays? Someone has to keep the gossip flowing.",
-    "MeshCore repeaters don't gossip. They forward everything and pretend they didn't read it.",
     'Why did the message take nine hops? It wanted to see the country.',
     'Two nodes walk into a bar. The third one hears about it four seconds later.',
     'The mesh is like a rumour: it gets there eventually, slightly changed.',
     'A mesh with one node is called a diary.',
     "Zero hops means you're talking to your neighbour. More than most people manage.",
-    "Why did the companion node bring a repeater to the party? It couldn't reach anyone alone.",
-    'Room servers: a group chat that remembers everything you ever said.',
-    'I set my node to flood. Now the whole region knows my battery level.',
-    'Advert sent. Waiting for the mesh to notice me. High school all over again.',
-    'A watched node never adverts.',
     'A message without an ACK is like a postcard. You hope it arrived.',
     'Spreading factor 12: for when you have something to say and all day to say it.',
     'SF7 is quick and stays close. SF12 is slow and goes far. Pick your personality.',
@@ -163,12 +156,8 @@ BOT_JOKES = [
     'A long time ago, in a mesh far, far away, a packet was still on its way.',
     "Why don't Jedi need repeaters? The Force has excellent coverage.",
     'I find your lack of antenna disturbing. (Every Sith at a field day.)',
-    'R2-D2 carried the whole Death Star plans in one go. Show-off. We get 160 bytes.',
-    'Han shot first. My node adverts first. Both are still up for debate.',
     'Use the Force, Luke. Or a better antenna. Both work, one is cheaper.',
     "These aren't the nodes you're looking for. (Every node behind a hill.)",
-    'Deep Thought took 7.5 million years to answer. Still quicker than some flood adverts.',
-    "Don't Panic. Also, don't flood advert every minute. Mostly the second one.",
     'Infinite Improbability Drive: what it takes for a new node to connect on the first try.',
     'Vogon poetry is the third worst in the universe. First place: a log file at 3 AM.',
     'Arthur Dent never got the hang of Thursdays. I never got the hang of firmware updates.',
@@ -179,10 +168,7 @@ BOT_JOKES = [
     'So long, and thanks for all the packets.',
     'The mesh is mostly harmless. The firmware updates, less so.',
     'HAL 9000 never opened the pod bay doors. My node never opens port 80. We understand each other.',
-    'Why did Gandalf block the bridge? Somebody tried to flood advert across it.',
     'Starfleet has subspace radio. We have LoRa and a hill. Same vibe, smaller budget.',
-    'Why did the Borg switch to MeshCore? Resistance on the coax was getting too high.',
-    'The Falcon did the Kessel Run in 12 parsecs. My flood advert did it in 12 hops.',
     "Yoda's repeater config: forward all packets, you must. Ask questions later, you will.",
     "Help me, Obi-Wan Kenobi, you're my only hop. (Every node at the edge of coverage.)",
     'Mr Spock on LoRa range: highly illogical. And yet it works.',
@@ -193,11 +179,52 @@ BOT_JOKES = [
     'A hoopy frood always knows where the towel is. A good operator, where the charger is.',
     "The packets hung in the air in much the same way that bricks don't. Hence repeaters.",
     'Time is an illusion. Packet arrival time, doubly so.',
-    'I love flood adverts. I love the whooshing sound they make as they go by.',
     'Why did the stormtrooper buy a mesh node? He heard it could reach distant targets.',
     'Live long and prosper. Or at least long range and low power.',
-    "My node's advert is like Groot: it says the same thing every time, and we love it anyway.",
     'Bilbo went there and back again. So did my packet, via nine repeaters.',
+    # S541 (Claude, Filip: "add some more while there")
+    "Why did the repeater sit on the hill? Someone told it the view was worth every hop.",
+    "Why did the dipole get a promotion? It was outstanding in its field.",
+    "Long messages on LoRa build character. Mostly the patience kind.",
+    "Why did the node bring a ladder? It heard the signal was on a higher level.",
+    "The internet went down. The mesh didn't notice.",
+    "Solar panel to battery: see you in the morning. Battery: if I make it.",
+    "Why do mesh nodes never get lost? They always know their next hop.",
+    "My repeater has more friends than me. To be fair, it listens better.",
+    "Self-hosted, self-powered, self-explanatory. Two out of three isn't bad.",
+    "There's no place like 127.0.0.1. Unless you're on the mesh, then it's the next hill.",
+]
+
+# S541 (Filip: "BOT replies to MT and MC ... each system correct reply"): jokes about something only
+# one network has. MeshCore picks from BOT_JOKES + BOT_JOKES_MC, Meshtastic from BOT_JOKES + BOT_JOKES_MT.
+BOT_JOKES_MC = [
+    "A flood advert walks into a bar. Then into every other bar in the region.",
+    "MeshCore repeaters don't gossip. They forward everything and pretend they didn't read it.",
+    "Why did the companion node bring a repeater to the party? It couldn't reach anyone alone.",
+    "Room servers: a group chat that remembers everything you ever said.",
+    "I set my node to flood. Now the whole region knows my battery level.",
+    "Advert sent. Waiting for the mesh to notice me. High school all over again.",
+    "A watched node never adverts.",
+    "R2-D2 carried the whole Death Star plans in one go. Show-off. We get 160 bytes.",
+    "Han shot first. My node adverts first. Both are still up for debate.",
+    "Deep Thought took 7.5 million years to answer. Still quicker than some flood adverts.",
+    "Don't Panic. Also, don't flood advert every minute. Mostly the second one.",
+    "Why did Gandalf block the bridge? Somebody tried to flood advert across it.",
+    "Why did the Borg switch to MeshCore? Resistance on the coax was getting too high.",
+    "The Falcon did the Kessel Run in 12 parsecs. My flood advert did it in 12 hops.",
+    "I love flood adverts. I love the whooshing sound they make as they go by.",
+    "My node's advert is like Groot: it says the same thing every time, and we love it anyway.",
+]
+
+BOT_JOKES_MT = [
+    "LongFast: the name promises two things. The mesh delivers one, on a good day.",
+    "Hop limit 3: because some messages should stay among friends.",
+    "My node sent its nodeinfo again. Yes, we remember you. We always do.",
+    "Channel utilization at 40%. The mesh politely asks everyone to breathe in.",
+    "Why did the router node get promoted? It rebroadcast everything and never complained.",
+    "Meshtastic and MQTT walk into a bar. The whole internet hears about it.",
+    "My Meshtastic node has three settings: on, off, and why is it rebooting.",
+    "R2-D2 carried the Death Star plans in one go. Show-off. We get about 200 bytes.",
 ]
 # ping -> "PONG | <line>"
 BOT_PING_LINES = [
@@ -216,7 +243,7 @@ BOT_PING_LINES = [
     'Awake. Mostly.',
     'Up and listening.',
     'Hearing you fine.',
-    "Pong. This one's on the house.",
+    "This one's on the house.",
     "Here. I don't get out much.",
     'Still on, still listening.',
     'Reporting for duty.',
@@ -237,7 +264,7 @@ BOT_PING_LINES = [
     'Here, pretending this is a busy day.',
     'Here! I was just practising my pong.',
     "This is not the bot you're looking for. Kidding, it is!",
-    'Pong. The Force is strong with this mesh.',
+    "The Force is strong with this mesh.",
     'Here. Share and Enjoy!',
     'Brain the size of a planet, and I get to pong. Fun!',
     'Pong! Faster than the Kessel Run. Well, almost.',
@@ -245,32 +272,43 @@ BOT_PING_LINES = [
     'Pong from the far side of the mesh.',
     'Present. Made the jump to lightspeed for you.',
     'Here! Running on solar and good vibes.',
-    'Pong. Self-hosted, home-grown, still here.',
+    "Self-hosted, home-grown, still here.",
     'Here. Stay on target... stay on target...',
     'Here! Your ping arrived in one piece.',
     'Here. The moka pot is on, figuratively.',
     'Here, with a full battery and a fuller heart.',
-    'Pong! May the mesh be with you.',
-    "I'm sorry Dave, I'm afraid I can. Pong!",
+    "May the mesh be with you.",
+    "I'm sorry Dave, I'm afraid I can.",
     "I'll be back. Actually, I never left.",
-    'Pong. Make it so.',
-    'Here. Live long and prosper.',
+    "Engaged. Make it so.",
+    "Live long and prosper.",
     "You shall not... oh, it's a ping. Come in, then.",
     'Pong! Great Scott, that was quick.',
     'Here. I know kung fu. And pong.',
-    'Here. Resistance to pinging is futile.',
-    'Pong! Nobody expects a fast reply.',
-    'Pong. Elementary, my dear operator.',
+    "Resistance to pinging is futile.",
+    "Nobody expects a fast reply.",
+    "Elementary, my dear operator.",
     "Here! Phone home? No need, I'm on the mesh.",
-    'Pong. To infinity, and the next repeater!',
+    "To infinity, and the next repeater!",
     'Here, like a good flashlight: always on low.',
     'Present! No cloud was involved in this reply.',
     'Here, off-grid and on time.',
     'Pong, hand-delivered by tiny radio waves.',
     'Here! Somewhere a repeater just smiled.',
-    'Pong. One does not simply ping without a reply.',
-    'Here! Bigger on the inside, honestly.',
-    'Here. The spice must flow, and so must packets.',
+    "One does not simply ping without a reply.",
+    "Bigger on the inside, honestly.",
+    "The spice must flow, and so must packets.",
+    # S541 (Claude, Filip: "add some more while there")
+    "Signal in, smile out. Same as always.",
+    "Fresh from the repeater, still warm.",
+    "Answering from behind a very tall hill.",
+    "No ping goes unanswered on my watch.",
+    "Present. Tea in one hand, antenna in the other.",
+    "Your ping: received, admired, returned.",
+    "Returned to sender, with love.",
+    "I've seen things you wouldn't believe. Also your ping.",
+    "Who you gonna call? This node, apparently.",
+    "Pong! Served with topspin.",
 ]
 # ack
 BOT_ACK_LINES = [
@@ -344,6 +382,17 @@ BOT_ACK_LINES = [
     'Ack! Beam me another one, Scotty',
     'Got it. The eagle has landed',
     'Ack! Delivered by owl. Well, by LoRa',
+    # S541 (Claude, Filip: "add some more while there")
+    "Got it. Tucked in safe and warm",
+    "Ack. Your bytes are in good hands",
+    "Received. Hop, hop, hooray",
+    "Ack! Signed by every repeater on the way",
+    "Copy. I'll treasure it like a spare battery",
+    "Got it. Chewie says hi",
+    "Ack. That message has a nice ring to it",
+    "Received. Ten out of ten, would ack again",
+    "Ack. The packet has landed, crew is fine",
+    "Got it. Safe as a towel in a dry bag",
 ]
 # test
 BOT_TEST_LINES = [
@@ -417,6 +466,17 @@ BOT_TEST_LINES = [
     'Received. Strength 5, wit 5, charm 5',
     'Test received. Beam quality: Scotty-certified',
     'Test OK. Your signal sparks joy',
+    # S541 (Claude, Filip: "add some more while there")
+    "Test OK. Your signal has excellent manners",
+    "Received. The waterfall looks lovely today",
+    "Test passed. Even the noise floor is impressed",
+    "Loud and clear from here to the next ridge",
+    "Test OK. Packets arriving in tidy little rows",
+    "Received. Your radio has the right stuff",
+    "Test heard. Somebody give that antenna a raise",
+    "Clear as a crisp winter morning on Krvavec",
+    "Test OK. Zero static, full marks",
+    "Received. Your SNR made my day",
 ]
 # a lone "." -> "<eyes> <line>"
 BOT_DOT_LINES = [
@@ -490,6 +550,17 @@ BOT_DOT_LINES = [
     "Dot received. It's dangerous to go alone, so here's a reply.",
     'A dot. Achievement unlocked: shortest message of the day.',
     'One dot. The spice must flow, and so must the dots.',
+    # S541 (Claude, Filip: "add some more while there")
+    "One dot. The quietest hello on the mesh, and still a hello.",
+    "A dot! I'll pin it on the map of tiny things.",
+    "Dot received. Small packet, big heart.",
+    "A dot. Even the duty cycle didn't notice that one.",
+    "One dot. Somewhere a repeater forwarded it with great ceremony.",
+    "A dot! Punctuation, travelling light.",
+    "Dot received. I'd reply with a dot, but that felt too easy.",
+    "A dot. Dense with meaning, light on bytes.",
+    "One dot. Even a droid could read that one, and it did.",
+    "A dot! Like a little lighthouse blink across the mesh.",
 ]
 
 # ---------------------------------------------------------------------------
@@ -498,6 +569,14 @@ BOT_DOT_LINES = [
 
 _RADIO_ID_RE = re.compile(r'^[a-zA-Z0-9_\-]{1,64}$')
 
+
+
+def bot_ping_text(line):
+    """The ping reply text (S541, Filip: some replies read "PONG | Pong."). A line that opens
+    with its own "Pong" goes out after the paddle alone; every other line after "PONG | "."""
+    if line[:4].lower() == "pong":
+        return "\U0001F3D3" + line
+    return "\U0001F3D3PONG | " + line
 
 def _bot_config_path(radio_id):
     if not radio_id:
@@ -788,7 +867,7 @@ def handle_bot_command(packet, interface):
         rf_info = f"[RF] {snr_s}{rs_s}"
 
         if cmd == "ping":
-            response = f"🏓PONG | {random.choice(BOT_PING_LINES)} {rf_info}"
+            response = f"{bot_ping_text(random.choice(BOT_PING_LINES))} {rf_info}"
         elif cmd == "ack":
             response = f"✋{random.choice(BOT_ACK_LINES)} {rf_info}"
         elif cmd == "test":
@@ -802,7 +881,7 @@ def handle_bot_command(packet, interface):
         elif cmd == "motd":
             response = build_motd_text(cfg)
         elif cmd == "joke":
-            response = random.choice(BOT_JOKES)
+            response = random.choice(BOT_JOKES + BOT_JOKES_MT)
         elif cmd == "dot":
             response = "👀 " + random.choice(BOT_DOT_LINES)
         else:
@@ -1523,7 +1602,8 @@ def handle_mc_bot_command(msg, config_id, subtype):
         cmd = cmd_key
         rf_info = _build_mc_rf_info(msg)
         if cmd == "ping":
-            response = f"🏓PONG | {random.choice(BOT_PING_LINES)}"
+            # Signal info like ack/test (S541: MC ping had none since April, no reason recorded).
+            response = bot_ping_text(random.choice(BOT_PING_LINES)) + rf_info
         elif cmd == "ack":
             response = "✋" + random.choice(BOT_ACK_LINES) + rf_info
         elif cmd == "test":
@@ -1537,7 +1617,7 @@ def handle_mc_bot_command(msg, config_id, subtype):
         elif cmd == "motd":
             response = build_mc_motd_text(cfg, config_id)
         elif cmd == "joke":
-            response = random.choice(BOT_JOKES).replace("Meshtastic", "MeshCore")
+            response = random.choice(BOT_JOKES + BOT_JOKES_MC)
         elif cmd == "dot":
             response = "👀 " + random.choice(BOT_DOT_LINES)
         else:

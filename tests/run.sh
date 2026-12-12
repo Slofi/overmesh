@@ -35,6 +35,7 @@ node tests/test_pip_resize_touch.js
 node tests/test_rx_direct_sender.js
 node tests/test_rx_relayed_sender.js
 node tests/test_map_tile_seams.js
+node tests/test_mc_path_warn_mark.js
 node tests/test_mc_scope_none_ui.js
 node tests/test_om_position_source.js
 node tests/test_gps_share_dialog.js

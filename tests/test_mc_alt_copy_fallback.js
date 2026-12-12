@@ -82,6 +82,23 @@ const neither = noRadio.copyPath({ radioId: 'r1', lat: null, lon: null }, COPY);
 assert(neither && neither.points.length === 3 && neither.warnPointIndex === 0, 'repeaters only');
 assert(/sender and our own position unknown/i.test(neither.warningText), 'both named');
 
+// 1d. S541: a hop with no position INSIDE the fallback line breaks it there, and
+//     both ends known with nothing missing means no "!" at all.
+{
+  const both = build({ radioPos: RADIO });   // decode fails (null) -> fallback with both ends
+  const gapCopy = { path: 'ead8ffffc2aa', path_len: 3, path_hash_size: 2 };
+  const g = both.copyPath({ radioId: 'r1', lat: 46.1, lon: 14.6 }, gapCopy);
+  assert(g && g.points.length === 4, 'sender, ead8, c2aa, us: ' + (g && g.points.length));
+  assert(JSON.stringify(g.gapAfterPoints) === '[1]', 'no line across the unknown hop between ead8 and c2aa: ' + JSON.stringify(g && g.gapAfterPoints));
+  assert(g.unresolvedHops === 1, 'one hop counted unknown');
+  const clean = both.copyPath({ radioId: 'r1', lat: 46.1, lon: 14.6 }, COPY);
+  assert(clean && clean.points.length === 5 && !clean.warningText && clean.gapAfterPoints.length === 0,
+    'both ends known, all hops known: no warning to show');
+  const lead = noSender.copyPath({ radioId: 'r1', lat: null, lon: null }, { path: 'ffffead8c2aa', path_len: 3, path_hash_size: 2 });
+  assert(lead && lead.gapAfterPoints.length === 0 && lead.warnPointIndex === 0,
+    'an unknown hop before the first drawn point cuts nothing; "!" stays on the sender end');
+}
+
 // 2. Every endpoint known: the normal decoded path is used, not the chain.
 const full = build({
   radioPos: [46.04, 14.50],

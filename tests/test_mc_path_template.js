@@ -26,7 +26,7 @@ assert(/\[1, 2, 3\]\.filter\(size => pathHex\.length >= size \* 2\s*\)/.test(dec
 assert(!/pathHex\.length % \(size \* 2\) === 0/.test(decodeRelay), 'decodeMcRelayPath() reverted to strict divisibility fallback');
 assert(/endpointUnknown: true,[\s\S]*?warnPointIndex: points\.length - 1,/.test(decodeRelay), 'decodeMcRelayPath() no longer anchors unknown-end warning at the last resolved relay');
 
-const reverseMatch = src.match(/function _mcReversePathResult\(pathResult\) \{[\s\S]*?return \{ \.\.\.pathResult, points: \[\.\.\.pathResult\.points\]\.reverse\(\), hops, segmentSnrs, warnPointIndex \};\n  }/);
+const reverseMatch = src.match(/function _mcReversePathResult\(pathResult\) \{[\s\S]*?return \{ \.\.\.pathResult, points: \[\.\.\.pathResult\.points\]\.reverse\(\), hops, segmentSnrs, warnPointIndex(, gapAfterPoints)? \};\n  }/);  // S541: the gap list is flipped too
 assert(reverseMatch, '_mcReversePathResult() not found or no longer preserves warning anchor');
 const reversePath = reverseMatch[0];
 assert(/lastIdx - pathResult\.warnPointIndex/.test(reversePath), '_mcReversePathResult() no longer reverses warnPointIndex');
@@ -34,7 +34,11 @@ assert(/pathResult\.endpointUnknown \? 0/.test(reversePath), '_mcReversePathResu
 
 const hoverMatch = src.match(/function showMcHoverPath\(pathResult, on\) \{[\s\S]*?^  \}/m);
 assert(hoverMatch, 'showMcHoverPath() not found');
-assert(/Number\.isInteger\(pathResult\.warnPointIndex\)/.test(hoverMatch[0]), 'showMcHoverPath() no longer uses warnPointIndex for warning marker placement');
+// S541: the placement rule moved to _mcPathWarnIndex (called by showMcHoverPath).
+const warnFn = (src.match(/function _mcPathWarnIndex\([\s\S]*?\n  \}/) || [''])[0];
+assert(/_mcPathWarnIndex\(pathResult, points, gapAfter\)/.test(hoverMatch[0])
+  && /Number\.isInteger\(pathResult\?\.warnPointIndex\)\) return pathResult\.warnPointIndex;/.test(warnFn),
+  'showMcHoverPath() no longer uses warnPointIndex for warning marker placement');
 
 const haversineMatch = src.match(/function _haversineMeters\([\s\S]*?return 2 \* R \* Math\.atan2\(Math\.sqrt\(clamped\), Math\.sqrt\(1 - clamped\)\);\n  }/);
 assert(haversineMatch, '_haversineMeters() no longer clamps haversine input');

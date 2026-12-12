@@ -15774,7 +15774,13 @@
     const warnPointIndex = pathResult.warnPointIndex != null
       ? lastIdx - pathResult.warnPointIndex
       : (pathResult.endpointUnknown ? 0 : pathResult.warnPointIndex);
-    return { ...pathResult, points: [...pathResult.points].reverse(), hops, segmentSnrs, warnPointIndex };
+    // A gap "after point i" lies between i and i+1; reversed, that segment is
+    // between lastIdx-i-1 and lastIdx-i (S541: the main path kept the old indices,
+    // so on an uneven path its line broke at the wrong segment).
+    const gapAfterPoints = Array.isArray(pathResult.gapAfterPoints)
+      ? [...new Set(pathResult.gapAfterPoints.map(i => lastIdx - i - 1).filter(i => i >= 0 && i < lastIdx))]
+      : pathResult.gapAfterPoints;
+    return { ...pathResult, points: [...pathResult.points].reverse(), hops, segmentSnrs, warnPointIndex, gapAfterPoints };
   }
 
   function _mcHopTooltipHtml(hop) {
@@ -16191,6 +16197,20 @@
     return '-';
   }
 
+  // Where the "!" goes (Filip, S541: "on the first RPTR after the unknown
+  // position, not on the ERA-3 at the end"). An explicit index wins (an unknown
+  // end sets it). Otherwise: the first known point after the first hop with no
+  // position; else the first ambiguous hop; only then the last point.
+  function _mcPathWarnIndex(pathResult, points, gapAfter) {
+    if (Number.isInteger(pathResult?.warnPointIndex)) return pathResult.warnPointIndex;
+    const gaps = [...(gapAfter || [])].filter(i => Number.isInteger(i) && i >= 0 && i < points.length - 1);
+    if (gaps.length) return Math.min(...gaps) + 1;
+    const amb = (pathResult?.hops || []).filter(h => (h?.ambiguous || ['estimated', 'likely'].includes(h?.confidence))
+      && Number.isInteger(h?.pointIndex) && h.pointIndex >= 0 && h.pointIndex < points.length).map(h => h.pointIndex);
+    if (amb.length) return Math.min(...amb);
+    return points.length - 1;
+  }
+
   function showMcHoverPath(pathResult, on) {
     _mcAltHopLabelClear();
     _mcHoverLines.forEach(l => leafletMap && leafletMap.removeLayer(l));
@@ -16301,9 +16321,7 @@
       }
       const warnText = pathResult.warningText || _mcPathWarningText(pathResult, kind);
       if (warnText && points.length) {
-        const warnIdx = Number.isInteger(pathResult.warnPointIndex)
-          ? pathResult.warnPointIndex
-          : points.length - 1;
+        const warnIdx = _mcPathWarnIndex(pathResult, points, gapAfter);
         const [warnLat, warnLon] = points[Math.max(0, Math.min(warnIdx, points.length - 1))];
         const warn = L.marker([warnLat, warnLon], {
           icon: L.divIcon({
@@ -16953,17 +16971,11 @@
         // drawn sender -> relays -> us (the same reversal the primary path uses).
         const reversed = _mcReversePathResult(pathResult);
         if (reversed?.points) {
-          // The reverse step keeps the gap list as it was built. Re-index it for
-          // the reversed point array so the map still stops at a hop with no
-          // position.
-          const lastIdx = reversed.points.length - 1;
-          const gapAfterPoints = [...new Set((pathResult.gapAfterPoints || [])
-            .map(i => lastIdx - i - 1)
-            .filter(i => i >= 0 && i < lastIdx))];
+          // _mcReversePathResult flips the gap list with the points (S541).
           return {
             ...reversed,
             kind: 'message',
-            gapAfterPoints,
+            gapAfterPoints: reversed.gapAfterPoints || [],
             unresolvedHops: pathResult.unresolvedHops || 0,
           };
         }
@@ -16992,7 +17004,9 @@
     const senderLon = entry?.lon ?? null;
     const senderKnown = senderLat != null && senderLon != null;
     const radioKnown = radioLat != null && radioLon != null;
-    const relays = [];
+    const points = senderKnown ? [[senderLat, senderLon]] : [];
+    const gapAfterPoints = [];
+    let relayCount = 0;
     let unresolved = 0;
     for (let i = 0; i < hopCount; i++) {
       const hash = raw.slice(i * charsPerHop, (i + 1) * charsPerHop);
@@ -17003,11 +17017,15 @@
       const contact = resolution?.contact || findMcContactByKeyPrefix(hash, entry?.radioId);
       const lat = contact?.latitude ?? contact?.lat;
       const lon = contact?.longitude ?? contact?.lon;
-      if (lat != null && lon != null) relays.push([lat, lon]);
-      else unresolved += 1;
+      if (lat != null && lon != null) { points.push([lat, lon]); relayCount += 1; }
+      else {
+        unresolved += 1;
+        // A hop with no position after a drawn point: no line across it (S541).
+        if (points.length) gapAfterPoints.push(points.length - 1);
+      }
     }
-    if (!relays.length) return null;
-    const points = [...(senderKnown ? [[senderLat, senderLon]] : []), ...relays, ...(radioKnown ? [[radioLat, radioLon]] : [])];
+    if (!relayCount) return null;
+    if (radioKnown) points.push([radioLat, radioLon]);
     if (points.length < 2) return null;
     let warnPointIndex = null, warningText = '', statusNote = '';
     if (!senderKnown && !radioKnown) {
@@ -17023,7 +17041,8 @@
       warningText = 'Our own position unknown: this copy is drawn from the sender to its last known repeater.';
       statusNote = 'our own position unknown, the line ends at the last known repeater';
     } else {
-      warningText = 'Drawn from the sender through its known repeaters to us.';
+      // Both ends known: nothing unknown to mark (no "!"), unless a hop is.
+      warningText = '';
       statusNote = 'drawn through its known repeaters';
     }
     return {
@@ -17034,6 +17053,7 @@
       senderKnown,
       radioKnown,
       unresolvedHops: unresolved,
+      gapAfterPoints: [...new Set(gapAfterPoints)].filter(i => i < points.length - 1),
       ...(warnPointIndex != null ? { warnPointIndex } : {}),
       warningText,
       statusNote,

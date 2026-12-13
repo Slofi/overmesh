@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.2
+
+### Changed
+
+- **More replies on every trigger.** Five more lines each for ping, ack, test and dot, and five more jokes, in the same friendly voice, with a few extra winks for the curious. The texts are deliberately not listed here.
+
 ## 2026.12.13.1
 
 ### Fixed

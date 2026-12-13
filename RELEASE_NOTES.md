@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.4
+
+### Fixed
+
+- **The bot no longer repeats itself so soon.** Replies used to be picked at random with no memory, so the same line could come back right away. Each reply list is now used like a shuffled deck: every line comes up once before any line returns, and a new round never starts with the line that just ended the last one. Ping, ack, test and dot each have 87 lines.
+
 ## 2026.12.13.3
 
 ### Changed

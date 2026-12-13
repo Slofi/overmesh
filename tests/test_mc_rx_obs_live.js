@@ -67,6 +67,10 @@ assert(keyLine, '_mcRxKey not found in app.js');
     'let _mcRxTracesOn = true, _senseNet = "mc", activeMcRadioId = "r1";',
     'let _mcRxRows = [], _mcRxSeen = new Set(), _pipRxRows = [], _pipRxSeen = new Set();',
     'let _mcRxHidden = new Set();',
+    'let _mcRxPending = [];',
+    'function _mcRxWaitsForMessage(r) { return r.payload_type === "TEXT_MSG" || r.payload_type === "GRP_TXT"; }',
+    'function _mcRxPendingAdd() { _mcRxPending.push(1); }',
+    'function _mcRxPendingAfterMessage() {}',
     'let pipActive = false;',
     'function _pipRxActive() { return pipActive; }',
     'const launched = [];',
@@ -90,7 +94,7 @@ assert(keyLine, '_mcRxKey not found in app.js');
     '};',
   ].join('\n'))();
 
-  const row = { ts: 100, path: 'eada', payload_type: 'TEXT_MSG', rssi: -97 };
+  const row = { ts: 100, path: 'eada', payload_type: 'ADVERT', rssi: -97 };
 
   // Traces on, MC side, this radio: exactly one launch, on the main map.
   env.live('r1', row);
@@ -126,13 +130,13 @@ assert(keyLine, '_mcRxKey not found in app.js');
   // Traces off / another radio / the MT side: nothing.
   env.launched.length = 0;
   env.set('traces', false);
-  env.live('r1', { ts: 2001, path: 'cc', payload_type: 'TEXT_MSG', rssi: -70 });
+  env.live('r1', { ts: 2001, path: 'cc', payload_type: 'ADVERT', rssi: -70 });
   assert(env.launched.length === 0, 'Sense Traces off: nothing');
   env.set('traces', true); env.set('rid', 'r2');
-  env.live('r1', { ts: 2002, path: 'cc', payload_type: 'TEXT_MSG', rssi: -70 });
+  env.live('r1', { ts: 2002, path: 'cc', payload_type: 'ADVERT', rssi: -70 });
   assert(env.launched.length === 0, 'another radio: nothing');
   env.set('rid', 'r1'); env.set('net', 'mt');
-  env.live('r1', { ts: 2003, path: 'cc', payload_type: 'TEXT_MSG', rssi: -70 });
+  env.live('r1', { ts: 2003, path: 'cc', payload_type: 'ADVERT', rssi: -70 });
   assert(env.launched.length === 0, 'the MT side shown: nothing');
   env.set('net', 'mc');
 

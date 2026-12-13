@@ -85,6 +85,7 @@ function extract(name, endMarker = '\n  }') {
     'const document = { getElementById: () => el };',
     'let _mcRxAnims = [{ map: "MAIN", id: "m1" }, { map: "MINI", id: "p1" }, { map: "MAIN", id: "m2" }];',
     'function _mcRxRemoveAnim(a) { removed.push(a.id); }',
+    'function _mcRxPendingClear() {}',
     extract('_clearMcRxLines'),
     extract('_mcRxUpdateCount'),
     'return { clear: _clearMcRxLines, count: _mcRxUpdateCount,',

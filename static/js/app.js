@@ -17719,6 +17719,7 @@
       _mcSenseLogEntries.unshift(entry);
       if (_mcSenseLogEntries.length > 200) _mcSenseLogEntries.pop();
       try { localStorage.setItem('mcSenseLog', JSON.stringify(_mcSenseLogEntries.slice(0, 100))); } catch(e) {}
+      _mcRxPendingAfterMessage();   // S541 round P: this chat row can name a waiting RX row's sender
     }
     const idx = _mcSenseLogEntries.indexOf(entry);
     if (idx < 0) return;
@@ -18229,6 +18230,7 @@
       _mcSenseLogEntries[existingIdx] = { ..._mcSenseLogEntries[existingIdx], ...entry };
       try { localStorage.setItem('mcSenseLog', JSON.stringify(_mcSenseLogEntries.slice(0, 100))); } catch(e) {}
       renderMcSenseLog();
+      _mcRxPendingAfterMessage();   // S541 round P: a waiting RX row may match this entry
       return;
     }
     if (_mcLogPinnedIdx !== null) _mcLogPinnedIdx++;
@@ -18236,6 +18238,7 @@
     if (_mcSenseLogEntries.length > 200) _mcSenseLogEntries.pop();
     try { localStorage.setItem('mcSenseLog', JSON.stringify(_mcSenseLogEntries.slice(0, 100))); } catch(e) {}
     renderMcSenseLog();
+    _mcRxPendingAfterMessage();     // S541 round P: launch the RX row that was waiting
   }
 
   function jumpToMcChat(msgTs, radioId, channel, fromId) {
@@ -20975,10 +20978,17 @@
   const MC_RX_MAX_ANIM = 40;       // concurrent packets in flight
   const MC_RX_SEED_COUNT = 12;     // how many recent packets to replay on enable
   const MC_RX_SEED_STAGGER_MS = 260;
+  // S541 round P: the radio's RX log line reaches us a moment BEFORE the decoded
+  // message, and only the message names the sender. A message-type packet waits
+  // this long for its decoded entry before being drawn as heard (sender unknown).
+  const MC_RX_MSG_WAIT_MS = 1500;
+  const MC_RX_PENDING_MAX = 50;    // per view: a burst cannot grow the wait list without bound
 
   let _mcRxAnims = [];
   let _mcRxSeen = new Set();
   let _mcRxRaf = null;
+  // Message rows waiting for their decoded entry: {row, key, map, timer}.
+  let _mcRxPending = [];
 
   const _mcRxKey = r => `${r.ts}|${r.path}|${r.payload_type}|${r.rssi}`;
 
@@ -21224,6 +21234,7 @@
   // left; that must not wipe the minimap's, and the minimap closing must not
   // wipe the main map's.
   function _clearMcRxLines(map = leafletMap) {
+    _mcRxPendingClear(map);
     _mcRxAnims.filter(a => a.map === map).forEach(a => _mcRxRemoveAnim(a));
     _mcRxAnims = _mcRxAnims.filter(a => a.map !== map);
     if (!_mcRxAnims.length && _mcRxRaf !== null) { cancelAnimationFrame(_mcRxRaf); _mcRxRaf = null; }
@@ -21235,6 +21246,97 @@
   function _mcRxAnimateNew(seed) {
     _mcRxSeen = _mcRxPlay(_mcRxRows, _mcRxSeen, seed, leafletMap, () => _mcRxTracesOn);
     _mcRxUpdateCount();
+  }
+
+  // ── S541 round P: message rows wait for the decoded message ────────────────
+  // The radio's RX log line is pushed live a moment BEFORE the decoded message
+  // (mc_message SSE → addMcSenseMessageEntry). A trace learns the sender by
+  // matching the row against that activity entry (S541 part 1), so launched at
+  // once the line starts at the first repeater and the sender leg is missing —
+  // exactly Filip's EDA1 report. These rows wait, bounded, for their entry.
+  function _mcRxWaitsForMessage(row) {
+    const t = row.payload_type;
+    return t === 'TEXT_MSG' || t === 'GRP_TXT';
+  }
+
+  function _mcRxPendingSeenSet(map) {
+    return map === leafletMap ? _mcRxSeen : _pipRxSeen;
+  }
+
+  // The same guards the launch used, re-checked when the wait ends: traces off,
+  // another radio, or the MT side all drop the row instead of drawing it.
+  function _mcRxPendingStillLive(p) {
+    if (p.map === leafletMap) {
+      if (!(_mcRxTracesOn && _senseNet === 'mc')) return false;
+    } else if (!_pipRxActive()) {
+      return false;
+    }
+    const rid = p.row.radio_id;
+    return !rid || !activeMcRadioId || rid === activeMcRadioId;
+  }
+
+  function _mcRxPendingDrop(p) {
+    _mcRxPending = _mcRxPending.filter(x => x !== p);
+    if (p.timer != null) { clearTimeout(p.timer); p.timer = null; }
+  }
+
+  // Does the activity log now name this row's sender? Same matchers the path
+  // builder uses, so "matched" here means the line will start at the sender.
+  function _mcRxPendingMatches(row) {
+    const rid = row.radio_id || activeMcRadioId;
+    const hops = _mcRxHops(row);
+    return !!(hops.length ? _mcRxRelayedSender(row, rid) : _mcRxDirectSender(row, rid));
+  }
+
+  // Draw a row that stopped waiting: through the one launch path, on its own map.
+  // `res` is built now, not at arrival, so the message's sender is in the log.
+  function _mcRxPendingLaunch(p) {
+    if (!_mcRxPendingStillLive(p)) return;
+    if (_mcRxHidden.has(p.row.payload_type || 'UNK')) {
+      // Hidden is not drawn and must stay fresh for the unhide replay (the poll
+      // skips hidden rows before its seen-set, so leave it unseen).
+      _mcRxPendingSeenSet(p.map).delete(p.key);
+      return;
+    }
+    const res = _mcRxPathResult(p.row, new Map());
+    if (!res) return;
+    _mcRxLaunch(res, p.map);
+    _mcRxUpdateCount();
+  }
+
+  function _mcRxPendingAdd(row, key, map) {
+    if (_mcRxPending.some(p => p.map === map && p.key === key)) return;
+    const waiting = _mcRxPending.filter(p => p.map === map);
+    if (waiting.length >= MC_RX_PENDING_MAX) {
+      // Full: the OLDEST row launches as-is rather than being lost.
+      _mcRxPendingDrop(waiting[0]);
+      _mcRxPendingLaunch(waiting[0]);
+    }
+    const p = {row, key, map, timer: null};
+    p.timer = setTimeout(() => {
+      _mcRxPendingDrop(p);
+      _mcRxPendingLaunch(p);   // still unmatched: launch as heard (sender unknown)
+    }, MC_RX_MSG_WAIT_MS);
+    _mcRxPending.push(p);
+  }
+
+  // Called wherever a decoded 'message' entry enters _mcSenseLogEntries: every
+  // pending row that the entry now matches launches at once (sender → …).
+  function _mcRxPendingAfterMessage() {
+    if (!_mcRxPending.length) return;
+    const ready = _mcRxPending.filter(p => _mcRxPendingMatches(p.row));
+    if (!ready.length) return;
+    ready.forEach(p => _mcRxPendingDrop(p));
+    ready.forEach(p => _mcRxPendingLaunch(p));
+  }
+
+  // A view was cleared (traces off / tab left / map closed): its waiting rows go
+  // with its animations, timers included.
+  function _mcRxPendingClear(map) {
+    _mcRxPending.filter(p => p.map === map).forEach(p => {
+      if (p.timer != null) { clearTimeout(p.timer); p.timer = null; }
+    });
+    _mcRxPending = _mcRxPending.filter(p => p.map !== map);
   }
 
   // One heard packet pushed live by the backend ('mc_rx_obs', S541 round O). Until
@@ -21252,14 +21354,27 @@
     if (_mcRxTracesOn && _senseNet === 'mc') {
       _mcRxRows = [row, ..._mcRxRows.filter(r => _mcRxKey(r) !== key)].slice(0, MC_RX_FETCH_LIMIT);
       _renderMcTraceLegend();
-      _mcRxSeen = _mcRxPlay([row], _mcRxSeen, false, leafletMap, () => _mcRxTracesOn);
-      _mcRxUpdateCount();
+      if (_mcRxWaitsForMessage(row)) {
+        _mcRxSeen.add(key);   // the pending row owns it: the 5 s poll must not launch it
+        _mcRxPendingAdd(row, key, leafletMap);
+      } else {
+        _mcRxSeen = _mcRxPlay([row], _mcRxSeen, false, leafletMap, () => _mcRxTracesOn);
+        _mcRxUpdateCount();
+      }
     }
     // The minimap has its OWN toggle and seen-set, so it can be on while Sense's is not.
     if (_pipRxActive()) {
       _pipRxRows = [row, ..._pipRxRows.filter(r => _mcRxKey(r) !== key)].slice(0, MC_RX_FETCH_LIMIT);
-      _pipRxSeen = _mcRxPlay([row], _pipRxSeen, false, pipMap, _pipRxActive);
+      if (_mcRxWaitsForMessage(row)) {
+        _pipRxSeen.add(key);
+        _mcRxPendingAdd(row, key, pipMap);
+      } else {
+        _pipRxSeen = _mcRxPlay([row], _pipRxSeen, false, pipMap, _pipRxActive);
+      }
     }
+    // The message may already be in the activity log (it arrived first, or a
+    // pending row of the other view has just been matched): flush now.
+    _mcRxPendingAfterMessage();
   }
 
   // Shared by Sense (main map) and the minimap: each view keeps its OWN seen-set,

@@ -74,8 +74,9 @@ class BotTextTests(unittest.TestCase):
         # then (same session): "5 more for all bot trigger words" -> 35, then "a bunch more" -> 50, then "20 more for each" -> 70
         # S541 (Filip: "add some more while there and not just for the ping") -> 80
         # 2026-12-13 (Filip: X-Files side-quest, "add some more for each") -> 85
+        # 2026-12-13 (Filip: "I am not a BOT you are looking for ... maybe more SW ones") -> 87
         for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
-            self.assertEqual(len(getattr(bot, name)), 85, name)
+            self.assertEqual(len(getattr(bot, name)), 87, name)
 
     def test_lines_fit_their_budget(self):
         for name, budget in BUDGETS.items():

@@ -198,6 +198,9 @@ BOT_JOKES = [
     "The truth is in the logs. The logs are redacted.",
     "I asked for a second opinion. It arrived in the same envelope.",
     "Redacted, stamped, filed, and still funny.",
+    "Never tell me the odds. Tell me the SNR instead.",
+    "The Death Star had one exhaust port. Your route has three, and one is a repeater.",
+    "You came in that thing? It still had a signal.",
 ]
 
 # S541 (Filip: "BOT replies to MT and MC ... each system correct reply"): jokes about something only
@@ -319,6 +322,8 @@ BOT_PING_LINES = [
     "No anomalies. Slightly disappointed.",
     "That ping was not a weather balloon.",
     "Trust the packet, not the witness.",
+    "I am not the BOT you are looking for.",
+    "A ping from the Outer Rim. Welcome.",
 ]
 # ack
 BOT_ACK_LINES = [
@@ -408,6 +413,8 @@ BOT_ACK_LINES = [
     "Copy that. No black oil on it.",
     "Logged before the evidence vanished.",
     "Ack. The file was already open.",
+    "Ack. The odds were in your favour.",
+    "Received, and no bounty on this packet.",
 ]
 # test
 BOT_TEST_LINES = [
@@ -497,6 +504,8 @@ BOT_TEST_LINES = [
     "Nothing paranormal. Yet.",
     "Sample collected. Second opinion pending.",
     "Lone Gunmen would have graphed it.",
+    "Diagnostics clear. The Falcon would be jealous.",
+    "All clear. Even the padawan approves.",
 ]
 # a lone "." -> "<eyes> <line>"
 BOT_DOT_LINES = [
@@ -586,6 +595,8 @@ BOT_DOT_LINES = [
     "Small dot, big questions.",
     "By morning this dot will be a legend.",
     "Confirmed by a source I cannot name.",
+    "A dot. This is the way.",
+    "One dot, scruffy-looking, but it arrived.",
 ]
 
 # ---------------------------------------------------------------------------

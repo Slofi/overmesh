@@ -168,19 +168,13 @@ const path3 = {
     assert(p.options.dashArray === null, 'a piece is SOLID, dashArray=' + p.options.dashArray);
   });
 
-  // 1b. the fade: strictly brighter and thicker from the sender end to our radio —
-  //     this is the assertion a flat-style regression dies on.
-  for (let i = 1; i < pieces.length; i++) {
-    assert(pieces[i].options.opacity > pieces[i - 1].options.opacity,
-      `piece ${i} must be brighter than piece ${i - 1} (${pieces[i].options.opacity} vs ${pieces[i - 1].options.opacity})`);
-    assert(pieces[i].options.weight > pieces[i - 1].options.weight,
-      `piece ${i} must be thicker than piece ${i - 1} (${pieces[i].options.weight} vs ${pieces[i - 1].options.weight})`);
-  }
-  // Filip: .25 was "a bit to translucent": the start stays clearly visible, the fade only a hint.
-  assert(pieces[0].options.opacity >= 0.55 && pieces[0].options.opacity <= 0.7, 'the sender end is visible but softer, got ' + pieces[0].options.opacity);
-  assert(pieces[pieces.length - 1].options.opacity >= 0.9, 'the receiving end is bright, got ' + pieces[pieces.length - 1].options.opacity);
-  assert(pieces[0].options.weight <= 2.6, 'the sender end starts thinner, got ' + pieces[0].options.weight);
-  assert(pieces[pieces.length - 1].options.weight >= 4.3, 'the receiving end is thick, got ' + pieces[pieces.length - 1].options.weight);
+  // 1b. UNIFORM (S541, Urska via Filip: "start is more faded than closer to the finish.. make the
+  //     whole path uniformed"): every piece the same full opacity and the same width; the
+  //     chevrons carry the direction. (It was a fade .25 -> 1.0, then .6 -> 1.0.)
+  const ops = new Set(pieces.map(p => p.options.opacity));
+  const ws = new Set(pieces.map(p => p.options.weight));
+  assert(ops.size === 1 && pieces[0].options.opacity === 1, 'every piece full opacity, got ' + [...ops]);
+  assert(ws.size === 1 && pieces[0].options.weight === 3.5, 'every piece 3.5 px, got ' + [...ws]);
 
   // 1c. the gap: no layer is drawn across p1->p2, and the fade does not restart after it.
   const crossesGap = l => isPolyline(l) && l.latlngs.length === 2
@@ -188,8 +182,7 @@ const path3 = {
   assert(!map.layers.some(crossesGap), 'nothing is drawn across the unknown hop');
   const gapIdx = lines.indexOf(pieces.find(p => near(p.latlngs[0][0], P[2][0])));
   assert(gapIdx > 0, 'the first piece after the gap is found');
-  assert(pieces[gapIdx].options.opacity > Math.min(...pieces.slice(0, gapIdx).map(p => p.options.opacity)),
-    'the fade continues across the gap instead of restarting at 0.25');
+  assert(pieces[gapIdx].options.opacity === 1, 'after the gap the line is the same strength');
 
   // 1d. no dashArray anywhere on a real path (the old dotted language is gone).
   lines.filter(isPolyline).forEach(l => {
@@ -318,7 +311,7 @@ const path3 = {
   const pieces = byRole(api.lines(), 'piece');
   assert(pieces.length >= 1, 'a two-point ping still gets pieces');
   assert(pieces.every(p => p.options.color === '#22c55e'), 'the ping colour is unchanged');
-  assert(pieces[0].options.opacity < pieces[pieces.length - 1].options.opacity, 'two-point path fades too');
+  assert(pieces.every(p => p.options.opacity === 1), 'a two-point path is uniform too');
   assert(byRole(api.lines(), 'hit').length === 0, 'no SNR, no hit line');
 }
 

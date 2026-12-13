@@ -16207,10 +16207,12 @@
   // packet STARTED and bright and thick where it ENDED — but stopped in place, with
   // light chevrons so the direction still reads.
   const MC_PATH_PIECES = 12;         // about this many fading pieces along the WHOLE path
-  const MC_PATH_OP_START = 0.6;      // opacity at the sender end (Filip: .25 was "a bit to translucent")
+  // Uniform since S541 (Urska via Filip: "start is more faded than closer to the finish.. make the
+  // whole path uniformed"): the chevrons carry the direction, the line is one strength.
+  const MC_PATH_OP_START = 1.0;      // opacity at the sender end (was .25, then .6)
   const MC_PATH_OP_END = 1.0;        // opacity at the receiving end
-  const MC_PATH_W_START = 2.5;       // px at the sender end
-  const MC_PATH_W_END = 4.5;         // px at the receiving end
+  const MC_PATH_W_START = 3.5;       // px at the sender end
+  const MC_PATH_W_END = 3.5;         // px at the receiving end (uniform with the start)
   const MC_PATH_GLOW_OP = 0.22;      // the soft coloured glow under the pieces
   const MC_PATH_CHEVRON_PX = 90;     // one direction chevron per this many screen px
   const MC_PATH_CHEVRON_MAX = 4;

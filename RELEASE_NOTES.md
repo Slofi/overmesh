@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.13
+
+### Changed
+
+- **The dotted line under a trace is a little softer.** Same colour and size, at 70 % strength.
+
 ## 2026.12.13.12
 
 ### Fixed

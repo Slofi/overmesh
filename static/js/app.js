@@ -13243,7 +13243,7 @@
       // Merge contact fields — exclude SSE envelope fields (type, radio_id, radio_name)
       // so they don't overwrite contact properties (especially numeric contact_type vs event type string)
       const isNew = !mcContacts[data.radio_id][data.id];
-      const {type: _t, radio_id: _r, radio_name: _n, ...contactFields} = data;
+      const {type: _t, radio_id: _r, radio_name: _n, advert_rx: _ar, via: _via, ...contactFields} = data;
       // contact_type is the node type (0=none,1=companion,2=repeater,3=room,4=sensor) sent by background retry
       if (contactFields.contact_type !== undefined) { contactFields.type = contactFields.contact_type; delete contactFields.contact_type; }
       const _prevContact = mcContacts[data.radio_id][data.id] || {};
@@ -13288,9 +13288,16 @@
       // MC Sense panel updates
       if (_senseNet === 'mc' && document.getElementById('sense-panel')?.style.display !== 'none') {
         renderMcSensePanel();
-        addMcSenseLogEntry(data);
+        // Only a received advert (or a discover answer) is an "advert" line. A route
+        // update, a contact refresh or a remote command also send mc_node, and
+        // logging those as adverts showed the stored route as an advert path (S541).
+        if (data.via === 'advert' || data.via === 'discover') addMcSenseLogEntry(data);
       }
       return;
+    }
+    if (data.type === 'mc_advert_rx') {
+      // A later copy of an advert already in the activity log (S541).
+      _mcAdvertRxUpdate(data);
     }
     if (data.type === 'mc_coords_updated') {
       if (!mcLastStatus[data.radio_id]) mcLastStatus[data.radio_id] = {};
@@ -16353,9 +16360,72 @@
     return [null, null];
   }
 
+  // S541: an advert's path is the path its copies REALLY carried: the backend
+  // reads every heard copy from the radio's RX log by the sender's public key
+  // (an advert is signed, not encrypted). Never the contact's stored route: that
+  // is OUR route TO the node, learned earlier or set by hand, and it showed up
+  // here as if the advert had travelled it. No copy heard = the path is unknown,
+  // and the entry says so instead of guessing.
+  function _mcAdvertPathResult(entry) {
+    if (!entry?.pathKnown) return null;
+    const [rLat, rLon] = _mcSenseRadioPos(entry.radioId);
+    const evt = { path: entry.rawPath || '', path_len: Number(entry.hopLen), path_hash_size: entry.pathHashSize, path_hash_mode: entry.pathHashMode };
+    const full = decodeMcEventPath(evt, entry.lat, entry.lon, rLat, rLon, entry.radioId);
+    if (full?.points) return _mcReversePathResult({ ...full, kind: 'advert' });
+    if (!(Number(entry.hopLen) > 0)) return null;
+    const relay = decodeMcRelayPath(evt, rLat, rLon, entry.radioId);
+    if (relay?.points) return _mcReversePathResult({ ...relay, kind: 'advert' });
+    return null;
+  }
+
+  function _mcApplyAdvertRx(entry, advertRx) {
+    const copies = Array.isArray(advertRx?.copies) ? advertRx.copies.filter(Boolean) : [];
+    const main = copies[0] || null;   // the copy the radio processed: heard first
+    entry.advTs = advertRx?.adv_ts ?? null;
+    entry.rx_copies = copies;
+    entry.pathKnown = !!main;
+    entry.hopLen = main ? Number(main.path_len) : -1;
+    entry.rawPath = main ? String(main.path || '') : null;
+    entry.path = entry.rawPath;
+    entry.path_len = entry.hopLen;
+    entry.pathHashSize = main?.path_hash_size ?? null;
+    entry.path_hash_size = entry.pathHashSize;
+    entry.pathHashMode = main?.path_hash_mode ?? null;
+    entry.routeType = main?.route_type ?? null;
+    entry.rx_rssi = main?.rx_rssi ?? null;
+    entry.rx_snr = main?.rx_snr ?? null;
+    entry.hopStr = _mcAdvertHopLabel(entry);
+    entry.pathResult = _mcAdvertPathResult(entry);
+    return entry;
+  }
+
+  function _mcAdvertHopLabel(entry, compact = true) {
+    if (entry?.pathKnown === undefined) return compact ? 'path ?' : 'Not recorded (older entry)';
+    if (!entry.pathKnown) return compact ? 'path ?' : 'Unknown: the radio logged no copy of this advert';
+    const n = Number(entry.hopLen);
+    if (n === 0) return compact ? 'direct' : 'Direct, no repeater';
+    const size = entry.pathHashSize != null ? ` · ${entry.pathHashSize}B/hop` : '';
+    return compact ? mcPathHopLabel(n, true) : `${mcPathHopLabel(n)}${size}`;
+  }
+
+  function _mcAdvertRxUpdate(data) {
+    const now = Date.now() / 1000;
+    const idx = _mcSenseLogEntries.findIndex(e => e.kind === 'advert' && e.radioId === data.radio_id
+      && e.id === data.id
+      && ((e.advTs != null && e.advTs === data.advert_rx?.adv_ts)
+          // logged before its first copy (the backend pushes that copy within 5 s)
+          || (e.pathKnown === false && e.advTs == null && e.ts_epoch && now - e.ts_epoch < 10))
+      && (!e.ts_epoch || now - e.ts_epoch < 120));
+    if (idx < 0) return;
+    _mcApplyAdvertRx(_mcSenseLogEntries[idx], data.advert_rx);
+    try { localStorage.setItem('mcSenseLog', JSON.stringify(_mcSenseLogEntries.slice(0, 100))); } catch(e) {}
+    renderMcSenseLog();
+    if (_mcLogPinnedIdx === idx) _showLogEntryDetail(_mcSenseLogEntries[idx]);
+  }
+
   function addMcSenseLogEntry(data) {
-    const hopLen  = data.out_path_len ?? -1;
-    const hopStr  = mcPathHopLabel(hopLen, true);
+    const hopLen  = -1;
+    const hopStr  = 'path ?';
     // Prefer name from contacts cache (may be richer than current advert payload)
     const cached  = data.radio_id && data.id ? (mcContacts[data.radio_id] || {})[data.id] : null;
     // Prefer a real name; fall back to first 4 chars of id as a short anonymous label
@@ -16370,15 +16440,17 @@
     const lat = contact.latitude ?? contact.lat ?? null;
     const lon = contact.longitude ?? contact.lon ?? null;
     const [radioLat, radioLon] = _mcSenseRadioPos(data.radio_id);
-    let pathResult = decodeMcPath(contact, radioLat, radioLon, data.radio_id);
-    if (!pathResult && lat != null && lon != null && radioLat != null) {
-      pathResult = { points: [[radioLat, radioLon], [lat, lon]], flood: true };
-    }
-    // Reverse: advert is incoming (contact → relays → our radio), but decodeMcPath builds radio→contact
-    if (pathResult?.points) pathResult = _mcReversePathResult(pathResult);
+    const pathResult = null;   // filled from the heard copies below (S541)
     const isDiscover = data.via === 'discover';
     const entry = { kind: isDiscover ? 'discover' : 'advert', name, ts, ts_epoch, hopStr, hopLen, typeIdx, pathResult, lat, lon, id: data.id, radioId: data.radio_id,
                     snrIn: data.snr_in ?? null, rssi: data.rssi ?? null };
+    if (isDiscover) {
+      // A discover answer is a zero-hop reply: the repeater heard us and answered direct.
+      _mcApplyAdvertRx(entry, { adv_ts: null, copies: [{ path: '', path_len: 0, rx_rssi: data.rssi ?? null, rx_snr: data.snr ?? null }] });
+      entry.rx_copies = [];
+    } else {
+      _mcApplyAdvertRx(entry, data.advert_rx || null);
+    }
     if (_mcLogPinnedIdx !== null) _mcLogPinnedIdx++;
     _mcSenseLogEntries.unshift(entry);
     if (_mcSenseLogEntries.length > 200) _mcSenseLogEntries.pop();
@@ -16593,8 +16665,9 @@
       const isPartial = e.pathResult?.partial;
       const warnText = _mcPathWarningText(e.pathResult, 'advert');
       const nameColor = _MC_TYPE_COLORS[e.typeIdx] || 'var(--muted)';
-      const hopLabel  = mcPathHopLabel(e.hopLen, true);
-      const hopColor  = mcPathHopColor(e.hopLen);
+      const hopLabel  = _mcAdvertHopLabel(e, true);
+      const hopColor  = e.pathKnown ? mcPathHopColor(e.hopLen) : 'var(--muted)';
+      const advAlt    = _mcAltPathMeta(e);
       const isPinned  = _mcLogPinnedIdx === e._i;
       return `<div class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
         data-idx="${e._i}"
@@ -16604,7 +16677,8 @@
         <span style="color:var(--muted)">${_mcLogTs(e)}</span>
         <span style="color:#94a3b8;margin-left:4px;font-size:9px;vertical-align:middle">adv</span>
         <span style="color:${nameColor};margin-left:3px;font-weight:600">${escHtml(e.name)}</span>
-        <span style="color:${hopColor};margin-left:4px;font-size:10px">${hopLabel}</span>
+        <span style="color:${hopColor};margin-left:4px;font-size:10px" title="${escHtml(_mcAdvertHopLabel(e, false))}">${hopLabel}</span>
+        ${advAlt ? `<span style="color:var(--muted);margin-left:4px;font-size:9px" title="${escHtml(advAlt.detail)}">+${advAlt.count} path${advAlt.count !== 1 ? 's' : ''}</span>` : ''}
         ${warnText ? `<span title="${escHtml(warnText)}" style="color:#f59e0b;margin-left:4px;font-size:10px">!</span>` : (isPartial ? '<span style="color:var(--muted);margin-left:4px;font-size:9px" title="Partial path">~</span>' : '')}
       </div>`;
     }).join('');
@@ -16761,10 +16835,9 @@
     if (!entry) return null;
     if (entry.kind === 'message') return _mcResolveEntryPath(entry).path;
     if (entry.kind === 'advert') {
-      const contact = findMcContactByKeyPrefix(entry.id || '', entry.radioId);
-      const [rLat, rLon] = _mcSenseRadioPos(entry.radioId);
-      const fresh = contact ? decodeMcPath(contact, rLat, rLon, entry.radioId) : null;
-      if (fresh?.points) return _mcReversePathResult({ ...fresh, kind: 'advert' });
+      // The heard path only, re-resolved for fresh hop names/positions; an entry
+      // whose path is unknown (or an older one that never recorded it) has none.
+      return entry.pathKnown ? (_mcAdvertPathResult(entry) || entry.pathResult || null) : null;
     }
     return entry.pathResult || null;
   }
@@ -17160,7 +17233,7 @@
     let pathToShow = _mcFreshPath(entry);
     if (!pathToShow || (pathToShow.points?.length || 0) < 2) pathToShow = null;
     const [radioLat, radioLon] = _mcSenseRadioPos(entry.radioId);
-    if (!pathToShow && entry.lat != null && entry.lon != null && radioLat != null) {
+    if (!pathToShow && entry.lat != null && entry.lon != null && radioLat != null && !(entry.kind === 'advert' && !entry.pathKnown)) {
       pathToShow = { points: [[radioLat, radioLon], [entry.lat, entry.lon]], flood: true };
     }
     if (!pathToShow) {
@@ -17498,7 +17571,9 @@
     let pathToShow = _mcFreshPath(entry);
     if (!pathToShow || pathToShow.points?.length < 2) pathToShow = null;
     const [radioLat, radioLon] = _mcSenseRadioPos(entry.radioId);
-    if (!pathToShow && entry.lat != null && entry.lon != null) {
+    // An advert whose path is unknown draws no line: a straight one would claim
+    // a route nobody heard (S541).
+    if (!pathToShow && entry.lat != null && entry.lon != null && !(entry.kind === 'advert' && !entry.pathKnown)) {
       if (radioLat != null) {
         pathToShow = { points: [[radioLat, radioLon], [entry.lat, entry.lon]], flood: true };
       }
@@ -17563,15 +17638,7 @@
       const count = Math.max(0, parseInt(entry.hopLen || 0, 10) || 0);
       return (entry.path || []).slice(0, count).map(node => String(node?.hash || '').toLowerCase()).filter(Boolean);
     }
-    if (entry.kind === 'advert') {
-      const contact = findMcContactByKeyPrefix(entry.id || '', entry.radioId);
-      if (!contact || !(contact.out_path_len > 0) || !contact.out_path) return [];
-      const hashChars = _mcPathHashChars(contact);
-      return Array.from({length: contact.out_path_len}, (_, i) =>
-        String(contact.out_path || '').slice(i * hashChars, (i + 1) * hashChars).toLowerCase()
-      ).filter(Boolean);
-    }
-    if (entry.kind === 'message') {
+    if (entry.kind === 'message' || (entry.kind === 'advert' && entry.pathKnown)) {
       const hopCount = parseInt(entry.hopLen || 0, 10) || 0;
       const pathHex = String(entry.rawPath || '').toLowerCase();
       if (!(hopCount > 0) || !pathHex) return [];
@@ -17789,34 +17856,57 @@
       const contact = findMcContactByKeyPrefix(entry.id || '', entry.radioId);
       const entryPath = _mcFreshPath(entry);
       const typeLabel = (_MC_TYPE_LABELS || [])[contact?.type ?? entry.typeIdx] || '?';
-      const hopLabel = mcPathHopLabel(entry.hopLen);
-      const advHashBytes = contact?.out_path_hash_size ?? (contact?.out_path_hash_mode != null ? contact.out_path_hash_mode + 1 : null);
-      const advHashSuffix = advHashBytes != null ? ` · ${advHashBytes}B/hop` : '';
       let rows = td('Type', escHtml(typeLabel));
-      rows += td('Path', hopLabel + escHtml(advHashSuffix));
+      // The path THIS advert came in on (S541), from the copies the radio heard.
+      rows += td('Path', escHtml(_mcAdvertHopLabel(entry, false)));
+      if (entry.pathKnown && (entry.rx_rssi != null || entry.rx_snr != null)) {
+        const snr = entry.rx_snr != null ? `SNR ${Number(entry.rx_snr).toFixed(1)} dB` : 'SNR ?';
+        rows += td('Heard at', escHtml(`RSSI ${entry.rx_rssi ?? '?'} · ${snr}`));
+      }
+      const altMeta = _mcAltPathMeta(entry);
+      if (altMeta) {
+        const altLabel = `${altMeta.count} alternate path${altMeta.count !== 1 ? 's' : ''}`;
+        rows += td('Other copies', `<button class="mc-alt-open" onclick="_mcOpenAltPaths(${entryIdx})" title="${escHtml(altMeta.detail)}">${escHtml(altLabel)}<span class="mc-alt-caret">&#9656;</span></button>`);
+      }
       rows += td('Last seen', escHtml(_mcContactSeenLabel(contact)));
       if (entry.lat != null && entry.lon != null) rows += td('Position', `${entry.lat.toFixed(5)}, ${entry.lon.toFixed(5)}`);
-      if (contact && contact.out_path_len > 0 && contact.out_path) {
-        rows += th('Via');
-        const hashChars = _mcPathHashChars(contact);
-        for (let i = 0; i < contact.out_path_len; i++) {
-          const hashHex = contact.out_path.slice(i * hashChars, (i + 1) * hashChars);
-          const [rLat, rLon] = _mcSenseRadioPos(entry.radioId);
-          const hopR = hashHex ? _mcPickPathHopResolution(
-            hashHex, entry.radioId, rLat, rLon,
-            contact.latitude ?? contact.lat, contact.longitude ?? contact.lon,
-            i, contact.out_path_len
-          ) : null;
-          const hopC = hopR?.contact || null;
-          const hopName = hopC ? escHtml(hopC.long_name || hopC.id || hashHex) : escHtml(hashHex || '?');
-          const hashChip = `<span class="mc-hop-prefix">${escHtml(hashHex || '?')}</span>`;
-          const confLabel = _mcHopConfidenceLabel(hopR);
+      const heardHops = _mcSortedPathHops(entryPath);
+      const heardHashes = _mcRawHopHashesForEntry(entry);
+      if (entry.pathKnown && heardHashes.length) {
+        // Travel order: Hop 1 is the repeater nearest the sender.
+        rows += th('Via (as heard)');
+        heardHashes.forEach((hashHex, i) => {
+          const hop = heardHops.find(h => String(h.hash || '').toLowerCase() === hashHex) || null;
+          const name = hop ? escHtml(hop.name || hashHex) : escHtml(hashHex);
+          const confLabel = hop ? _mcHopConfidenceLabel(hop) : '';
           const conf = confLabel ? ` · ${confLabel}` : '';
-          rows += td(`Hop ${i+1}`, `${hashChip}${hopName}${escHtml(conf)}`);
+          rows += td(`Hop ${i+1}`, `<span class="mc-hop-prefix">${escHtml(hashHex)}</span>${name}${escHtml(conf)}`);
+        });
+      }
+      // Our stored route TO the node: a separate fact, labelled with its direction.
+      if (contact && contact.out_path_len != null && contact.out_path_len >= 0) {
+        const routeLabel = `Our route to ${entry.name || 'it'}`;
+        let routeText = 'direct';
+        if (contact.out_path_len > 0 && contact.out_path) {
+          const hashChars = _mcPathHashChars(contact);
+          const [rLat, rLon] = _mcSenseRadioPos(entry.radioId);
+          const names = [];
+          for (let i = 0; i < contact.out_path_len; i++) {
+            const hashHex = contact.out_path.slice(i * hashChars, (i + 1) * hashChars);
+            const hopR = hashHex ? _mcPickPathHopResolution(
+              hashHex, entry.radioId, rLat, rLon,
+              contact.latitude ?? contact.lat, contact.longitude ?? contact.lon,
+              i, contact.out_path_len
+            ) : null;
+            names.push(hopR?.contact ? (hopR.contact.long_name || hopR.contact.id || hashHex) : (hashHex || '?'));
+          }
+          routeText = names.join(' → ');
         }
+        rows += td(escHtml(routeLabel), escHtml(routeText + (contact.path_manual ? ' (set by hand)' : '')));
       }
       body.innerHTML = `<table style="border-collapse:collapse;width:100%">${rows}</table>
         ${_mcLogHopListHtml(entry, entryPath, entryIdx)}
+        ${_mcAltPathsHtml(entry, entryIdx)}
         <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
           <button class="btn" onclick="refreshMcEntryPath(${_mcLogPinnedIdx})" title="Refresh contact/path data for this node">Path refresh</button>
         </div>`;

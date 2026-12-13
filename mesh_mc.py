@@ -2026,6 +2026,96 @@ def _remember_rx_log(config_id, payload):
         del entries[:-20]
 
 
+# The path an advert actually travelled (S541). An advert is signed, not
+# encrypted: the library's RX-log parser reads the sender's full public key
+# (adv_key) and the advert's own timestamp (adv_timestamp) out of the clear
+# payload, next to the path every heard copy carried. The ADVERTISEMENT event
+# itself carries only the key, so the activity log used to show the contact's
+# STORED route (out_path: our route TO the node, possibly set by hand) as if it
+# were the advert's path. These records hold what this radio really heard.
+# Copies of one advert share adv_key + adv_timestamp; the first one is the copy
+# the radio processed, later ones are the same advert over other repeaters.
+MC_ADVERT_COPY_WINDOW_S = 30.0
+_MC_ADVERT_HEARD_MAX_KEYS = 400
+_MC_ADVERT_HEARD_MAX_COPIES = 8
+_mc_advert_heard: dict[str, dict[str, dict]] = {}  # radio id -> adv_key -> record
+# Adverts the UI was told about before any copy was logged (radio id -> key -> time):
+# a copy logged just after still belongs to that advert and is pushed on its own.
+_mc_advert_waiting: dict[str, dict[str, float]] = {}
+
+
+def _advert_copy_from_rx(rx, now):
+    size = rx.get("path_hash_size") or 1
+    path = str(rx.get("path") or "")
+    path_len = rx.get("path_len")
+    if path_len in (None, -1, 255):
+        path_len = len(path) // (2 * size) if size else None
+    return {
+        "path": path,
+        "path_len": path_len,
+        "path_hash_size": size,
+        "path_hash_mode": size - 1,
+        "route_type": rx.get("route_typename"),
+        "rx_rssi": rx.get("rssi"),
+        "rx_snr": rx.get("snr"),
+        "payload_type": "ADVERT",
+        "first_seen": now,
+    }
+
+
+def _note_advert_copy(config_id, rx, now=None):
+    """Remember one heard copy of an advert. Returns (key, record, added)."""
+    if not rx or rx.get("payload_typename") != "ADVERT":
+        return None
+    key = str(rx.get("adv_key") or "").lower()
+    if len(key) != 64:
+        return None
+    now = time.time() if now is None else now
+    adv_ts = rx.get("adv_timestamp")
+    per = _mc_advert_heard.setdefault(config_id, {})
+    rec = per.get(key)
+    if rec is None or rec.get("adv_ts") != adv_ts:
+        rec = {"adv_ts": adv_ts, "first_seen": now, "copies": [], "pushed": False}
+        per.pop(key, None)
+        per[key] = rec
+        while len(per) > _MC_ADVERT_HEARD_MAX_KEYS:
+            per.pop(next(iter(per)))
+    copy = _advert_copy_from_rx(rx, now)
+    known = {_rx_copy_key(c) for c in rec["copies"]}
+    added = False
+    if _rx_copy_key(copy) not in known and len(rec["copies"]) < _MC_ADVERT_HEARD_MAX_COPIES:
+        rec["copies"].append(copy)
+        added = True
+    return key, rec, added
+
+
+def _advert_heard_for(config_id, full_key, now=None):
+    """The copies heard of this node's latest advert, if it is recent; else None."""
+    rec = _mc_advert_heard.get(config_id, {}).get(str(full_key or "").lower())
+    now = time.time() if now is None else now
+    if not rec or not rec["copies"] or now - rec["first_seen"] > MC_ADVERT_COPY_WINDOW_S:
+        return None
+    return rec
+
+
+def _advert_mark_waiting(config_id, full_key, now=None):
+    per = _mc_advert_waiting.setdefault(config_id, {})
+    per[str(full_key or "").lower()] = time.time() if now is None else now
+    while len(per) > _MC_ADVERT_HEARD_MAX_KEYS:
+        per.pop(next(iter(per)))
+
+
+def _advert_take_waiting(config_id, full_key, now=None):
+    """True when the UI shows this node's advert without a copy yet (5 s window)."""
+    now = time.time() if now is None else now
+    at = _mc_advert_waiting.get(config_id, {}).pop(str(full_key or "").lower(), None)
+    return at is not None and now - at <= 5.0
+
+
+def _advert_rx_payload(rec):
+    return {"adv_ts": rec.get("adv_ts"), "copies": [dict(c) for c in rec["copies"]]}
+
+
 def _rx_sender_prefix(entry):
     for key in ("pubkey_pre", "pubkey_prefix", "sender_pubkey_pre", "source_pubkey_pre", "from_pubkey_pre"):
         value = entry.get(key)
@@ -3544,6 +3634,16 @@ def _subscribe_mc_events(mc, config_id, name):
         finally:
             mc_connections_lock.release()
 
+    def _advert_rx_for_push(pubkey):
+        # The copies this radio heard of the advert being reported (RX log arrives
+        # first), or None when none were heard: the UI then says the path is unknown.
+        rec = _advert_heard_for(config_id, pubkey)
+        if rec is None:
+            _advert_mark_waiting(config_id, pubkey)
+            return None
+        rec["pushed"] = True
+        return _advert_rx_payload(rec)
+
     def on_advert(event):
         try:
             n = event.payload
@@ -3580,6 +3680,8 @@ def _subscribe_mc_events(mc, config_id, name):
                 "path_manual":       bool(existing.get("path_manual", False)),
                 "contact_type":      existing.get("type", 0),
                 "network":           "mc",
+                "via":               "advert",
+                "advert_rx":         _advert_rx_for_push(pubkey),
             })
         except Exception as e:
             log.warning(f"[MC:{name}] on_advert error: {e}")
@@ -3762,6 +3864,10 @@ def _subscribe_mc_events(mc, config_id, name):
                 "path_manual":       bool(c.get("path_manual", False)),
                 "contact_type":      c.get("type", 0),
                 "network":           "mc",
+                # NEW_CONTACT is the radio's push for an advert from a node it does not
+                # store yet (manual-add mode), so it is an advert as well.
+                "via":               "advert",
+                "advert_rx":         _advert_rx_for_push(pubkey),
             })
         except Exception as e:
             log.warning(f"[MC:{name}] on_new_contact error: {e}")
@@ -3921,6 +4027,19 @@ def _subscribe_mc_events(mc, config_id, name):
         try:
             p = event.payload or {}
             _remember_rx_log(config_id, p)
+            noted = _note_advert_copy(config_id, p)
+            if noted and noted[2] and (noted[1].get("pushed") or _advert_take_waiting(config_id, noted[0])):
+                noted[1]["pushed"] = True
+                # A later copy of an advert the UI already shows (another repeater
+                # forwarded it): send the full list so the entry can list it too.
+                key, rec, _ = noted
+                push_to_sse({
+                    "type":      "mc_advert_rx",
+                    "radio_id":  config_id,
+                    "id":        key[:12],
+                    "full_key":  key,
+                    "advert_rx": _advert_rx_payload(rec),
+                })
             pubkey_pre = _rx_obs_identity(p)
             rssi = p.get("rssi")
             snr  = p.get("snr")

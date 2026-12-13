@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.10
+
+### Changed
+
+- **Clearer paths and guide lines.** Activity paths are less see-through: the fade from sender to target is now only a hint, and every repeater on a path glows equally (the end one is just bigger). The colour of a repeater's glow still shows its signal when known. The dotted line a trace runs on is easier to see.
+
 ## 2026.12.13.9
 
 ### Changed

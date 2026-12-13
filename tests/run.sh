@@ -49,6 +49,7 @@ node tests/test_mc_dm_path_bar.js
 node tests/test_mc_alt_copy_fallback.js
 node tests/test_mt_sense_log_keeps_history.js
 node tests/test_mc_activity_channel.js
+node tests/test_mc_path_star_style.js
 node tests/test_mc_event_path_gap.js
 node tests/test_mc_alt_pin_sweep.js
 node tests/test_mc_hop_title_cost.js

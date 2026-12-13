@@ -16194,6 +16194,54 @@
     return Math.max(1, Math.min(10, Math.floor(segPx / spacing)));
   }
 
+  // The MC ACTIVITY PATH is a FROZEN falling star (S541 round N, Filip: "now the MC
+  // activity paths really look off compared to those shooting stars!"). The hovered
+  // path keeps the trace's visual language — a trail that is faint and thin where the
+  // packet STARTED and bright and thick where it ENDED — but stopped in place, with
+  // light chevrons so the direction still reads.
+  const MC_PATH_PIECES = 12;         // about this many fading pieces along the WHOLE path
+  const MC_PATH_OP_START = 0.25;     // opacity at the sender end
+  const MC_PATH_OP_END = 1.0;        // opacity at the receiving end
+  const MC_PATH_W_START = 2;         // px at the sender end
+  const MC_PATH_W_END = 4.5;         // px at the receiving end
+  const MC_PATH_GLOW_OP = 0.15;      // the soft coloured glow under the pieces
+  const MC_PATH_CHEVRON_PX = 90;     // one direction chevron per this many screen px
+  const MC_PATH_CHEVRON_MAX = 4;
+  const MC_PATH_CHEVRON_MIN_OP = 0.5; // chevrons never fade below this, or they vanish
+
+  // Distance along the path as a fraction of the WHOLE path. A gap (a hop with no
+  // known position) is still counted in the distance, so the fade runs continuously
+  // from one drawn segment to the next instead of restarting at each segment (N1).
+  function _mcPathDistanceFractions(points) {
+    const spans = [];
+    let total = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
+      const d = Math.hypot(b[0] - a[0], (b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180)) || 1e-9;
+      spans.push({ from: total, to: total + d, d });
+      total += d;
+    }
+    return { spans, total: total || 1 };
+  }
+
+  // The frozen star's trail: faint and thin at 0, bright and thick at 1.
+  function _mcPathPieceStyle(frac) {
+    const t = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : 0));
+    return {
+      opacity: MC_PATH_OP_START + (MC_PATH_OP_END - MC_PATH_OP_START) * t,
+      weight: MC_PATH_W_START + (MC_PATH_W_END - MC_PATH_W_START) * t,
+    };
+  }
+
+  // Direction chevrons: 1 per ~90 screen px, min 1, max 4 (S541 N4). _mcWingCount
+  // above is NOT this: it stays as it is for the Meshtastic trace-route lines
+  // (_drawTraceRouteOnMap), which want their denser V tick marks.
+  function _mcChevronCount(p1, p2) {
+    const px = _mcSegmentPixelLength(p1, p2);
+    if (!(px > 0)) return 1;
+    return Math.max(1, Math.min(MC_PATH_CHEVRON_MAX, Math.round(px / MC_PATH_CHEVRON_PX)));
+  }
+
   function _mcPathSegmentSnr(pathResult, idx) {
     if (!pathResult || Array.isArray(pathResult)) return null;
     const seg = Array.isArray(pathResult.segmentSnrs) ? pathResult.segmentSnrs[idx] : null;
@@ -16278,64 +16326,148 @@
     // instead of bridging over the hop and putting it where it is not.
     const gapAfter = new Set(Array.isArray(pathResult) ? [] : (pathResult.gapAfterPoints || []));
 
-    let lineColor, lineWeight, lineDash, lineOpacity, dotColor;
+    let lineColor, dotColor;
     if (kind === 'trace') {
       const trSnr = Array.isArray(pathResult) ? null : (pathResult.snr ?? null);
       lineColor = (_showTrMap && trSnr != null) ? _snrLineColor(trSnr) : '#f97316';
       dotColor  = lineColor;
-      lineWeight = 3; lineDash = null; lineOpacity = 1.0;
     } else if (kind === 'ping') {
-      lineColor = '#22c55e'; lineWeight = 3; lineDash = '2,6'; lineOpacity = 1.0;
+      lineColor = '#22c55e';
       dotColor = '#22c55e';
     } else if (kind === 'message') {
-      lineColor = '#8b5cf6'; lineWeight = 3; lineDash = '2,6'; lineOpacity = 1.0;
+      lineColor = '#8b5cf6';
       dotColor = '#8b5cf6';
     } else if (flood) {
-      lineColor = '#94a3b8'; lineWeight = 3; lineDash = '6,5'; lineOpacity = 1.0;
+      lineColor = '#94a3b8';
     } else {
-      // advert (default) — dotted blue, incoming
-      lineColor = '#3b82f6'; lineWeight = 3; lineDash = '2,6'; lineOpacity = 1.0;
+      // advert (default) — blue, incoming
+      lineColor = '#3b82f6';
       dotColor = '#3b82f6';
     }
 
-    if (dotColor && !gapAfter.size) {
-      // Thin dark halo for contrast — always solid so it outlines dots cleanly
-      const halo = L.polyline(points, {
-        color: '#111', weight: lineWeight + 3, opacity: 0.4,
-        dashArray: null, lineCap: 'round', lineJoin: 'round', interactive: false
-      }).addTo(leafletMap);
-      _mcHoverLines.push(halo);
+    // N2: a FLOOD path is a straight inferred line — no real hops are known, so it
+    // must never look like a measured trail. It keeps the trace's faint dotted guide
+    // (1.5 px, .5, '1 7') plus low-opacity chevrons for the believed direction.
+    if (flood) {
+      _mcHoverLines.push(L.polyline(points, {
+        color: lineColor, weight: 1.5, opacity: 0.5, dashArray: '1 7',
+        lineCap: 'round', lineJoin: 'round', interactive: false, mcRole: 'guide',
+      }).addTo(leafletMap));
+      const floodArm = _mcWingArm(kind) * 1.28;
+      for (let i = 0; i < points.length - 1; i++) {
+        const p1 = points[i], p2 = points[i + 1];
+        const n = _mcChevronCount(p1, p2);
+        Array.from({length: n}, (_, idx) => (idx + 1) / (n + 1)).forEach(t => {
+          const chevPts = _mcWingLatLngs(p1, p2, t, floodArm, 19);
+          if (chevPts.length === 3) {
+            _mcHoverLines.push(L.polyline(chevPts, {
+              color: lineColor, weight: 1.5, opacity: 0.4,
+              dashArray: null, lineCap: 'round', lineJoin: 'round',
+              interactive: false, mcRole: 'chevron',
+            }).addTo(leafletMap));
+          }
+        });
+      }
+      return;
     }
+
+    // N1: the path is a frozen star, sender -> target. Piece boundaries follow the
+    // distance along the WHOLE path (gaps included), so the fade never restarts at a
+    // segment and the brightness at any point means "how far the packet got".
+    const fracs = _mcPathDistanceFractions(points);
+    const arm = _mcWingArm(kind) * 1.28;
 
     for (let i = 0; i < points.length - 1; i++) {
       if (gapAfter.has(i)) continue;  // unknown hop in between: draw no line
+      const p1 = points[i], p2 = points[i + 1];
+      const span = fracs.spans[i];
       const segSnr = _mcPathSegmentSnr(pathResult, i);
       const segColor = segSnr != null ? _snrLineColor(segSnr) : lineColor;
-      if (dotColor && gapAfter.size) {
-        _mcHoverLines.push(L.polyline([points[i], points[i + 1]], {
-          color: '#111', weight: lineWeight + 3, opacity: 0.4,
-          dashArray: null, lineCap: 'round', lineJoin: 'round', interactive: false
+
+      // Soft coloured glow under the pieces: ONE polyline per segment (no dash), so
+      // the path still has a body on dark tiles without the old dark '#111' halo.
+      _mcHoverLines.push(L.polyline([p1, p2], {
+        color: segColor, weight: _mcPathPieceStyle(span.to / fracs.total).weight + 6,
+        opacity: MC_PATH_GLOW_OP, dashArray: null,
+        lineCap: 'round', lineJoin: 'round', interactive: false, mcRole: 'glow',
+      }).addTo(leafletMap));
+
+      // The trail itself: solid pieces over the whole path, about MC_PATH_PIECES of
+      // them, every drawn segment getting at least one. Styling comes from each
+      // piece's MIDPOINT on the whole-path distance, so a short segment's single piece
+      // still carries the right brightness for where it sits.
+      const share = span.d / fracs.total;
+      const count = Math.max(1, Math.round(MC_PATH_PIECES * share));
+      for (let k = 0; k < count; k++) {
+        const u0 = k / count, u1 = (k + 1) / count;
+        const midF = span.from + (span.to - span.from) * ((u0 + u1) / 2);
+        const st = _mcPathPieceStyle(midF / fracs.total);
+        _mcHoverLines.push(L.polyline([
+          [p1[0] + (p2[0] - p1[0]) * u0, p1[1] + (p2[1] - p1[1]) * u0],
+          [p1[0] + (p2[0] - p1[0]) * u1, p1[1] + (p2[1] - p1[1]) * u1],
+        ], {
+          color: segColor, weight: st.weight, opacity: st.opacity, dashArray: null,
+          lineCap: 'round', lineJoin: 'round', interactive: false, mcRole: 'piece',
         }).addTo(leafletMap));
       }
-      const line = L.polyline([points[i], points[i + 1]], {
-        color: segColor, weight: lineWeight, opacity: lineOpacity,
-        dashArray: lineDash, lineCap: 'round', lineJoin: 'round',
-        interactive: segSnr != null
+
+      // The SNR tooltip stays per segment: it lives on ONE invisible, wider hit line
+      // per segment (the pieces themselves would give too small a hover target).
+      if (segSnr != null) {
+        const hit = L.polyline([p1, p2], {
+          color: segColor, weight: 14, opacity: 0, dashArray: null,
+          lineCap: 'round', lineJoin: 'round', interactive: true, mcRole: 'hit',
+        });
+        hit.bindTooltip(`SNR ${segSnr.toFixed(1)} dB`, {sticky: true, direction: 'top'});
+        hit.addTo(leafletMap);
+        _mcHoverLines.push(hit);
+      }
+
+      // N4: direction chevrons, kept but lighter — 1 per ~90 px (1..4), at the
+      // segment's interior, apex toward the END, coloured like the segment, with the
+      // fade's opacity there (never below .5) and the local piece weight. No halo.
+      const chevCount = _mcChevronCount(p1, p2);
+      Array.from({length: chevCount}, (_, idx) => (idx + 1) / (chevCount + 1)).forEach(t => {
+        const chevPts = _mcWingLatLngs(p1, p2, t, arm, 19);
+        if (chevPts.length === 3) {
+          const localF = span.from + (span.to - span.from) * t;
+          const st = _mcPathPieceStyle(localF / fracs.total);
+          _mcHoverLines.push(L.polyline(chevPts, {
+            color: segColor, weight: st.weight,
+            opacity: Math.max(MC_PATH_CHEVRON_MIN_OP, st.opacity),
+            dashArray: null, lineCap: 'round', lineJoin: 'round',
+            interactive: false, mcRole: 'chevron',
+          }).addTo(leafletMap));
+        }
       });
-      if (segSnr != null) line.bindTooltip(`SNR ${segSnr.toFixed(1)} dB`, {sticky: true, direction: 'top'});
-      line.addTo(leafletMap);
-      _mcHoverLines.push(line);
     }
 
     if (dotColor) {
-      // Dot at each hop point
+      // N3: the hop points are the star's heads. The start (sender side) is a hollow
+      // ring so start and end never read the same; every other point is a white core
+      // on a coloured glow, and the end point is the biggest.
       const hopByPoint = new Map(((pathResult && !Array.isArray(pathResult) && pathResult.hops) || []).map(h => [h.pointIndex, h]));
       points.forEach(([lat, lon], idx) => {
+        const isStart = idx === 0;
+        const isEnd = idx === points.length - 1;
         const ptSnr = _mcPathPointSnr(pathResult, idx);
-        const c = L.circleMarker([lat, lon], {
-          radius: kind === 'trace' ? 8 : 6, color: '#000', fillColor: ptSnr != null ? _snrLineColor(ptSnr) : dotColor,
-          fillOpacity: 1.0, weight: 2, interactive: false
-        }).addTo(leafletMap);
+        const ptColor = ptSnr != null ? _snrLineColor(ptSnr) : dotColor;
+        let c;
+        if (isStart) {
+          c = L.circleMarker([lat, lon], {
+            radius: 5, color: ptColor, weight: 1.5, opacity: 0.7,
+            fill: false, interactive: false, mcRole: 'start-ring',
+          }).addTo(leafletMap);
+        } else {
+          _mcHoverLines.push(L.circleMarker([lat, lon], {
+            radius: isEnd ? 10 : 8, stroke: false, fillColor: ptColor,
+            fillOpacity: isEnd ? 0.4 : 0.3, interactive: false, mcRole: 'head-glow',
+          }).addTo(leafletMap));
+          c = L.circleMarker([lat, lon], {
+            radius: isEnd ? 4.5 : 3.5, stroke: false, fillColor: '#fff',
+            fillOpacity: 1.0, interactive: false, mcRole: 'head-core',
+          }).addTo(leafletMap);
+        }
         const hop = hopByPoint.get(idx);
         if (hop) {
           c.bindTooltip(_mcHopTooltipHtml(hop), {
@@ -16350,29 +16482,7 @@
         }
         _mcHoverLines.push(c);
       });
-      // Directional wings along each segment — V-shaped tick marks, same color/weight/dash as line
-      const arm = _mcWingArm(kind) * 1.28;
-      for (let i = 0; i < points.length - 1; i++) {
-        if (gapAfter.has(i)) continue;  // no wings across an unknown hop
-        const p1 = points[i], p2 = points[i + 1];
-        const wCount = Math.min(12, _mcWingCount(p1, p2) + 1);
-        const segSnr = _mcPathSegmentSnr(pathResult, i);
-        const segColor = segSnr != null ? _snrLineColor(segSnr) : lineColor;
-        Array.from({length: wCount}, (_, idx) => (idx + 1) / (wCount + 1)).forEach(t => {
-          const wingPts = _mcWingLatLngs(p1, p2, t, arm, 19);
-          if (wingPts.length === 3) {
-            _mcHoverLines.push(L.polyline(wingPts, {
-              color: '#111', weight: lineWeight + 3, opacity: 0.52,
-              dashArray: null, lineCap: 'round', lineJoin: 'round', interactive: false
-            }).addTo(leafletMap));
-            const wing = L.polyline(wingPts, {
-              color: segColor, weight: lineWeight + 1, opacity: 1.0,
-              dashArray: null, lineCap: 'round', lineJoin: 'round', interactive: false
-            }).addTo(leafletMap);
-            _mcHoverLines.push(wing);
-          }
-        });
-      }
+      // The "!" marker and its placement are unchanged (N5).
       const warnText = pathResult.warningText || _mcPathWarningText(pathResult, kind);
       if (warnText && points.length) {
         const warnIdx = _mcPathWarnIndex(pathResult, points, gapAfter);
@@ -17272,6 +17382,18 @@
   // say so in the alternate list. This is the "back to the main" choice: the
   // alternate blocks and the main path are one selection, so whichever is
   // clicked stays on the map until another is clicked (Filip, S504).
+  // The straight guess drawn when no path is known: it runs the way the packet went, so its
+  // arrows point the right way (S541 review: it was radio -> contact for every kind, so an
+  // incoming message or advert got arrows pointing at its sender). Incoming kinds run from the
+  // contact to us; our own pings/traces/sends from us to the contact.
+  const _MC_INCOMING_KINDS = new Set(['message', 'advert', 'discover']);
+  function _mcGuessLine(entry, radioLat, radioLon) {
+    const us = [radioLat, radioLon];
+    const them = [entry.lat, entry.lon];
+    const points = _MC_INCOMING_KINDS.has(entry?.kind) ? [them, us] : [us, them];
+    return { points, flood: true };
+  }
+
   function _mcShowMainPathForEntry(entryIdx, domIdx = entryIdx) {
     const entry = _mcSenseLogEntries[entryIdx];
     if (!entry) return null;
@@ -17281,7 +17403,7 @@
     if (!pathToShow || (pathToShow.points?.length || 0) < 2) pathToShow = null;
     const [radioLat, radioLon] = _mcSenseRadioPos(entry.radioId);
     if (!pathToShow && entry.lat != null && entry.lon != null && radioLat != null && !(entry.kind === 'advert' && !entry.pathKnown)) {
-      pathToShow = { points: [[radioLat, radioLon], [entry.lat, entry.lon]], flood: true };
+      pathToShow = _mcGuessLine(entry, radioLat, radioLon);
     }
     if (!pathToShow) {
       showMcHoverPath(null, false);
@@ -17627,7 +17749,7 @@
     // a route nobody heard (S541).
     if (!pathToShow && entry.lat != null && entry.lon != null && !(entry.kind === 'advert' && !entry.pathKnown)) {
       if (radioLat != null) {
-        pathToShow = { points: [[radioLat, radioLon], [entry.lat, entry.lon]], flood: true };
+        pathToShow = _mcGuessLine(entry, radioLat, radioLon);
       }
     }
     if (pathToShow) showMcHoverPath(pathToShow, true);

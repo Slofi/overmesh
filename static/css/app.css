@@ -1427,6 +1427,18 @@
       border-color: rgba(34,197,94,0.38) !important;
       padding: 2px 7px 2px 3px !important;
     }
+    /* S541: hovering a repeater row raises the hop label the drawn path already
+       shows, instead of stacking a second label on it. No transform: Leaflet
+       positions the tooltip by transform; the lift is a margin. */
+    .map-label.mc-hop-label-hl {
+      background: rgba(22,101,52,0.96) !important;
+      border-color: #86efac !important;
+      color: #fff !important;
+      font-weight: 700 !important;
+      box-shadow: 0 0 0 2px rgba(134,239,172,0.55), 0 3px 10px rgba(0,0,0,0.8) !important;
+      margin-top: -2px !important;
+      z-index: 1200 !important;
+    }
     .mc-hop-prefix {
       display: inline-block; min-width: 18px; margin-right: 5px; padding: 0 4px;
       border-radius: 3px; background: rgba(34,197,94,0.18); color: #86efac;

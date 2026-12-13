@@ -12582,7 +12582,7 @@
   let _senseNet     = _netChoice;   // paired with the Chat pill: one remembered choice, not two
   let _mcPathLines  = [];      // L.polyline objects for MC path lines
   let _mcHoverLines = [];      // temporary hover highlight polylines
-  let _mcAltHopLabelLayer = null;   // name label of a hovered alternate-copy hop (S541)
+  let _mcHoverHopLabels = [];  // the drawn path's permanent labels: { lat, lon, marker } (S541)
   let _mcActiveHoverPath = null;
   let _mcRouteEditor = null;
   let _mcSenseLogEntries = (() => {
@@ -15130,6 +15130,7 @@
       _clearMcRxLines();
       _mcHoverLines.forEach(l => leafletMap && leafletMap.removeLayer(l));
       _mcHoverLines = [];
+      _mcHoverHopLabels = [];
     }
     _updateMapLegend();
     // Draw the network Sense is focused on. The saved Map filters (mapShowMt/mapShowMc) are deliberately NOT written
@@ -16222,6 +16223,7 @@
     _mcAltHopLabelClear();
     _mcHoverLines.forEach(l => leafletMap && leafletMap.removeLayer(l));
     _mcHoverLines = [];
+    _mcHoverHopLabels = [];
     _mcActiveHoverPath = on && pathResult ? pathResult : null;
     if (!on || !pathResult || !leafletMap) return;
     // Accept both old array format and new {points, partial, flood, kind} format
@@ -16300,6 +16302,9 @@
             className: 'map-label mc-hop-label',
             offset: [9, 0],
           }).openTooltip();
+          // Keep the label so a hover on the alternate-path row can raise THIS
+          // one instead of stacking a second label on it (S541, Filip 2026-12-13).
+          _mcHoverHopLabels.push({ lat, lon, marker: c });
         }
         _mcHoverLines.push(c);
       });
@@ -17339,13 +17344,17 @@
     return resolution?.contact || findMcContactByKeyPrefix(hash, entry.radioId);
   }
 
-  // Hovering a repeater row in the alternate paths list shows that repeater's
-  // name on the map, in the map's own label style, while the mouse is on the row
-  // (Filip, S541). One label at a time; it also goes whenever the drawn path
-  // changes or clears (showMcHoverPath), so a popup closed mid-hover leaves none.
+  // Hovering a repeater row in the alternate paths list RAISES that repeater's
+  // hop label, the one the drawn path already carries (mc-hop-label: prefix +
+  // name). It must not add a label of its own: that second label landed on top
+  // of the existing one (Filip, 2026-12-13). One at a time, and the raise goes
+  // when the mouse leaves or the drawn path changes (showMcHoverPath), so a
+  // popup closed mid-hover leaves none.
   function _mcAltHopLabelClear() {
-    if (_mcAltHopLabelLayer && leafletMap) leafletMap.removeLayer(_mcAltHopLabelLayer);
-    _mcAltHopLabelLayer = null;
+    _mcHoverHopLabels.forEach(it => {
+      const el = it.marker?.getTooltip?.()?.getElement?.();
+      if (el?.classList) el.classList.remove('mc-hop-label-hl');
+    });
   }
   function _mcAltHopLabel(ev, entryIdx, copyIdx, hopIdx, on) {
     _mcAltHopLabelClear();
@@ -17355,15 +17364,16 @@
     const copy = _mcAltPathCopies(here.entry)[copyIdx];
     if (!copy) return;
     const c = _mcAltCopyHopContact(here.entry, copy, hopIdx);
-    const lat = c?.latitude ?? c?.lat;
-    const lon = c?.longitude ?? c?.lon;
-    if (lat == null || lon == null) return;
-    const name = c.long_name || c.adv_name || c.name || c.id || '?';
-    _mcAltHopLabelLayer = L.marker([lat, lon], {
-      icon: L.divIcon({ className: '', html: '', iconSize: [0, 0] }),
-      interactive: false, keyboard: false,
-    }).bindTooltip(escHtml(name), { permanent: true, direction: 'right', className: 'map-label', offset: [8, 0] })
-      .addTo(leafletMap);
+    const latRaw = c?.latitude ?? c?.lat;
+    const lonRaw = c?.longitude ?? c?.lon;
+    if (latRaw == null || lonRaw == null) return;
+    const lat = Number(latRaw);
+    const lon = Number(lonRaw);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    // The label the drawn path already put on this hop: raise THAT one.
+    const hit = _mcHoverHopLabels.find(it => Math.abs(it.lat - lat) < 1e-6 && Math.abs(it.lon - lon) < 1e-6);
+    const el = hit?.marker?.getTooltip?.()?.getElement?.();
+    if (el?.classList) el.classList.add('mc-hop-label-hl');
   }
 
   // Clicking a repeater inside an alternate copy draws THAT copy's path and
@@ -22610,6 +22620,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       clearMcPathLines();
       _mcHoverLines.forEach(l => leafletMap && leafletMap.removeLayer(l));
       _mcHoverLines = [];
+      _mcHoverHopLabels = [];
       // Restore MT and MC map filters to user's saved preferences
       const savedMt = localStorage.getItem('mapShowMt') !== '0';
       const savedMc = localStorage.getItem('mapShowMc') !== '0';

@@ -136,38 +136,49 @@ assert(/\. Sender position unknown/.test(st) && !/own position/i.test(st), 'the 
 const noPath = extract('_mcAltCopyNoPathText');
 assert(noPath.includes('repeaters'), 'the no-path text must explain what was missing');
 
-// 7. Hovering a repeater row shows its name label on the map (Filip, S541),
-//    one at a time, escaped, gone on leave, and gone whenever the path changes.
+// 7. Hovering a repeater row RAISES the hop label the drawn path already shows
+//    (Filip, 2026-12-13: an extra label was stacked on the existing one). No new
+//    label is created; one at a time; the raise is gone on leave and whenever
+//    the path changes.
 {
-  const added = [], removed = [];
-  const L = { divIcon: o => o, marker: (ll, o) => ({ ll, o, bindTooltip(c, t) { this.tip = c; this.topt = t; return this; },
-                                                     addTo() { added.push(this); return this; } }) };
-  const map = { removeLayer: l => removed.push(l) };
+  let made = 0;
+  const L = { divIcon: o => o, marker: () => { made++; return {}; } };
+  function mkEl() {
+    const classes = new Set();
+    return { classes, classList: { add: c => classes.add(c), remove: c => classes.delete(c) } };
+  }
+  const els = [mkEl(), mkEl()];
+  const labels = [
+    { lat: 46.05, lon: 14.51, marker: { getTooltip: () => ({ getElement: () => els[0] }) } },
+    { lat: 46.06, lon: 14.52, marker: { getTooltip: () => ({ getElement: () => els[1] }) } },
+  ];
   const contact = { long_name: 'SI-LJ <Askerceva>', latitude: 46.05, longitude: 14.51 };
+  const contact2 = { long_name: 'Dunajska', latitude: 46.06, longitude: 14.52 };
   const body = [
-    'let _mcAltHopLabelLayer = null;',
-    'function escHtml(x) { return String(x).replace(/</g, "&lt;").replace(/>/g, "&gt;"); }',
+    'let _mcHoverHopLabels = LABELS;',
     'function _mcAltEntryArg() { return { entry: { radioId: "r1" }, idx: 0 }; }',
     'function _mcAltPathCopies() { return [{ path: "ead8" }]; }',
-    'function _mcAltCopyHopContact(e, c, i) { return i === 0 ? CONTACT : { long_name: "nogps" }; }',
+    'function _mcAltCopyHopContact(e, c, i) { return i === 0 ? CONTACT : (i === 1 ? CONTACT2 : { long_name: "nogps" }); }',
     extract('_mcAltHopLabelClear'),
     extract('_mcAltHopLabel'),
-    'return { hover: _mcAltHopLabel, clear: _mcAltHopLabelClear };',
+    'return { hover: _mcAltHopLabel };',
   ].join('\n');
-  const api = new Function('L', 'leafletMap', 'CONTACT', body)(L, map, contact);
+  const api = new Function('L', 'leafletMap', 'LABELS', 'CONTACT', 'CONTACT2', body)(L, {}, labels, contact, contact2);
   api.hover(null, 0, 0, 0, true);
-  assert(added.length === 1 && added[0].ll[0] === 46.05 && added[0].ll[1] === 14.51, 'a label at the repeater');
-  assert(added[0].tip === 'SI-LJ &lt;Askerceva&gt;' && added[0].topt.className === 'map-label' && added[0].topt.permanent,
-         'its name, escaped, in the map label style');
-  api.hover(null, 0, 0, 0, false);
-  assert(removed.length === 1 && removed[0] === added[0], 'gone when the mouse leaves');
+  assert(made === 0, 'no second label is created');
+  assert(els[0].classes.has('mc-hop-label-hl'), 'the existing hop label is raised');
   api.hover(null, 0, 0, 1, true);
-  assert(added.length === 1, 'a hop with no position shows no label');
-  api.hover(null, 0, 0, 0, true); api.hover(null, 0, 0, 0, true);
-  assert(added.length === 3 && removed.length === 2, 'one label at a time');
-  assert(/function showMcHoverPath\(pathResult, on\) \{\s*_mcAltHopLabelClear\(\);/.test(src), 'a path change clears the label');
-  assert(src.indexOf('let _mcAltHopLabelLayer') < src.indexOf('function showMcHoverPath'), 'declared before its first possible use');
+  assert(!els[0].classes.has('mc-hop-label-hl') && els[1].classes.has('mc-hop-label-hl'), 'one at a time');
+  api.hover(null, 0, 0, 2, true);
+  assert(!els[0].classes.has('mc-hop-label-hl') && !els[1].classes.has('mc-hop-label-hl'), 'a hop with no position raises nothing');
+  api.hover(null, 0, 0, 1, true);
+  api.hover(null, 0, 0, 1, false);
+  assert(!els[1].classes.has('mc-hop-label-hl'), 'gone when the mouse leaves');
+  assert(/function showMcHoverPath\(pathResult, on\) \{\s*_mcAltHopLabelClear\(\);/.test(src), 'a path change clears the raise');
+  assert(src.indexOf('let _mcHoverHopLabels') < src.indexOf('function showMcHoverPath'), 'declared before its first possible use');
   assert(/onmouseenter="_mcAltHopLabel\(event,\$\{entryIdx\},\$\{copyIdx\},\$\{i\},true\)"/.test(src), 'the hop rows call it');
+  assert(!/bindTooltip\(escHtml\(name\)/.test(src), 'the hover no longer binds a label of its own');
+  assert(/className: 'map-label mc-hop-label'/.test(src) && /mc-hop-label-hl/.test(src), 'labels already drawn + the raise class');
 }
 
 console.log('ok: alternate copies draw what is known, and a failed click says so');

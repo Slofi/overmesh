@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.5
+
+### Changed
+
+- **Map/Sense Traces are on by default.** When Sense shows MeshCore with a radio connected, Traces start on. Switching them off with the Traces button is remembered, and so is switching them back on. After closing Sense or a radio reconnect, Traces come back on by themselves unless they were switched off.
+
 ## 2026.12.13.4
 
 ### Fixed

@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.3
+
+### Changed
+
+- **A few more replies and jokes.** Two more lines for ping, ack, test and dot, and three more shared jokes, including the deadpan "not the bot you are looking for" one. The texts are deliberately not listed here.
+
 ## 2026.12.13.2
 
 ### Changed

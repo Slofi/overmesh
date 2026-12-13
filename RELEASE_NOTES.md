@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.7
+
+### Added
+
+- **LoRa log of everything heard.** Every packet the radios hear (MeshCore and Meshtastic), every decoded advert and every received message is written to a plain-text table, one file per day, in time order. Your own sent messages are not included. Settings, LoRa log: switch it on or off, choose how many days to keep (90 by default), and open the list of day files with "Open LoRa logs". Each file opens as plain text.
+
 ## 2026.12.13.6
 
 ### Fixed

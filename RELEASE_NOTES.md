@@ -1,5 +1,12 @@
 # OverMesh Release Notes
 
+## 2026.12.13.1
+
+### Fixed
+
+- **An advert's path is the path it really took.** An advert's row in the activity log showed the route stored for that node (our route to it, sometimes set by hand) instead of the path the advert itself came in on. It now uses the copies this radio actually heard: the first copy draws the line, and copies that arrived by other repeaters are listed with it. When no copy was heard the row says "path ?" instead of guessing, and no line is drawn.
+- **Hovering a repeater in Alternate paths no longer doubles the label.** The name was already on the map as part of the drawn path. Hovering now lifts and brightens that label instead of placing a second one on top of it.
+
 ## 2026.12.12.3
 
 ### Fixed

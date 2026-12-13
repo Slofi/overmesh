@@ -13033,6 +13033,7 @@
     if (neighborsBtn) neighborsBtn.style.display = mcConnected ? '' : 'none';
     // Overheard traces need a connected radio to keep refreshing.
     if (!mcConnected && _mcRxTracesOn) setMcTraces(false);
+    _mcTracesRestore();   // S541: on by default, back on after a reconnect (unless switched off)
     _mcTraceSetButtonState();
     _pipTracesSync();   // the minimap's Traces follow the same connection rule
   }
@@ -15123,6 +15124,7 @@
       _activeMtRouteEntryKey = null;
       _mtRefreshSenseRouteSelection();
       if (_mcRxTracesOn) { _mcRxStamp = null; _mcRxTracesRefresh(true); }
+      _mcTracesRestore();   // S541: Sense on the MC side starts with Traces on (unless switched off)
       renderMcSensePanel();
     } else {
       // MT mode: overheard MC paths must not linger over the MT view
@@ -20524,7 +20526,28 @@
     btn.style.color = _mcRxTracesOn ? '#fff' : '';
   }
 
-  function toggleMcTraces() { setMcTraces(!_mcRxTracesOn); }
+  // S541 (Filip, 2026-12-13: "make the Traces on Map/Sense enabled by default"): a remembered
+  // choice, ON unless he switched Traces off with the button (only the button writes it). Closing
+  // Sense or losing the MC radio still stops the poll as before; this turns Traces back on when
+  // Sense shows the MC side with a connected radio, if the choice is on.
+  function _mcTracesWanted() {
+    try { return localStorage.getItem('senseMcTraces') !== '0'; } catch (e) { return true; }
+  }
+
+  function _mcTracesRestore() {
+    if (_mcRxTracesOn || !_mcTracesWanted() || _senseNet !== 'mc' || !activeMcRadioId) return;
+    const panel = document.getElementById('sense-panel');
+    if (!panel || panel.style.display === 'none') return;
+    const mcConnected = Object.values(mcLastStatus).some(s => s.status === 'connected')
+                        && localStorage.getItem('mcHide') !== '1';
+    if (!mcConnected) return;
+    setMcTraces(true);
+  }
+
+  function toggleMcTraces() {
+    setMcTraces(!_mcRxTracesOn);
+    try { localStorage.setItem('senseMcTraces', _mcRxTracesOn ? '1' : '0'); } catch (e) {}
+  }
 
   function setMcTraces(on) {
     _mcRxTracesOn = !!on;

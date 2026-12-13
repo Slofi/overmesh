@@ -100,6 +100,7 @@ const STUBS = [
   'function clearMcPathLines(){}',
   'function _clearMcRxLines(){}',
   'function _mcRxTracesRefresh(){}',
+  'function _mcTracesRestore(){}',
   'function _scheduleSignalHeatmapRefresh(){}',
   'let _mcRxTracesOn = false;',
   'let _mcHoverLines = [];',

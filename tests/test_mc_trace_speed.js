@@ -1,13 +1,19 @@
-// MC traces: one speed for every packet, and the whole path shown first as a dotted guide (S541).
+// MC traces: one speed for every packet, and a FALLING STAR, not a snail on a rail (S541 round M).
 //
-// Filip, 2026-12-13: "some traces seem to go faster than others, too fast! I suspect it has to do
-// with the length of a path". The cause: each trace took 420 ms PER HOP over its whole length, so
-// its speed was distance / (hops x 420 ms): a path with long hops raced, one with short hops
-// crawled. And: "first there should be a dotted, greyed out line, spanning the full path, and then
-// a trace over it".
+// Filip, 2026-12-13: "speed is on, dotted lines are so-so, and the traces are horrible.. Now they
+// do look like 'snails on rails'.. Make them look more like falling stars, a dot with a trail,
+// that extends from the sender to the 'target', with slowly fading tail, but a long tail".
 //
-// The real launch + step code runs here on a fake map (1 degree of longitude = 1000 px on the
-// equator), and the dot's on-screen speed is measured for paths of different lengths and hops.
+// So the real launch + step code runs here on a fake map (1 degree of longitude = 1000 px on the
+// equator) and checks:
+//  - the head still moves at ONE on-screen speed, measured on two very different paths;
+//  - during the 350 ms lead ONLY the faint guide shows, nothing else;
+//  - the trail is MC_RX_TRAIL_PIECES pieces whose opacity and weight strictly increase toward
+//    the head, it reaches back to the sender on a short path, and is capped at MC_RX_TRAIL_PX
+//    on a long one;
+//  - on arrival the trail's back end slides INTO the target while every piece fades, and the
+//    head/glow/guide fade with it;
+//  - at the end every layer the packet owned (pieces, glow, core, guide) is removed.
 const fs = require('fs');
 const path = require('path');
 const REPO = path.join(__dirname, '..');
@@ -36,16 +42,19 @@ function extract(name) {
 
 const consts = src.split('\n').filter(l => /^  const MC_RX_[A-Z_]+ = [0-9.]+;/.test(l)).join('\n');
 assert(/MC_RX_SPEED_PX_S/.test(consts), 'speed constant present');
+assert(/MC_RX_TRAIL_PX/.test(consts), 'trail cap constant present');
+assert(/MC_RX_TRAIL_PIECES/.test(consts), 'trail piece count present');
 
 const layers = [];
 const code = [
   consts,
   'let _mcRxAnims = [];',
   'const map = { latLngToContainerPoint: ([lat, lon]) => ({ x: lon * 1000, y: -lat * 1000 }), removeLayer: l => { l.removed = true; } };',
+  'const mapMini = { latLngToContainerPoint: ([lat, lon]) => ({ x: lon * 1000, y: -lat * 1000 }), removeLayer: l => { l.removed = true; } };',
   'const leafletMap = map;',
   'function mk(kind, latlngs, opts) { const l = { kind, latlngs, opts: Object.assign({}, opts), removed: false,',
   '  addTo() { layers.push(this); return this; }, setLatLngs(v) { this.latlngs = v; }, setLatLng(v) { this.latlng = v; },',
-  '  setStyle(o) { Object.assign(this.opts, o); }, bindTooltip() { return this; } }; return l; }',
+  '  setStyle(o) { Object.assign(this.opts, o); }, bindTooltip() { this.tooltip = true; return this; } }; return l; }',
   'const L = { polyline: (ll, o) => mk("line", ll, o), circleMarker: (ll, o) => Object.assign(mk("dot", ll, o), { latlng: ll }) };',
   'const _mcRxColor = () => "#a855f7"; const escHtml = s => String(s);',
   'function _mcRxUpdateCount() {} function _mcRxStartLoop() {} function _mcRxLaunchDirect() {}',
@@ -53,11 +62,17 @@ const code = [
   extract('_mcRxPixelLength'), extract('_mcRxTiming'), extract('_mcRxLaunch'),
   extract('_mcRxRemoveAnim'),
   extract('_mcRxStep').replace('_mcRxRaf = null;', ''),
-  'return { launch: r => _mcRxLaunch(r, map), step: _mcRxStep, anims: () => _mcRxAnims, C: { MC_RX_SPEED_PX_S, MC_RX_GUIDE_LEAD_MS, MC_RX_MIN_MS, MC_RX_MAX_MS, MC_RX_TAIL_PX } };',
+  'return { launch: r => _mcRxLaunch(r, map), launchOn: (r, m) => _mcRxLaunch(r, m), step: _mcRxStep,',
+  '  anims: () => _mcRxAnims, mapMini,',
+  '  C: { MC_RX_SPEED_PX_S, MC_RX_GUIDE_LEAD_MS, MC_RX_MIN_MS, MC_RX_MAX_MS,',
+  '       MC_RX_TRAIL_PX, MC_RX_TRAIL_PIECES, MC_RX_FADE_MS } };',
 ].join('\n');
 const api = new Function('layers', code)(layers);
 const C = api.C;
 assert(C.MC_RX_SPEED_PX_S > 0 && C.MC_RX_SPEED_PX_S <= 200, 'not too fast: <= 200 px/s, got ' + C.MC_RX_SPEED_PX_S);
+assert(C.MC_RX_TRAIL_PIECES >= 2, 'a fading trail needs several pieces, got ' + C.MC_RX_TRAIL_PIECES);
+assert(C.MC_RX_TRAIL_PX === 320, 'the trail cap is the spec 320 px, got ' + C.MC_RX_TRAIL_PX);
+assert(C.MC_RX_TRAIL_PIECES === 10, 'the trail is the spec 10 pieces, got ' + C.MC_RX_TRAIL_PIECES);
 
 // Straight paths along the equator: pixel length = degrees x 1000.
 const res = pts => ({ points: pts, hopMeta: [], totalHops: pts.length - 2, resolvedHops: pts.length - 2,
@@ -65,52 +80,171 @@ const res = pts => ({ points: pts, hopMeta: [], totalHops: pts.length - 2, resol
 const longFew = res([[0, 0], [0, 0.6], [0, 1.2]]);                                   // 2 hops, 1200 px
 const shortMany = res([[0, 0], [0, 0.08], [0, 0.16], [0, 0.24], [0, 0.32], [0, 0.4]]); // 5 hops, 400 px
 
-function speedOf(r) {
+const pxOf = ll => ll[1] * 1000;
+const trailPx = pieces => {
+  let total = 0;
+  for (const p of pieces) {
+    const ll = p.latlngs || [];
+    for (let i = 1; i < ll.length; i++) total += Math.abs(pxOf(ll[i]) - pxOf(ll[i - 1]));
+  }
+  return total;
+};
+// The trailing end of the visible trail (where the faintest piece starts).
+const backOf = pieces => {
+  for (const p of pieces) if (p.latlngs && p.latlngs.length) return pxOf(p.latlngs[0]);
+  return NaN;
+};
+
+// Launch one packet and hand back its layer groups (add order = tail pieces first, head last).
+function launch(r, map) {
   layers.length = 0;
   api.anims().length = 0;
-  api.launch(r);
+  if (map) api.launchOn(r, map); else api.launch(r);
   const a = api.anims()[0];
+  assert(a, 'the packet launched');
   const guide = layers.find(l => l.kind === 'line' && l.opts.dashArray);
-  const tail = layers.find(l => l.kind === 'line' && !l.opts.dashArray);
-  const dot = layers.find(l => l.kind === 'dot');
-  assert(guide && tail && dot, 'guide, tail and dot drawn');
-  assert(layers.indexOf(guide) < layers.indexOf(tail), 'the guide is added first, under the trace');
-  assert(guide.latlngs.length === r.points.length, 'the guide spans the whole path from the start');
+  const pieces = layers.filter(l => l.kind === 'line' && !l.opts.dashArray);
+  const glow = layers.find(l => l.kind === 'dot' && l.opts.fillColor !== '#fff');
+  const core = layers.find(l => l.kind === 'dot' && l.opts.fillColor === '#fff');
+  assert(guide && glow && core, 'guide, glow and white core drawn');
+  assert(layers.length === C.MC_RX_TRAIL_PIECES + 3,
+         `every packet owns ${C.MC_RX_TRAIL_PIECES} trail pieces + guide + glow + core, got ${layers.length}`);
+  return { a, guide, pieces, glow, core };
+}
+
+// ── 1. the launch: faint guide first, trail gradient, head dark during the lead ──
+{
+  const { a, guide, pieces, glow, core } = launch(longFew);
+  assert(layers.indexOf(guide) < layers.indexOf(pieces[0]), 'the guide is added first, under the trace');
+  assert(guide.latlngs.length === longFew.points.length, 'the guide spans the whole path from the start');
   assert(/#9|grey|gray/i.test(guide.opts.color), 'the guide is grey');
-  api.step(1000);                                    // starts the clock
-  api.step(1000 + C.MC_RX_GUIDE_LEAD_MS - 50);       // still inside the lead: the trace has not moved
-  assert(tail.latlngs.length === 0, 'during the lead only the guide shows');
-  const t1 = 1000 + C.MC_RX_GUIDE_LEAD_MS + 500;
+  assert(guide.opts.dashArray === '1 7' && Math.abs(guide.opts.weight - 1.5) < 1e-9
+         && Math.abs(guide.opts.opacity - 0.35) < 1e-9, 'the guide is a faint hint, not a rail');
+  assert(core.opts.radius === 3.5 && glow.opts.radius === 9, 'bright small core over a soft big glow');
+  assert(glow.opts.fillColor === '#a855f7', 'the glow is in the packet colour');
+  assert(core.opts.stroke === false && glow.opts.stroke === false, 'head and glow have no border');
+  assert(core.tooltip === true && glow.tooltip !== true, 'the tooltip stays on the core');
+  assert(pieces.length === C.MC_RX_TRAIL_PIECES, 'the trail has ' + C.MC_RX_TRAIL_PIECES + ' pieces');
+  for (let i = 1; i < pieces.length; i++) {
+    assert(pieces[i].opts.opacity > pieces[i - 1].opts.opacity,
+           `trail opacity strictly increases toward the head (piece ${i}: ${pieces[i - 1].opts.opacity} -> ${pieces[i].opts.opacity})`);
+    assert(pieces[i].opts.weight > pieces[i - 1].opts.weight,
+           `trail weight strictly increases toward the head (piece ${i}: ${pieces[i - 1].opts.weight} -> ${pieces[i].opts.weight})`);
+  }
+  assert(pieces[0].opts.opacity <= 0.06 && pieces[pieces.length - 1].opts.opacity >= 0.94,
+         'the trail fades from nearly gone at the tail to nearly solid at the head');
+  assert(pieces[0].opts.weight <= 1.01 && pieces[pieces.length - 1].opts.weight >= 4.4,
+         'the trail is thin at the tail and thick at the head');
+
+  // The lead: the guide alone, nothing else on the map yet.
+  const t0 = 1000;
+  api.step(t0);                                  // starts the clock
+  api.step(t0 + C.MC_RX_GUIDE_LEAD_MS - 50);     // still inside the lead
+  assert(pieces.every(p => p.latlngs.length === 0), 'during the lead only the guide shows (trail empty)');
+  assert(core.opts.fillOpacity === 0, 'during the lead the head is dark, got fillOpacity ' + core.opts.fillOpacity);
+  assert(glow.opts.fillOpacity === 0, 'during the lead the glow is dark, got fillOpacity ' + glow.opts.fillOpacity);
+  assert(Math.abs(guide.opts.opacity - 0.35) < 1e-9, 'the guide is visible during the lead');
+
+  // Then the head appears and moves at the one speed.
+  const t1 = t0 + C.MC_RX_GUIDE_LEAD_MS + 500;
   api.step(t1);
-  const x1 = map0(dot.latlng);
+  assert(core.opts.fillOpacity === 1 && Math.abs(glow.opts.fillOpacity - 0.35) < 1e-9,
+         'after the lead the head and glow are lit');
+  const x1 = pxOf(core.latlng);
   const t2 = t1 + 1000;
   api.step(t2);
-  const x2 = map0(dot.latlng);
-  const pxPerS = (x2 - x1) / ((t2 - t1) / 1000);
-  // to the end: the guide fades with the trace and is removed with it
-  api.step(t2 + a.duration + 2000);
-  return { pxPerS, a, guide, tail };
+  const x2 = pxOf(core.latlng);
+  const speed = x2 - x1;
+  assert(Math.abs(speed - C.MC_RX_SPEED_PX_S) < 2, `long, few hops: ${speed.toFixed(1)} px/s`);
+  assert(Math.abs(a.duration - 1200 / C.MC_RX_SPEED_PX_S * 1000) < 1, 'duration from pixel length');
 }
-function map0(ll) { return ll[1] * 1000; }
 
-const s1 = speedOf(longFew);
-const s2 = speedOf(shortMany);
-assert(Math.abs(s1.pxPerS - C.MC_RX_SPEED_PX_S) < 2, `long, few hops: ${s1.pxPerS.toFixed(1)} px/s`);
-assert(Math.abs(s2.pxPerS - C.MC_RX_SPEED_PX_S) < 2, `short, many hops: ${s2.pxPerS.toFixed(1)} px/s`);
-assert(Math.abs(s1.a.duration - 1200 / C.MC_RX_SPEED_PX_S * 1000) < 1, 'duration from pixel length');
-assert(Math.abs(s1.a.tailFrac * 1200 - C.MC_RX_TAIL_PX) < 1 && Math.abs(s2.a.tailFrac * 400 - C.MC_RX_TAIL_PX) < 1,
-       'the tail is the same number of pixels on both paths');
-assert(s1.a.done && s2.a.done, 'both finish');
+// ── 2. the same speed on a short, many-hop path ──
+{
+  const { a, core } = launch(shortMany);
+  const t0 = 2000;
+  api.step(t0);
+  const t1 = t0 + C.MC_RX_GUIDE_LEAD_MS + 300;
+  api.step(t1);
+  const x1 = pxOf(core.latlng);
+  const t2 = t1 + 700;
+  api.step(t2);
+  const x2 = pxOf(core.latlng);
+  const speed = (x2 - x1) / ((t2 - t1) / 1000);
+  assert(Math.abs(speed - C.MC_RX_SPEED_PX_S) < 2, `short, many hops: ${speed.toFixed(1)} px/s`);
+  assert(Math.abs(a.duration - 400 / C.MC_RX_SPEED_PX_S * 1000) < 1, 'duration from pixel length');
+}
 
-// Clamps: a tiny path still moves visibly, a huge one does not crawl for ever.
-const tiny = speedOf(res([[0, 0], [0, 0.01]]));
-assert(tiny.a.duration === C.MC_RX_MIN_MS, 'tiny path: minimum duration');
-const huge = speedOf(res([[0, 0], [0, 10]]));
-assert(huge.a.duration === C.MC_RX_MAX_MS, 'huge path: maximum duration');
+// ── 3. trail length: capped at MC_RX_TRAIL_PX on a long path ──
+{
+  const { a, pieces, core } = launch(longFew);
+  const t0 = 3000;
+  api.step(t0);
+  api.step(t0 + C.MC_RX_GUIDE_LEAD_MS + 3000);   // 45 % of 1200 px = 540 px travelled
+  assert(pxOf(core.latlng) > C.MC_RX_TRAIL_PX, 'the head is further than the cap');
+  assert(Math.abs(trailPx(pieces) - C.MC_RX_TRAIL_PX) <= 1,
+         `long path: the trail is capped at ${C.MC_RX_TRAIL_PX} px, got ${trailPx(pieces).toFixed(1)}`);
+  assert(backOf(pieces) > 1, 'long path: the trail does not reach the sender, it is a comet tail');
+}
+
+// ── 4. trail length: all the way back to the sender on a short path ──
+{
+  const { a, pieces, core } = launch(shortMany);
+  const t0 = 4000;
+  api.step(t0);
+  api.step(t0 + C.MC_RX_GUIDE_LEAD_MS + 0.4 * a.duration);   // 40 % of the way
+  assert(Math.abs(backOf(pieces)) <= 1, `short path: the trail reaches back to the sender, got ${backOf(pieces)} px`);
+  assert(Math.abs(trailPx(pieces) - pxOf(core.latlng)) <= 1,
+         `short path: the trail is as long as the distance travelled (${trailPx(pieces).toFixed(1)} vs ${pxOf(core.latlng).toFixed(1)})`);
+}
+
+// ── 5. burn-out: the trail slides into the target, everything fades, then all is removed ──
+{
+  const { a, guide, pieces, glow, core } = launch(longFew);
+  const t0 = 5000;
+  api.step(t0);
+  const arrival = t0 + C.MC_RX_GUIDE_LEAD_MS + a.duration;
+  api.step(arrival + 200);
+  const back1 = backOf(pieces);
+  const ops1 = pieces.map(p => p.opts.opacity);
+  assert(core.opts.fillOpacity < 1 && glow.opts.fillOpacity < 0.35, 'on arrival the head and glow start to fade');
+  assert(guide.opts.opacity < 0.35, 'the guide fades with the burn-out');
+  api.step(arrival + 500);
+  const back2 = backOf(pieces);
+  assert(back2 > back1 + 1, `the trail back end slides into the target: ${back1.toFixed(1)} -> ${back2.toFixed(1)} px`);
+  pieces.forEach((p, i) => assert(p.opts.opacity < ops1[i] - 1e-9,
+    `piece ${i} fades during the burn-out (${ops1[i].toFixed(3)} -> ${p.opts.opacity.toFixed(3)})`));
+  assert(Math.abs(pxOf(core.latlng) - 1200) < 0.01, 'the head stops at the target while burning out');
+
+  // After the fade every single layer is gone.
+  api.step(arrival + C.MC_RX_FADE_MS + 100);
+  assert(api.anims().length === 0, 'the finished packet is dropped');
+  assert(layers.every(l => l.removed), 'every layer (pieces, glow, core, guide) is removed from the map');
+}
+
+// ── 6. clamps still hold: a tiny path does not crawl, a huge one does not race for ever ──
+{
+  const tiny = launch(res([[0, 0], [0, 0.01]])).a;
+  assert(tiny.duration === C.MC_RX_MIN_MS, 'tiny path: minimum duration');
+  const huge = launch(res([[0, 0], [0, 10]])).a;
+  assert(huge.duration === C.MC_RX_MAX_MS, 'huge path: maximum duration');
+}
+
+// ── 7. the minimap gets the same star, smaller: half the weights, smaller head ──
+{
+  const main = launch(longFew);
+  const mainWeights = main.pieces.map(p => p.opts.weight);
+  const mini = launch(longFew, api.mapMini);
+  mini.pieces.forEach((p, i) => assert(Math.abs(p.opts.weight - mainWeights[i] / 2) < 1e-9,
+    `minimap trail weights are half the main map's (piece ${i}: ${p.opts.weight})`));
+  assert(mini.glow.opts.radius === 6 && mini.core.opts.radius === 2.5, 'minimap head radii 6 / 2.5');
+  assert(mini.guide.opts.dashArray === '1 5' && mini.guide.opts.weight === 1, 'minimap guide is finer');
+}
 
 // The old per-hop formula is gone from the launch.
 assert(!/geom\.segs\.length \* MC_RX_HOP_MS/.test(extract('_mcRxLaunch')), 'no per-hop duration in the launch');
-// The guide is removed with the rest.
-assert(/a\.guide/.test(extract('_mcRxRemoveAnim')), 'the guide line is removed with the trace');
+// The pieces and the guide are removed with the rest.
+assert(/a\.pieces/.test(extract('_mcRxRemoveAnim')) && /a\.guide/.test(extract('_mcRxRemoveAnim')),
+       'the trail pieces and the guide are removed with the trace');
 
-console.log(`ok: MC traces move at one speed (${s1.pxPerS.toFixed(0)} px/s on both paths) and show a dotted guide first`);
+console.log(`ok: MC traces are falling stars (${C.MC_RX_TRAIL_PIECES} fading pieces, ${C.MC_RX_TRAIL_PX} px cap) at one speed (${C.MC_RX_SPEED_PX_S} px/s) with a faint guide first`);

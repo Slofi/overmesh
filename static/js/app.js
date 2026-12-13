@@ -20817,23 +20817,25 @@
     };
   }
 
-  // Animation: a packet is a moving dot with a fading tail that hops repeater to
-  // repeater along the path it actually travelled. Deliberately NOT persistent
-  // lines — a few hundred overlapping paths is an unreadable spiderweb, and the
-  // point of the view is watching traffic move through the mesh.
-  // S541 (Filip: "some traces seem to go faster than others, too fast"): every packet moves at
-  // ONE on-screen speed. Before, a trace took 420 ms per hop over its whole length, so the speed
-  // was distance / (hops x 420 ms): a path with long hops raced, one with short hops crawled. Now
-  // the duration comes from the path's length in screen pixels at launch, and the tail is a fixed
-  // number of pixels instead of 35 % of the path (long paths dragged long tails and looked faster).
+  // Animation: a packet is a FALLING STAR (S541 round M, Filip: "a dot with a trail,
+  // that extends from the sender to the 'target', with slowly fading tail, but a
+  // long tail"). A bright white core with a soft glow runs along the path it actually
+  // travelled; behind it hangs a long trail that reaches back toward the sender and
+  // fades from bright at the head to faint at the tail. Deliberately NOT persistent
+  // lines — a few hundred overlapping paths is an unreadable spiderweb, and the point
+  // of the view is watching traffic move through the mesh.
+  // Every packet moves at ONE on-screen speed (S541): the duration comes from the
+  // path's length in screen pixels at launch, not from the hop count.
   const MC_RX_SPEED_PX_S = 180;    // the one speed, screen pixels per second (Filip: "not too fast.. but also not snail slow")
   const MC_RX_MIN_MS = 900;        // a very short path still reads as movement
   const MC_RX_MAX_MS = 16000;      // a path across a zoomed-in screen does not crawl forever
-  const MC_RX_TAIL_PX = 70;        // tail behind the dot, in pixels
+  const MC_RX_TRAIL_PX = 320;      // longest trail behind the head, in screen pixels (a long comet tail)
+  const MC_RX_TRAIL_PIECES = 10;   // the trail is drawn as this many pieces: faint at the tail, bright at the head
   const MC_RX_GUIDE_LEAD_MS = 350; // the dotted guide line shows first, then the trace starts on it
   const MC_RX_HOP_MS = 420;        // fallback only: per hop, when the map cannot measure pixels
-  const MC_RX_FADE_MS = 900;       // tail fade once the packet arrives
-  const MC_RX_TAIL_LEN = 0.35;     // fallback tail fraction, same condition
+  const MC_RX_FADE_MS = 1600;      // head/glow fade once the packet arrives; the trail slides in meanwhile
+  const MC_RX_TAIL_LEN = 0.35;     // fallback trail fraction, when the map cannot measure pixels
+  const MC_RX_GLOW_OP = 0.35;      // the soft coloured glow under the white head
   const MC_RX_DIRECT_MS = 1400;    // expanding ring for a packet heard with no hops
   const MC_RX_DIRECT_RADIUS = 26;  // how far that ring grows, in pixels
   const MC_RX_MAX_ANIM = 40;       // concurrent packets in flight
@@ -20884,13 +20886,15 @@
     return Number.isFinite(px) ? px : 0;
   }
 
-  // Duration and tail for one packet: the same speed for every path (S541).
+  // Duration and trail cap for one packet: the same speed for every path (S541), and a
+  // trail cap that is a FRACTION of the path, so short paths get a trail all the way back
+  // to the sender and long ones a fixed-length comet tail.
   function _mcRxTiming(pxLen, hops) {
     if (!(pxLen > 0)) {
-      return { duration: Math.max(MC_RX_HOP_MS, hops * MC_RX_HOP_MS), tail: MC_RX_TAIL_LEN };
+      return { duration: Math.max(MC_RX_HOP_MS, hops * MC_RX_HOP_MS), trail: MC_RX_TAIL_LEN };
     }
     const duration = Math.max(MC_RX_MIN_MS, Math.min(MC_RX_MAX_MS, pxLen / MC_RX_SPEED_PX_S * 1000));
-    return { duration, tail: Math.min(0.5, MC_RX_TAIL_PX / pxLen) };
+    return { duration, trail: Math.min(1, MC_RX_TRAIL_PX / pxLen) };
   }
 
   // Points between two fractions — the visible tail behind the dot.
@@ -20915,20 +20919,37 @@
     if (res.direct) return _mcRxLaunchDirect(res, color, map);
     const geom = _mcRxGeometry(res.points);
     if (!geom.segs.length) return;
-    // S541 (Filip): the whole path first, as a dotted grey guide line, then the trace runs on it.
+    // S541 (Filip asked for it): the whole path first, as a FAINT dotted grey hint (not a
+    // rail), then the falling star runs on it and fades it out on arrival.
     const guide = L.polyline(res.points, {
-      color: '#94a3b8', weight: mini ? 1.5 : 2, opacity: 0.75, dashArray: mini ? '1 4' : '2 6',
+      color: '#94a3b8', weight: mini ? 1 : 1.5, opacity: 0.35, dashArray: mini ? '1 5' : '1 7',
       lineCap: 'round', lineJoin: 'round', interactive: false,
     }).addTo(map);
-    const tail = L.polyline([], {
-      color, weight: mini ? 2 : 3, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false,
+    // The trail: MC_RX_TRAIL_PIECES consecutive polylines, faint and thin at the tail end,
+    // bright and thick at the head. Created ONCE; each frame only setLatLngs/setStyle.
+    const pieces = [];
+    const baseOps = [];
+    const pieceCount = MC_RX_TRAIL_PIECES;
+    for (let i = 0; i < pieceCount; i++) {
+      const t = pieceCount > 1 ? i / (pieceCount - 1) : 1;      // 0 = tail end, 1 = head end
+      const opacity = 0.05 + 0.9 * t;
+      const weight = (1 + 3.5 * t) * (mini ? 0.5 : 1);
+      baseOps.push(opacity);
+      pieces.push(L.polyline([], {
+        color, weight, opacity, lineCap: 'round', lineJoin: 'round', interactive: false,
+      }).addTo(map));
+    }
+    // The head: a soft glow in the packet colour under a bright white core. Both dark
+    // until the lead ends, so during the lead only the guide shows.
+    const glow = L.circleMarker(res.points[0], {
+      radius: mini ? 6 : 9, stroke: false, fillColor: color, fillOpacity: 0, interactive: false,
     }).addTo(map);
-    const dot = L.circleMarker(res.points[0], {
-      radius: mini ? 3 : 4, color: '#fff', weight: mini ? 1 : 1.5, fillColor: color, fillOpacity: 1, interactive: true,
+    const core = L.circleMarker(res.points[0], {
+      radius: mini ? 2.5 : 3.5, stroke: false, fillColor: '#fff', fillOpacity: 0, interactive: true,
     }).addTo(map);
     const hops = res.hopMeta.map(h => h.name).join(' → ');
     const when = res.row.ts ? new Date(res.row.ts * 1000).toLocaleTimeString() : '';
-    dot.bindTooltip(
+    core.bindTooltip(
       `<b>${escHtml(res.row.payload_type || 'UNK')}</b> · ${escHtml(res.row.route_type || '')}<br>`
       + (res.sender
         ? `from <b>${escHtml(res.sender)}</b>, heard direct<br>`
@@ -20940,8 +20961,11 @@
       + `${escHtml(when)}`, {sticky: true});
     const timing = _mcRxTiming(_mcRxPixelLength(res.points, map), geom.segs.length);
     _mcRxAnims.push({
-      map, geom, guide, tail, dot, color,
-      duration: timing.duration, tailFrac: timing.tail, lead: MC_RX_GUIDE_LEAD_MS,
+      map, geom, guide, pieces, glow, core, color,
+      baseOps, lastOps: baseOps.slice(), trailFrac: timing.trail,
+      duration: timing.duration, lead: MC_RX_GUIDE_LEAD_MS,
+      started: false, lastHeadF: -1, guideOp: 0.35, glowOp: MC_RX_GLOW_OP,
+      lastGuideOp: 0.35, lastGlowOp: MC_RX_GLOW_OP,
       startedAt: null, done: false,
     });
     _mcRxUpdateCount();
@@ -20985,22 +21009,52 @@
       }
       const run = elapsed - (a.lead || 0);   // the guide line shows alone first
       if (run < 0) continue;
-      const tailFrac = a.tailFrac ?? MC_RX_TAIL_LEN;
+      if (!a.started) {
+        // The lead is over: light the head and its glow.
+        a.started = true;
+        a.core.setStyle({fillOpacity: 1});
+        a.glow.setStyle({fillOpacity: a.glowOp});
+      }
+      const trailFrac = a.trailFrac ?? MC_RX_TAIL_LEN;
+      let headF;
+      let backF;
+      let fade = 1;
       if (run <= a.duration) {
-        const head = run / a.duration;
-        const from = Math.max(0, head - tailFrac);
-        const pt = _mcRxPointAt(a.geom, head);
-        if (pt) a.dot.setLatLng(pt);
-        a.tail.setLatLngs(_mcRxSlice(a.geom, from, head));
+        headF = run / a.duration;
+        backF = Math.max(0, headF - trailFrac);
       } else {
-        // Arrived: hold the full path briefly, then fade both out together.
-        const fade = (run - a.duration) / MC_RX_FADE_MS;
-        if (fade >= 1) { a.done = true; continue; }
-        const o = 1 - fade;
-        a.tail.setLatLngs(_mcRxSlice(a.geom, Math.max(0, 1 - tailFrac), 1));
-        a.tail.setStyle({opacity: 0.9 * o});
-        a.dot.setStyle({fillOpacity: o, opacity: o});
-        if (a.guide) a.guide.setStyle({opacity: 0.75 * o});
+        // Arrived: the head and glow fade out while the trail keeps sliding INTO the
+        // target — its back end advancing at the same speed — like a meteor burning out.
+        fade = 1 - (run - a.duration) / MC_RX_FADE_MS;
+        if (fade <= 0) { a.done = true; continue; }
+        headF = 1;
+        backF = Math.min(1, Math.max(0, 1 - trailFrac + (run - a.duration) / a.duration));
+      }
+      if (headF !== a.lastHeadF) {
+        a.lastHeadF = headF;
+        const pt = _mcRxPointAt(a.geom, headF);
+        if (pt) { a.core.setLatLng(pt); a.glow.setLatLng(pt); }
+      }
+      // The visible trail [backF, headF] split into equal pieces: faint and thin at the
+      // back, bright and thick at the head. Opacity only changes while burning out.
+      const lenF = headF - backF;
+      const n = a.pieces.length;
+      for (let i = 0; i < n; i++) {
+        const from = backF + lenF * i / n;
+        const to = backF + lenF * (i + 1) / n;
+        a.pieces[i].setLatLngs(lenF > 0 ? _mcRxSlice(a.geom, from, to) : []);
+        const op = a.baseOps[i] * fade;
+        if (Math.abs(op - a.lastOps[i]) > 1e-4) {
+          a.lastOps[i] = op;
+          a.pieces[i].setStyle({opacity: op});
+        }
+      }
+      if (fade < 1) {
+        const gOp = a.guideOp * fade;
+        if (Math.abs(gOp - a.lastGuideOp) > 1e-4) { a.lastGuideOp = gOp; a.guide.setStyle({opacity: gOp}); }
+        const glOp = a.glowOp * fade;
+        if (Math.abs(glOp - a.lastGlowOp) > 1e-4) { a.lastGlowOp = glOp; a.glow.setStyle({fillOpacity: glOp}); }
+        a.core.setStyle({fillOpacity: fade});
       }
     }
     const finished = _mcRxAnims.filter(a => a.done);
@@ -21026,7 +21080,8 @@
   function _mcRxRemoveAnim(a) {
     const map = a.map || leafletMap;
     if (!map) return;
-    [a.guide, a.tail, a.dot, a.ring].forEach(l => l && map.removeLayer(l));
+    // Every layer the packet owns: the faint hint, the trail pieces, the glow, the head, a ring.
+    [a.guide, a.glow, a.core, a.ring].concat(a.pieces || []).forEach(l => l && map.removeLayer(l));
   }
 
   // Clears ONE map's packets. Sense turns its Traces off whenever the Map tab is

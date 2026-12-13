@@ -1,5 +1,15 @@
 # OverMesh Release Notes
 
+## 2026.12.13.6
+
+### Fixed
+
+- **Traces move at one calm speed.** Each trace used to get a fixed time per hop, so a path with long hops raced across the map while one with short hops crawled. Now every trace moves at the same speed on screen, a little slower than the fast ones were, with a tail of the same length.
+
+### Changed
+
+- **The whole path shows first.** A grey dotted line along the full path appears as soon as a packet is heard, and the trace then runs along it. Both fade out together.
+
 ## 2026.12.13.5
 
 ### Changed

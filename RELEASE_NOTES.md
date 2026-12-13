@@ -1,5 +1,15 @@
 # OverMesh Release Notes
 
+## 2026.12.13.9
+
+### Changed
+
+- **Activity paths match the falling stars.** A path in Map/Sense MC activity now fades from the sender (faint, thin) to the target (bright, thick) with a soft glow, the repeaters look like the stars' heads, and the sender is a ring. Arrows stay, fewer and lighter, all pointing toward the target. A straight guess for an unknown path stays faint and dotted, and its arrows now point the way the packet went.
+
+### Fixed
+
+- **Traces start right away.** A heard packet is sent to the map the moment it arrives, so its trace starts together with the message instead of up to about 10 seconds later.
+
 ## 2026.12.13.8
 
 ### Changed

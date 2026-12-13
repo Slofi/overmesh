@@ -29,6 +29,10 @@ _UPDATE_STATE = {
     "updated_at": None,
 }
 _UPDATE_STATUS_IGNORED_PATHS = {"secret.key"}
+# Machine-local runtime folders. The heard-log lives inside the checkout when
+# DATA_DIR = BASE_DIR; it is gitignored, and this keeps the update panel clean
+# even if git is ever asked for untracked files again.
+_UPDATE_STATUS_IGNORED_PREFIXES = ("lora-logs/",)
 
 # ── "Is there a newer OverMesh upstream?" ───────────────────────────────────────
 # Checked shortly after boot and then periodically, so an always-on instance
@@ -88,6 +92,9 @@ def _app_settings_payload():
     app_cfg.setdefault("bridge_webhook_secret", webhook_cfg.get("secret") or "")
     app_cfg.setdefault("bridge_ingest_enabled", bool(ingest_cfg.get("enabled")))
     app_cfg.setdefault("bridge_ingest_token", ingest_cfg.get("token") or "")
+    # LoRa heard-log (Settings -> System -> LoRa log)
+    app_cfg.setdefault("lora_log", True)
+    app_cfg.setdefault("lora_log_days", 90)
     return app_cfg
 
 
@@ -211,10 +218,16 @@ def _clear_skip_worktree_flags():
 
 def _filter_update_status_lines(status):
     lines = status.splitlines() if status else []
-    return [
-        line for line in lines
-        if _git_status_path(line) not in _UPDATE_STATUS_IGNORED_PATHS
-    ]
+    kept = []
+    for line in lines:
+        path = _git_status_path(line)
+        if path in _UPDATE_STATUS_IGNORED_PATHS:
+            continue
+        if any(path == prefix.rstrip("/") or path.startswith(prefix)
+               for prefix in _UPDATE_STATUS_IGNORED_PREFIXES):
+            continue
+        kept.append(line)
+    return kept
 
 
 def _app_version():
@@ -835,6 +848,11 @@ def api_settings_app_set():
                 CONFIG["app"]["sense_cooldown"] = max(1, min(3600, int(data["sense_cooldown"])))
             if "inapp_notify_returned_gap_value" in data:
                 CONFIG["app"]["inapp_notify_returned_gap_value"] = max(1, min(9999, int(data["inapp_notify_returned_gap_value"])))
+            if "lora_log_days" in data:
+                days = int(data["lora_log_days"])
+                if days < 0 or days > 36500:
+                    return jsonify({"error": "lora_log_days must be between 0 and 36500"}), 400
+                CONFIG["app"]["lora_log_days"] = days
         except (TypeError, ValueError):
             return jsonify({"error": "Invalid numeric value"}), 400
         if "accent_color" in data:
@@ -878,6 +896,7 @@ def api_settings_app_set():
             "alert_log_node_return",
             "alert_log_radio",
             "shared_tile_server_enabled",
+            "lora_log",
         ):
             if key in data:
                 CONFIG["app"][key] = _as_bool(data[key])

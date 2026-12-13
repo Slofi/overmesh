@@ -34,6 +34,7 @@ from meshcore.serial_cx import SerialConnection
 from meshcore.tcp_cx import TCPConnection
 
 from config import CONFIG, CONFIG_LOCK, DATA_DIR
+import lora_log
 from bridge import publish_inbound_message
 from db import log_position, save_mc_message, update_mc_message_rx, save_passive_obs, save_passive_obs_bulk, mc_msgs_db_path, register_mc_msgs_db, init_mc_msgs_db, mc_passive_db_path, register_mc_passive_db
 from helpers import push_to_sse
@@ -1463,6 +1464,9 @@ _mc_recent_rx_logs: dict[str, list[dict]] = {}  # radio id -> recent RX_LOG_DATA
 # event only carries channel_idx, so this cache is how a decoded message gets an
 # expected channel hash to compare a relayed packet's RX chan_hash against.
 _mc_channel_hashes: dict[str, dict[int, str]] = {}
+# Same index -> the channel NAME, for the heard-log DETAIL ("#slovenija: text").
+# Filled by the same verified channel read that primes the hash cache.
+_mc_channel_names: dict[str, dict[int, str]] = {}
 # Overall budget for the one-time post-connect channel read that primes the hash
 # cache. The connect coroutine is itself awaited under a 120 s timeout
 # (connect_mc_node), and a radio that times out on a slot read would otherwise
@@ -2548,6 +2552,7 @@ def _remember_mc_channel_hashes(config_id, channels):
     if not config_id:
         return
     cache = _mc_channel_hashes.setdefault(config_id, {})
+    names = _mc_channel_names.setdefault(config_id, {})
     for ch in channels or []:
         try:
             idx = int(ch.get("channel_idx"))
@@ -2558,6 +2563,9 @@ def _remember_mc_channel_hashes(config_id, channels):
             value = _mc_channel_hash_from_secret(ch.get("channel_secret"))
         if value:
             cache[idx] = value
+        channel_name = str(ch.get("channel_name") or "").strip()
+        if channel_name:
+            names[idx] = channel_name
 
 
 def _mc_channel_hash_for(config_id, channel_idx):
@@ -2568,6 +2576,17 @@ def _mc_channel_hash_for(config_id, channel_idx):
     except (TypeError, ValueError):
         return ""
     return _mc_channel_hashes.get(config_id, {}).get(idx, "")
+
+
+def _mc_channel_name_for(config_id, channel_idx):
+    """Channel display name for a decoded MC message, '' when not read yet."""
+    if config_id is None or channel_idx is None:
+        return ""
+    try:
+        idx = int(channel_idx)
+    except (TypeError, ValueError):
+        return ""
+    return _mc_channel_names.get(config_id, {}).get(idx, "")
 
 
 def _rx_channel_hash_matches(msg, rx):
@@ -3662,6 +3681,7 @@ def _subscribe_mc_events(mc, config_id, name):
                     archive_merge = {pubkey: dict(existing)}
             if archive_merge:
                 _mc_archive_merge_contacts(config_id, archive_merge)
+            lora_log.log_mc_advert(name, existing, pubkey)
             _push_mc_node({
                 "type":              "mc_node",
                 "radio_id":          config_id,
@@ -3726,6 +3746,13 @@ def _subscribe_mc_events(mc, config_id, name):
             }
             if rx_copies:
                 _apply_rx_copies_to_message(sse_msg, rx_copies)
+            lora_log.log_mc_message(
+                name, msg, rx=rx, subtype="channel",
+                channel_name=_mc_channel_name_for(config_id, msg.get("channel_idx")),
+                path=path_fields["path"], path_len=path_fields["path_len"],
+                path_hash_size=path_fields["path_hash_size"],
+                sender_name=(touched or {}).get("adv_name"),
+            )
             sse_msg["id"] = _mc_message_id(sse_msg)
             save_mc_message(sse_msg)
             _remember_recent_message(config_id, sse_msg)
@@ -3784,6 +3811,12 @@ def _subscribe_mc_events(mc, config_id, name):
             }
             if rx_copies:
                 _apply_rx_copies_to_message(sse_msg, rx_copies)
+            lora_log.log_mc_message(
+                name, msg, rx=rx, subtype="dm",
+                path=path_fields["path"], path_len=path_fields["path_len"],
+                path_hash_size=path_fields["path_hash_size"],
+                sender_name=(touched or {}).get("adv_name"),
+            )
             sse_msg["id"] = _mc_message_id(sse_msg)
             save_mc_message(sse_msg)
             _remember_recent_message(config_id, sse_msg)
@@ -3845,6 +3878,7 @@ def _subscribe_mc_events(mc, config_id, name):
                     mc_connections[config_id].setdefault("live_contacts", {})[pubkey] = dict(c)
                     contacts[pubkey] = c
             _mc_archive_merge_contacts(config_id, {pubkey: dict(c)})
+            lora_log.log_mc_advert(name, c, pubkey)
             # Emit as mc_node so the frontend renders it the same way as an advertisement
             _push_mc_node({
                 "type":              "mc_node",
@@ -4027,6 +4061,9 @@ def _subscribe_mc_events(mc, config_id, name):
         try:
             p = event.payload or {}
             _remember_rx_log(config_id, p)
+            # Heard-log: one row for EVERY raw packet, decoded or not. Formatting
+            # + queueing only; no disk I/O on the asyncio thread (see lora_log).
+            lora_log.log_mc_rx(name, p)
             noted = _note_advert_copy(config_id, p)
             if noted and noted[2] and (noted[1].get("pushed") or _advert_take_waiting(config_id, noted[0])):
                 noted[1]["pushed"] = True

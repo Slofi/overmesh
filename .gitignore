@@ -19,6 +19,9 @@ secret.key
 # Runtime MC contact archive
 mc_contacts_archive.json
 
+# LoRa heard-log day files (DATA_DIR/lora-logs when DATA_DIR = the checkout)
+lora-logs/
+
 # Python
 __pycache__/
 *.py[cod]

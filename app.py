@@ -122,6 +122,7 @@ from routes.map_layers import bp as map_layers_bp
 from routes.silent     import bp as silent_bp
 from bridge            import bp as bridge_bp
 from routes.toc        import bp as toc_bp
+from routes.lora_log   import bp as lora_log_bp
 
 app.register_blueprint(nodes_bp)
 app.register_blueprint(chat_bp)
@@ -137,6 +138,7 @@ app.register_blueprint(map_layers_bp)
 app.register_blueprint(silent_bp)
 app.register_blueprint(bridge_bp)
 app.register_blueprint(toc_bp)
+app.register_blueprint(lora_log_bp)
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +294,9 @@ def startup():
     # count caps that were the only bound before (2026-10-16).
     from db import log_retention_loop
     threading.Thread(target=log_retention_loop, daemon=True).start()
+    # LoRa heard-log day-file retention: once a day, app.lora_log_days (0 = keep).
+    from lora_log import prune_loop as lora_log_prune_loop
+    threading.Thread(target=lora_log_prune_loop, daemon=True).start()
     # Notice a newer OverMesh shortly after start (and every few hours) so the UI
     # can offer it without anyone opening Settings.
     from routes.settings import update_check_loop

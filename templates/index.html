@@ -2298,6 +2298,20 @@
       </div>
       <div class="st-sysrow">
         <div>
+          <div class="st-sysrow-title">LoRa log</div>
+          <div class="st-hint" style="margin:0">Every packet the radios hear on both networks, written to a plain-text table, one file per local day. For looking at with ssh or the button. Sent messages are not logged.</div>
+          <div id="lora-log-status" class="st-status"></div>
+        </div>
+        <div class="st-sysrow-actions">
+          <label class="st-notif-item"><span class="bot-toggle"><input type="checkbox" id="lora-log-enabled" onchange="saveLoraLogPrefs()"><span class="bot-toggle-slider"></span></span>On</label>
+          <input type="number" id="lora-log-days" class="settings-input" min="0" step="1" value="90" style="width:70px"
+                 onchange="saveLoraLogPrefs()" title="Delete day files older than this many days (0 = keep for ever)">
+          <span class="st-unit" style="margin:0">days</span>
+          <button class="btn" onclick="openLoraLogs()" title="Open the list of stored day files in a new tab">Open LoRa logs</button>
+        </div>
+      </div>
+      <div class="st-sysrow">
+        <div>
           <div class="st-sysrow-title">GPS history</div>
           <div class="st-hint" style="margin:0">Movement history of all nodes, stored in <code>overmesh_prefs.db</code>. Entries older than 1 year are pruned automatically.</div>
           <div id="gps-clear-status" class="st-status"></div>

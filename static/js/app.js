@@ -845,6 +845,45 @@
       .catch(e => bridgeSettingsStatus(String(e.message || e), false));
   }
 
+  // ── LoRa heard-log (Settings -> System) ───────────────────────────────────
+  function loraLogStatus(text, ok = null) {
+    const el = document.getElementById('lora-log-status');
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.color = ok == null ? 'var(--muted)' : ok ? 'var(--accent)' : 'var(--red)';
+  }
+
+  function openLoraLogs() {
+    // The log lives on the server, so this opens the list page, not a folder.
+    window.open(BASE_PATH + '/lora-logs', '_blank', 'noopener');
+  }
+
+  function saveLoraLogPrefs() {
+    const enabled = document.getElementById('lora-log-enabled')?.checked ?? true;
+    const daysEl = document.getElementById('lora-log-days');
+    const raw = parseInt(daysEl?.value ?? '90', 10);
+    const days = Number.isFinite(raw) ? Math.max(0, Math.min(36500, raw)) : 90;
+    if (daysEl) daysEl.value = String(days);
+    Object.assign(_appSettings, {lora_log: enabled, lora_log_days: days});
+    loraLogStatus('Saving…');
+    fetch(BASE_PATH + '/api/settings/app', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({lora_log: enabled, lora_log_days: days})
+    }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || `HTTP ${r.status}`); }))
+      .then(() => loraLogStatus('Saved.', true))
+      .catch(e => loraLogStatus(String(e.message || e), false));
+  }
+
+  function loadLoraLogPrefs(cfg = null) {
+    const appCfg = cfg || _appSettings || {};
+    _appSettings = Object.assign({}, _appSettings || {}, appCfg);
+    const el = document.getElementById('lora-log-enabled');
+    if (el) el.checked = _appPrefBool('lora_log', true);
+    const daysEl = document.getElementById('lora-log-days');
+    if (daysEl) daysEl.value = String(Math.max(0, _appPrefInt('lora_log_days', 90)));
+  }
+
   function _authStatus(msg, ok) {
     const el = document.getElementById('auth-settings-status');
     if (!el) return;
@@ -11853,6 +11892,7 @@
     loadSoundPrefs(cfg);
     loadAlertLogPrefs(cfg);
     loadBridgeSettings(cfg);
+    loadLoraLogPrefs(cfg);
     _setDistanceUnit(cfg.distance_unit || 'km');
     _setTimeFormat(cfg.time_format || '24h');
     _setDateFormat(cfg.date_format || 'eu');

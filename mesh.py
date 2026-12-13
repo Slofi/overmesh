@@ -16,6 +16,7 @@ from pubsub import pub
 
 from bot import handle_bot_command
 from config import CONFIG, CONFIG_LOCK, DATA_DIR, save_config
+import lora_log
 from db import get_prefs_db, init_msgs_db, load_messages, save_message, update_message_status
 from bridge import publish_inbound_message
 from helpers import _next_msg_id, _radio_id_for_iface, get_node_name, mt_channel_name, push_to_sse
@@ -100,6 +101,8 @@ def on_text_receive(packet, interface):
     try:
         decoded = packet.get("decoded", {})
         portnum = decoded.get("portnum", "")
+        _rid = None
+        _from_name = None
 
         # The meshtastic library only updates lastHeard for TEXT + NODEINFO packets.
         # Update it here for ALL packet types so Nodes tab reflects any received response.
@@ -143,6 +146,7 @@ def on_text_receive(packet, interface):
                 if packet.get("rxRssi") is not None:
                     _node["rssi"] = packet.get("rxRssi")
                 _node["user"] = _merge_dict(_node.get("user", {}), decoded.get("user"))
+                _from_name = (_node.get("user") or {}).get("longName")
                 _node["position"] = _merge_dict(_node.get("position", {}), decoded.get("position"))
                 # Light position-source capture: the lib's nodeDB drops the proto
                 # locationSource field, so grab it + the coords here while the raw
@@ -187,6 +191,21 @@ def on_text_receive(packet, interface):
                     "snr": packet.get("rxSnr"),
                     "rssi": packet.get("rxRssi"),
                 }))
+
+        # Heard-log: one row per decoded packet, every portnum. Formatting +
+        # queueing only (no disk I/O here); a disabled log does nothing at all.
+        # The enabled() check avoids even the radio-id lookup when it is off.
+        # log_mt_packet de-duplicates the dual-topic delivery of position packets.
+        # Review (Claude): guarded here too, because ACK and text handling follow below: a
+        # logger fault (a bad interface lookup, anything) must never cost a message or an ACK.
+        try:
+            if lora_log.enabled():
+                lora_log.log_mt_packet(
+                    lora_log.radio_name("MT", _rid or _radio_id_for_iface(interface)),
+                    packet, sender_name=_from_name,
+                )
+        except Exception as _e:
+            log.debug(f"[lora-log] MT row skipped: {_e}")
 
         if portnum == "ROUTING_APP":
             request_id = decoded.get("requestId")

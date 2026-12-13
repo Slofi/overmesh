@@ -607,6 +607,37 @@ _RADIO_ID_RE = re.compile(r'^[a-zA-Z0-9_\-]{1,64}$')
 
 
 
+# S541 (Filip, 2026-12-13: "twice now I got the same response to a '.'"): random.choice picks
+# with no memory, so a line could come back at once (15:42 and 15:43 got the same one). Each
+# table is now dealt like a shuffled deck: every line once, in random order, before any line
+# returns, and a new round never starts with the line that ended the last one. One deck per
+# table (shared by both networks; the jokes have one per network, their tables differ). Bot
+# replies run on worker threads, hence the lock. A restart deals fresh decks.
+_BOT_DECKS = {}
+_BOT_DECKS_LOCK = threading.Lock()
+
+
+def bot_line(deck, lines):
+    lines = tuple(lines)
+    if not lines:
+        raise IndexError("bot_line: empty table")
+    with _BOT_DECKS_LOCK:
+        state = _BOT_DECKS.get(deck)
+        if state is None or state["lines"] != lines:
+            state = {"lines": lines, "left": [], "last": None}
+            _BOT_DECKS[deck] = state
+        if not state["left"]:
+            order = list(lines)
+            random.shuffle(order)
+            # lines are dealt from the END: keep the last one dealt away from the next deal
+            if len(order) > 1 and order[-1] == state["last"]:
+                order[0], order[-1] = order[-1], order[0]
+            state["left"] = order
+        line = state["left"].pop()
+        state["last"] = line
+        return line
+
+
 def bot_ping_text(line):
     """The ping reply text (S541, Filip: some replies read "PONG | Pong."). A line that opens
     with its own "Pong" goes out after the paddle alone; every other line after "PONG | "."""
@@ -903,11 +934,11 @@ def handle_bot_command(packet, interface):
         rf_info = f"[RF] {snr_s}{rs_s}"
 
         if cmd == "ping":
-            response = f"{bot_ping_text(random.choice(BOT_PING_LINES))} {rf_info}"
+            response = f"{bot_ping_text(bot_line("ping", BOT_PING_LINES))} {rf_info}"
         elif cmd == "ack":
-            response = f"✋{random.choice(BOT_ACK_LINES)} {rf_info}"
+            response = f"✋{bot_line("ack", BOT_ACK_LINES)} {rf_info}"
         elif cmd == "test":
-            response = f"🎙{random.choice(BOT_TEST_LINES)} {rf_info}"
+            response = f"🎙{bot_line("test", BOT_TEST_LINES)} {rf_info}"
         elif cmd == "sitrep":
             response = build_sitrep()
         elif cmd == "cmd":
@@ -917,9 +948,9 @@ def handle_bot_command(packet, interface):
         elif cmd == "motd":
             response = build_motd_text(cfg)
         elif cmd == "joke":
-            response = random.choice(BOT_JOKES + BOT_JOKES_MT)
+            response = bot_line("jokes_mt", BOT_JOKES + BOT_JOKES_MT)
         elif cmd == "dot":
-            response = "👀 " + random.choice(BOT_DOT_LINES)
+            response = "👀 " + bot_line("dot", BOT_DOT_LINES)
         else:
             return
 
@@ -1639,11 +1670,11 @@ def handle_mc_bot_command(msg, config_id, subtype):
         rf_info = _build_mc_rf_info(msg)
         if cmd == "ping":
             # Signal info like ack/test (S541: MC ping had none since April, no reason recorded).
-            response = bot_ping_text(random.choice(BOT_PING_LINES)) + rf_info
+            response = bot_ping_text(bot_line("ping", BOT_PING_LINES)) + rf_info
         elif cmd == "ack":
-            response = "✋" + random.choice(BOT_ACK_LINES) + rf_info
+            response = "✋" + bot_line("ack", BOT_ACK_LINES) + rf_info
         elif cmd == "test":
-            response = "🎙" + random.choice(BOT_TEST_LINES) + _build_mc_test_hops_info(msg, config_id)
+            response = "🎙" + bot_line("test", BOT_TEST_LINES) + _build_mc_test_hops_info(msg, config_id)
         elif cmd == "sitrep":
             response = build_mc_sitrep(config_id)
         elif cmd == "cmd":
@@ -1653,9 +1684,9 @@ def handle_mc_bot_command(msg, config_id, subtype):
         elif cmd == "motd":
             response = build_mc_motd_text(cfg, config_id)
         elif cmd == "joke":
-            response = random.choice(BOT_JOKES + BOT_JOKES_MC)
+            response = bot_line("jokes_mc", BOT_JOKES + BOT_JOKES_MC)
         elif cmd == "dot":
-            response = "👀 " + random.choice(BOT_DOT_LINES)
+            response = "👀 " + bot_line("dot", BOT_DOT_LINES)
         else:
             return
 

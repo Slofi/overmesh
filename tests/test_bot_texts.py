@@ -126,11 +126,12 @@ class BotTextTests(unittest.TestCase):
             src = f.read()
         for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
             # each table is used by the Meshtastic AND the MeshCore builder
-            self.assertEqual(len(re.findall(rf"random\.choice\({name}\)", src)), 2, name)
+            self.assertEqual(len(re.findall(rf'bot_line\("\w+", {name}\)', src)), 2, name)
         # S541: each network draws the shared jokes plus its own, never the other's
-        self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES \+ BOT_JOKES_MT\)", src)), 1)
-        self.assertEqual(len(re.findall(r"random\.choice\(BOT_JOKES \+ BOT_JOKES_MC\)", src)), 1)
-        self.assertNotIn("random.choice(BOT_JOKES)", src)
+        self.assertEqual(len(re.findall(r'bot_line\("jokes_mt", BOT_JOKES \+ BOT_JOKES_MT\)', src)), 1)
+        self.assertEqual(len(re.findall(r'bot_line\("jokes_mc", BOT_JOKES \+ BOT_JOKES_MC\)', src)), 1)
+        self.assertNotIn("(BOT_JOKES)", src)
+        self.assertNotIn("random.choice(BOT_", src)   # S541: every reply table is dealt by bot_line
         self.assertNotIn('.replace("Meshtastic", "MeshCore")', src)
         # a reply line must exist only once in the file: in its table
         self.assertEqual(src.count("Beep, Boop, Bop, still a bot."), 1)
@@ -168,10 +169,10 @@ class BotTextTests(unittest.TestCase):
     def test_ping_builders_use_the_helper_and_mc_ping_reports_signal(self):
         with open(BOT_SRC, encoding="utf-8") as f:
             src = f.read()
-        self.assertEqual(src.count("bot_ping_text(random.choice(BOT_PING_LINES))"), 2)
+        self.assertEqual(src.count('bot_ping_text(bot_line("ping", BOT_PING_LINES))'), 2)
         self.assertNotIn("PONG | {random.choice", src)
         # MeshCore ping carries the RF info like MC ack and the Meshtastic ping (S541)
-        self.assertIn("response = bot_ping_text(random.choice(BOT_PING_LINES)) + rf_info", src)
+        self.assertIn('response = bot_ping_text(bot_line("ping", BOT_PING_LINES)) + rf_info', src)
 
     def test_each_network_gets_only_its_own_jokes(self):
         # S541 (Filip: "BOT replies to MT and MC ... each system correct reply").

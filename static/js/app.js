@@ -20967,7 +20967,7 @@
   const MC_RX_MAX_MS = 16000;      // a path across a zoomed-in screen does not crawl forever
   const MC_RX_TRAIL_PX = 320;      // longest trail behind the head, in screen pixels (a long comet tail)
   const MC_RX_TRAIL_PIECES = 10;   // the trail is drawn as this many pieces: faint at the tail, bright at the head
-  const MC_RX_GUIDE_OP = 0.85;      // the dotted guide under a trace (.35, then .6: still "not visible enough")
+  const MC_RX_GUIDE_OP = 0.7;       // the dotted guide under a trace (.35, .6, .85 "a bit too harsh" -> Filip: 70 %)
   const MC_RX_GUIDE_LEAD_MS = 200; // the dotted guide line shows first, then the trace starts on it
   const MC_RX_HOP_MS = 420;        // fallback only: per hop, when the map cannot measure pixels
   const MC_RX_FADE_MS = 1600;      // head/glow fade once the packet arrives; the trail slides in meanwhile

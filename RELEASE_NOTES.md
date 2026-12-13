@@ -1,5 +1,12 @@
 # OverMesh Release Notes
 
+## 2026.12.13.11
+
+### Changed
+
+- **Activity paths are even along their whole length.** The line no longer fades from the sender to the target; it is one strength and one width, and the arrows show the direction.
+- **The dotted line under a trace is easier to see.** It now takes the colour of its trace and is stronger.
+
 ## 2026.12.13.10
 
 ### Changed

@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.12
+
+### Fixed
+
+- **A message trace starts at its sender again.** Since traces start right away, a message's trace could begin at the first repeater, because the packet reached the map a moment before the message that says who sent it. A message's trace now waits for that (usually a split second, at most 1.5 s) and then starts at the sender. Other packets still start at once.
+
 ## 2026.12.13.11
 
 ### Changed

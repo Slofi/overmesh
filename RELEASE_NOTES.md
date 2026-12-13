@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.13.8
+
+### Changed
+
+- **Traces look like falling stars.** Each trace now has a bright head with a soft glow and a long trail that fades toward the sender, instead of a short stub. On arrival the head fades and the trail slides into the target as it disappears. The dotted path line is now only a faint hint. The speed stays the same.
+
 ## 2026.12.13.7
 
 ### Added

@@ -16207,14 +16207,14 @@
   // packet STARTED and bright and thick where it ENDED — but stopped in place, with
   // light chevrons so the direction still reads.
   const MC_PATH_PIECES = 12;         // about this many fading pieces along the WHOLE path
-  const MC_PATH_OP_START = 0.25;     // opacity at the sender end
+  const MC_PATH_OP_START = 0.6;      // opacity at the sender end (Filip: .25 was "a bit to translucent")
   const MC_PATH_OP_END = 1.0;        // opacity at the receiving end
-  const MC_PATH_W_START = 2;         // px at the sender end
+  const MC_PATH_W_START = 2.5;       // px at the sender end
   const MC_PATH_W_END = 4.5;         // px at the receiving end
-  const MC_PATH_GLOW_OP = 0.15;      // the soft coloured glow under the pieces
+  const MC_PATH_GLOW_OP = 0.22;      // the soft coloured glow under the pieces
   const MC_PATH_CHEVRON_PX = 90;     // one direction chevron per this many screen px
   const MC_PATH_CHEVRON_MAX = 4;
-  const MC_PATH_CHEVRON_MIN_OP = 0.5; // chevrons never fade below this, or they vanish
+  const MC_PATH_CHEVRON_MIN_OP = 0.7; // chevrons never fade below this, or they vanish
 
   // Distance along the path as a fraction of the WHOLE path. A gap (a hop with no
   // known position) is still counted in the distance, so the fade runs continuously
@@ -16468,7 +16468,9 @@
         } else {
           _mcHoverLines.push(L.circleMarker([lat, lon], {
             radius: isEnd ? 10 : 8, stroke: false, fillColor: ptColor,
-            fillOpacity: isEnd ? 0.4 : 0.3, interactive: false, mcRole: 'head-glow',
+            // Every hop glows equally (Filip asked whether the different strengths meant
+            // something: they did not); only the end is bigger. The HUE is the hop's SNR.
+            fillOpacity: 0.45, interactive: false, mcRole: 'head-glow',
           }).addTo(leafletMap));
           c = L.circleMarker([lat, lon], {
             radius: isEnd ? 4.5 : 3.5, stroke: false, fillColor: '#fff',

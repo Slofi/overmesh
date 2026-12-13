@@ -176,9 +176,10 @@ const path3 = {
     assert(pieces[i].options.weight > pieces[i - 1].options.weight,
       `piece ${i} must be thicker than piece ${i - 1} (${pieces[i].options.weight} vs ${pieces[i - 1].options.weight})`);
   }
-  assert(pieces[0].options.opacity <= 0.3, 'the sender end starts faint, got ' + pieces[0].options.opacity);
+  // Filip: .25 was "a bit to translucent": the start stays clearly visible, the fade only a hint.
+  assert(pieces[0].options.opacity >= 0.55 && pieces[0].options.opacity <= 0.7, 'the sender end is visible but softer, got ' + pieces[0].options.opacity);
   assert(pieces[pieces.length - 1].options.opacity >= 0.9, 'the receiving end is bright, got ' + pieces[pieces.length - 1].options.opacity);
-  assert(pieces[0].options.weight <= 2.1, 'the sender end starts thin, got ' + pieces[0].options.weight);
+  assert(pieces[0].options.weight <= 2.6, 'the sender end starts thinner, got ' + pieces[0].options.weight);
   assert(pieces[pieces.length - 1].options.weight >= 4.3, 'the receiving end is thick, got ' + pieces[pieces.length - 1].options.weight);
 
   // 1c. the gap: no layer is drawn across p1->p2, and the fade does not restart after it.
@@ -199,7 +200,7 @@ const path3 = {
   const glows = byRole(lines, 'glow');
   assert(glows.length === 3, 'one glow per drawn segment (3 of 4, one is the gap), got ' + glows.length);
   glows.forEach(g => {
-    assert(g.options.dashArray === null && g.options.opacity === 0.15, 'the glow is solid and .15');
+    assert(g.options.dashArray === null && g.options.opacity === 0.22, 'the glow is solid and .22');
     assert(g.options.weight >= 8, 'the glow is a wide soft band, got ' + g.options.weight);
     assert(g.options.color !== '#111', 'no dark halo any more');
   });
@@ -237,8 +238,8 @@ const path3 = {
       assert(along(tip, p1, p2) > along(left, p1, p2), 'the apex is AHEAD of its left base (points toward the END)');
       assert(along(tip, p1, p2) > along(right, p1, p2), 'the apex is AHEAD of its right base (points toward the END)');
       assert(c.options.dashArray === null, 'a chevron is solid');
-      assert(c.options.opacity >= 0.5, 'a chevron stays visible, got ' + c.options.opacity);
-      assert(c.options.weight >= 2 && c.options.weight <= 4.5, 'a chevron uses the local piece weight, got ' + c.options.weight);
+      assert(c.options.opacity >= 0.7, 'a chevron stays visible, got ' + c.options.opacity);
+      assert(c.options.weight >= 2.5 && c.options.weight <= 4.5, 'a chevron uses the local piece weight, got ' + c.options.weight);
     });
   });
   // ...and none across the gap: a chevron on a segment that does not exist.
@@ -262,8 +263,9 @@ const path3 = {
   const endGlow = glowDots[glowDots.length - 1];
   const endCore = cores[cores.length - 1];
   assert(endCore.options.radius === 4.5 && endCore.options.fillColor === '#fff', 'the end is the biggest white core');
-  assert(endGlow.options.radius === 10 && endGlow.options.fillOpacity === 0.4, 'the end glow is r10 / .4');
-  assert(glowDots[0].options.radius === 8 && glowDots[0].options.fillOpacity === 0.3, 'inner heads are r8 / .3');
+  assert(endGlow.options.radius === 10 && endGlow.options.fillOpacity === 0.45, 'the end glow is r10 / .45');
+  // Every hop glows equally (the strength meant nothing); only the end is bigger.
+  assert(glowDots[0].options.radius === 8 && glowDots[0].options.fillOpacity === 0.45, 'inner heads are r8 / .45, the same strength as the end');
   assert(endCore.options.fillColor !== ring[0].options.color, 'start and end read differently');
   assert(glowDots[2].options.fillColor === '#4ade80', 'an SNR point glows in its SNR colour');
 

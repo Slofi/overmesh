@@ -69,12 +69,13 @@ class BotTextTests(unittest.TestCase):
             floor = 5 if name in ("BOT_JOKES_MC", "BOT_JOKES_MT") else 15
             self.assertGreaterEqual(len(lines), floor, f"{name}: keep some variety")
 
-    def test_reply_tables_hold_eighty_lines(self):
+    def test_reply_tables_hold_the_asked_number(self):
         # S533 (Claude, Filip: "add 8 more, so there are 30 random replies ... for all of BOT replies")
         # then (same session): "5 more for all bot trigger words" -> 35, then "a bunch more" -> 50, then "20 more for each" -> 70
         # S541 (Filip: "add some more while there and not just for the ping") -> 80
+        # 2026-12-13 (Filip: X-Files side-quest, "add some more for each") -> 85
         for name in ("BOT_PING_LINES", "BOT_ACK_LINES", "BOT_TEST_LINES", "BOT_DOT_LINES"):
-            self.assertEqual(len(getattr(bot, name)), 80, name)
+            self.assertEqual(len(getattr(bot, name)), 85, name)
 
     def test_lines_fit_their_budget(self):
         for name, budget in BUDGETS.items():

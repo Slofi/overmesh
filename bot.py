@@ -193,6 +193,11 @@ BOT_JOKES = [
     "My repeater has more friends than me. To be fair, it listens better.",
     "Self-hosted, self-powered, self-explanatory. Two out of three isn't bad.",
     "There's no place like 127.0.0.1. Unless you're on the mesh, then it's the next hill.",
+    "Our budget meeting was in a basement. The coffee was terrible, the files were excellent.",
+    "Every unexplained packet is one filing cabinet away from a theory.",
+    "The truth is in the logs. The logs are redacted.",
+    "I asked for a second opinion. It arrived in the same envelope.",
+    "Redacted, stamped, filed, and still funny.",
 ]
 
 # S541 (Filip: "BOT replies to MT and MC ... each system correct reply"): jokes about something only
@@ -309,6 +314,11 @@ BOT_PING_LINES = [
     "I've seen things you wouldn't believe. Also your ping.",
     "Who you gonna call? This node, apparently.",
     "Pong! Served with topspin.",
+    "Signal received. The file stays open.",
+    "Even the basement heard that one.",
+    "No anomalies. Slightly disappointed.",
+    "That ping was not a weather balloon.",
+    "Trust the packet, not the witness.",
 ]
 # ack
 BOT_ACK_LINES = [
@@ -393,6 +403,11 @@ BOT_ACK_LINES = [
     "Received. Ten out of ten, would ack again",
     "Ack. The packet has landed, crew is fine",
     "Got it. Safe as a towel in a dry bag",
+    "Noted. Somewhere in a locked drawer.",
+    "Acknowledged, and happily unclassified.",
+    "Copy that. No black oil on it.",
+    "Logged before the evidence vanished.",
+    "Ack. The file was already open.",
 ]
 # test
 BOT_TEST_LINES = [
@@ -477,6 +492,11 @@ BOT_TEST_LINES = [
     "Clear as a crisp winter morning on Krvavec",
     "Test OK. Zero static, full marks",
     "Received. Your SNR made my day",
+    "All systems normal. Suspiciously normal.",
+    "The probe came back with a clean sheet.",
+    "Nothing paranormal. Yet.",
+    "Sample collected. Second opinion pending.",
+    "Lone Gunmen would have graphed it.",
 ]
 # a lone "." -> "<eyes> <line>"
 BOT_DOT_LINES = [
@@ -561,6 +581,11 @@ BOT_DOT_LINES = [
     "A dot. Dense with meaning, light on bytes.",
     "One dot. Even a droid could read that one, and it did.",
     "A dot! Like a little lighthouse blink across the mesh.",
+    "A single dot. File it under unexplained.",
+    "Dot received. The archive is delighted.",
+    "Small dot, big questions.",
+    "By morning this dot will be a legend.",
+    "Confirmed by a source I cannot name.",
 ]
 
 # ---------------------------------------------------------------------------

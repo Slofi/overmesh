@@ -13340,6 +13340,13 @@
       // A later copy of an advert already in the activity log (S541).
       _mcAdvertRxUpdate(data);
     }
+    if (data.type === 'mc_rx_obs') {
+      // S541 round O: one packet just heard, pushed live — draw its trace now
+      // instead of on the next 5 s poll. The poll's later copy of the same row
+      // is skipped by its key, so nothing is drawn twice.
+      _mcRxObsLive(data.radio_id, data.row);
+      return;
+    }
     if (data.type === 'mc_coords_updated') {
       if (!mcLastStatus[data.radio_id]) mcLastStatus[data.radio_id] = {};
       mcLastStatus[data.radio_id].lat = data.lat;
@@ -20953,7 +20960,7 @@
   const MC_RX_MAX_MS = 16000;      // a path across a zoomed-in screen does not crawl forever
   const MC_RX_TRAIL_PX = 320;      // longest trail behind the head, in screen pixels (a long comet tail)
   const MC_RX_TRAIL_PIECES = 10;   // the trail is drawn as this many pieces: faint at the tail, bright at the head
-  const MC_RX_GUIDE_LEAD_MS = 350; // the dotted guide line shows first, then the trace starts on it
+  const MC_RX_GUIDE_LEAD_MS = 200; // the dotted guide line shows first, then the trace starts on it
   const MC_RX_HOP_MS = 420;        // fallback only: per hop, when the map cannot measure pixels
   const MC_RX_FADE_MS = 1600;      // head/glow fade once the packet arrives; the trail slides in meanwhile
   const MC_RX_TAIL_LEN = 0.35;     // fallback trail fraction, when the map cannot measure pixels
@@ -21221,6 +21228,31 @@
   function _mcRxAnimateNew(seed) {
     _mcRxSeen = _mcRxPlay(_mcRxRows, _mcRxSeen, seed, leafletMap, () => _mcRxTracesOn);
     _mcRxUpdateCount();
+  }
+
+  // One heard packet pushed live by the backend ('mc_rx_obs', S541 round O). Until
+  // now a packet reached the screen only through the 5 s passive_obs flush plus the
+  // 5 s poll — up to ~10 s after the message it belonged to had already arrived:
+  // exactly Filip's "traces take really long time to be drawn after the MSG is
+  // received". The backend pushes the very dict it queues, so the row here keys
+  // identically to the copy the poll later returns (same ts, path, payload_type,
+  // rssi) and that poll animates nothing already drawn. The poll stays as the
+  // backfill for a reconnect, a closed tab or a dropped SSE.
+  function _mcRxObsLive(radioId, row) {
+    if (!row || radioId !== activeMcRadioId) return;
+    const key = _mcRxKey(row);
+    // Sense → Traces: the same switch and network guards the poll uses.
+    if (_mcRxTracesOn && _senseNet === 'mc') {
+      _mcRxRows = [row, ..._mcRxRows.filter(r => _mcRxKey(r) !== key)].slice(0, MC_RX_FETCH_LIMIT);
+      _renderMcTraceLegend();
+      _mcRxSeen = _mcRxPlay([row], _mcRxSeen, false, leafletMap, () => _mcRxTracesOn);
+      _mcRxUpdateCount();
+    }
+    // The minimap has its OWN toggle and seen-set, so it can be on while Sense's is not.
+    if (_pipRxActive()) {
+      _pipRxRows = [row, ..._pipRxRows.filter(r => _mcRxKey(r) !== key)].slice(0, MC_RX_FETCH_LIMIT);
+      _pipRxSeen = _mcRxPlay([row], _pipRxSeen, false, pipMap, _pipRxActive);
+    }
   }
 
   // Shared by Sense (main map) and the minimap: each view keeps its OWN seen-set,

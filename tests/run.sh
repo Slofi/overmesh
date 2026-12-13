@@ -39,6 +39,7 @@ node tests/test_mc_path_warn_mark.js
 node tests/test_mc_advert_heard_path.js
 node tests/test_sense_traces_default_on.js
 node tests/test_mc_trace_speed.js
+node tests/test_mc_rx_obs_live.js
 node tests/test_mc_scope_none_ui.js
 node tests/test_om_position_source.js
 node tests/test_gps_share_dialog.js

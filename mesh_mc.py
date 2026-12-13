@@ -4091,7 +4091,7 @@ def _subscribe_mc_events(mc, config_id, name):
                 # Buffer only — this runs inline on the asyncio loop. Both the DB
                 # write AND the contact-archive lookup happen on the flusher
                 # thread; neither belongs on the hot path. See _queue_rx_obs.
-                _queue_rx_obs(config_id, {
+                row = {
                     "pubkey_pre": pubkey_pre,
                     "obs_type": "rx",
                     "ts": _rx_obs_timestamp(p),
@@ -4102,7 +4102,17 @@ def _subscribe_mc_events(mc, config_id, name):
                     "path_hash_size": p.get("path_hash_size"),
                     "payload_type": p.get("payload_typename"),
                     "route_type": p.get("route_typename"),
-                })
+                }
+                # S541 round O (Filip: "Traces take really long time to be drawn
+                # after the MSG is received"): the UI used to see a packet only via
+                # the 5 s flush + the 5 s poll, while the decoded message arrived on
+                # SSE at once. Push the SAME dict that is queued, so a trace starts
+                # now and the poll's copy keys identically (ts INTEGER, path TEXT,
+                # payload_type TEXT; rssi REAL-or-INT prints the same in JS) and is
+                # therefore skipped as already drawn. push_to_sse serialises here,
+                # on the caller's thread, and only enqueues a string.
+                push_to_sse({"type": "mc_rx_obs", "radio_id": config_id, "row": row})
+                _queue_rx_obs(config_id, row)
                 _ensure_rx_obs_flusher()
             _enrich_recent_message_from_rx(config_id, p, name)
         except Exception as e:

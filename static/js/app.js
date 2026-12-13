@@ -20964,7 +20964,7 @@
   const MC_RX_MAX_MS = 16000;      // a path across a zoomed-in screen does not crawl forever
   const MC_RX_TRAIL_PX = 320;      // longest trail behind the head, in screen pixels (a long comet tail)
   const MC_RX_TRAIL_PIECES = 10;   // the trail is drawn as this many pieces: faint at the tail, bright at the head
-  const MC_RX_GUIDE_OP = 0.6;       // the dotted guide under a trace (was .35: "lost a bit")
+  const MC_RX_GUIDE_OP = 0.85;      // the dotted guide under a trace (.35, then .6: still "not visible enough")
   const MC_RX_GUIDE_LEAD_MS = 200; // the dotted guide line shows first, then the trace starts on it
   const MC_RX_HOP_MS = 420;        // fallback only: per hop, when the map cannot measure pixels
   const MC_RX_FADE_MS = 1600;      // head/glow fade once the packet arrives; the trail slides in meanwhile
@@ -21057,7 +21057,8 @@
     // rail), then the falling star runs on it and fades it out on arrival.
     const guide = L.polyline(res.points, {
       // Filip (S541): the hint was "lost a bit" at 1.5 px / .35: now clearly visible, still a hint.
-      color: '#94a3b8', weight: mini ? 1.5 : 2, opacity: MC_RX_GUIDE_OP, dashArray: mini ? '2 5' : '2 6',
+      // ...and in the packet's own colour: grey dots got lost on the tiles at any strength.
+      color, weight: mini ? 2 : 2.5, opacity: MC_RX_GUIDE_OP, dashArray: mini ? '2 6' : '3 6',
       lineCap: 'round', lineJoin: 'round', interactive: false,
     }).addTo(map);
     // The trail: MC_RX_TRAIL_PIECES consecutive polylines, faint and thin at the tail end,

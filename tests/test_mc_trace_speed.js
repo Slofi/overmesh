@@ -118,8 +118,9 @@ function launch(r, map) {
   assert(layers.indexOf(guide) < layers.indexOf(pieces[0]), 'the guide is added first, under the trace');
   assert(guide.latlngs.length === longFew.points.length, 'the guide spans the whole path from the start');
   assert(/#9|grey|gray/i.test(guide.opts.color), 'the guide is grey');
-  assert(guide.opts.dashArray === '1 7' && Math.abs(guide.opts.weight - 1.5) < 1e-9
-         && Math.abs(guide.opts.opacity - 0.35) < 1e-9, 'the guide is a faint hint, not a rail');
+  // Filip (S541): the 1.5 px / .35 hint was "lost a bit": 2 px / .6, still dotted under the star.
+  assert(guide.opts.dashArray === '2 6' && Math.abs(guide.opts.weight - 2) < 1e-9
+         && Math.abs(guide.opts.opacity - 0.6) < 1e-9, 'the guide is a visible dotted hint');
   assert(core.opts.radius === 3.5 && glow.opts.radius === 9, 'bright small core over a soft big glow');
   assert(glow.opts.fillColor === '#a855f7', 'the glow is in the packet colour');
   assert(core.opts.stroke === false && glow.opts.stroke === false, 'head and glow have no border');
@@ -143,7 +144,7 @@ function launch(r, map) {
   assert(pieces.every(p => p.latlngs.length === 0), 'during the lead only the guide shows (trail empty)');
   assert(core.opts.fillOpacity === 0, 'during the lead the head is dark, got fillOpacity ' + core.opts.fillOpacity);
   assert(glow.opts.fillOpacity === 0, 'during the lead the glow is dark, got fillOpacity ' + glow.opts.fillOpacity);
-  assert(Math.abs(guide.opts.opacity - 0.35) < 1e-9, 'the guide is visible during the lead');
+  assert(Math.abs(guide.opts.opacity - 0.6) < 1e-9, 'the guide is visible during the lead');
 
   // Then the head appears and moves at the one speed.
   const t1 = t0 + C.MC_RX_GUIDE_LEAD_MS + 500;
@@ -208,7 +209,7 @@ function launch(r, map) {
   const back1 = backOf(pieces);
   const ops1 = pieces.map(p => p.opts.opacity);
   assert(core.opts.fillOpacity < 1 && glow.opts.fillOpacity < 0.35, 'on arrival the head and glow start to fade');
-  assert(guide.opts.opacity < 0.35, 'the guide fades with the burn-out');
+  assert(guide.opts.opacity < 0.6, 'the guide fades with the burn-out');
   api.step(arrival + 500);
   const back2 = backOf(pieces);
   assert(back2 > back1 + 1, `the trail back end slides into the target: ${back1.toFixed(1)} -> ${back2.toFixed(1)} px`);
@@ -238,7 +239,7 @@ function launch(r, map) {
   mini.pieces.forEach((p, i) => assert(Math.abs(p.opts.weight - mainWeights[i] / 2) < 1e-9,
     `minimap trail weights are half the main map's (piece ${i}: ${p.opts.weight})`));
   assert(mini.glow.opts.radius === 6 && mini.core.opts.radius === 2.5, 'minimap head radii 6 / 2.5');
-  assert(mini.guide.opts.dashArray === '1 5' && mini.guide.opts.weight === 1, 'minimap guide is finer');
+  assert(mini.guide.opts.dashArray === '2 5' && mini.guide.opts.weight === 1.5, 'minimap guide is finer');
 }
 
 // The old per-hop formula is gone from the launch.

@@ -20781,9 +20781,19 @@
   // repeater along the path it actually travelled. Deliberately NOT persistent
   // lines — a few hundred overlapping paths is an unreadable spiderweb, and the
   // point of the view is watching traffic move through the mesh.
-  const MC_RX_HOP_MS = 420;        // travel time per hop
+  // S541 (Filip: "some traces seem to go faster than others, too fast"): every packet moves at
+  // ONE on-screen speed. Before, a trace took 420 ms per hop over its whole length, so the speed
+  // was distance / (hops x 420 ms): a path with long hops raced, one with short hops crawled. Now
+  // the duration comes from the path's length in screen pixels at launch, and the tail is a fixed
+  // number of pixels instead of 35 % of the path (long paths dragged long tails and looked faster).
+  const MC_RX_SPEED_PX_S = 180;    // the one speed, screen pixels per second (Filip: "not too fast.. but also not snail slow")
+  const MC_RX_MIN_MS = 900;        // a very short path still reads as movement
+  const MC_RX_MAX_MS = 16000;      // a path across a zoomed-in screen does not crawl forever
+  const MC_RX_TAIL_PX = 70;        // tail behind the dot, in pixels
+  const MC_RX_GUIDE_LEAD_MS = 350; // the dotted guide line shows first, then the trace starts on it
+  const MC_RX_HOP_MS = 420;        // fallback only: per hop, when the map cannot measure pixels
   const MC_RX_FADE_MS = 900;       // tail fade once the packet arrives
-  const MC_RX_TAIL_LEN = 0.35;     // tail length as a fraction of the whole path
+  const MC_RX_TAIL_LEN = 0.35;     // fallback tail fraction, same condition
   const MC_RX_DIRECT_MS = 1400;    // expanding ring for a packet heard with no hops
   const MC_RX_DIRECT_RADIUS = 26;  // how far that ring grows, in pixels
   const MC_RX_MAX_ANIM = 40;       // concurrent packets in flight
@@ -20821,6 +20831,28 @@
     return last ? last.b : null;
   }
 
+  // Length of the path on screen, in pixels, at the map's current zoom (0 when it cannot be measured).
+  function _mcRxPixelLength(points, map) {
+    if (!map || typeof map.latLngToContainerPoint !== 'function' || points.length < 2) return 0;
+    let px = 0;
+    let prev = null;
+    for (const p of points) {
+      const cur = map.latLngToContainerPoint(p);
+      if (prev) px += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+      prev = cur;
+    }
+    return Number.isFinite(px) ? px : 0;
+  }
+
+  // Duration and tail for one packet: the same speed for every path (S541).
+  function _mcRxTiming(pxLen, hops) {
+    if (!(pxLen > 0)) {
+      return { duration: Math.max(MC_RX_HOP_MS, hops * MC_RX_HOP_MS), tail: MC_RX_TAIL_LEN };
+    }
+    const duration = Math.max(MC_RX_MIN_MS, Math.min(MC_RX_MAX_MS, pxLen / MC_RX_SPEED_PX_S * 1000));
+    return { duration, tail: Math.min(0.5, MC_RX_TAIL_PX / pxLen) };
+  }
+
   // Points between two fractions — the visible tail behind the dot.
   function _mcRxSlice(geom, fromFrac, toFrac) {
     const out = [_mcRxPointAt(geom, fromFrac)];
@@ -20843,6 +20875,11 @@
     if (res.direct) return _mcRxLaunchDirect(res, color, map);
     const geom = _mcRxGeometry(res.points);
     if (!geom.segs.length) return;
+    // S541 (Filip): the whole path first, as a dotted grey guide line, then the trace runs on it.
+    const guide = L.polyline(res.points, {
+      color: '#94a3b8', weight: mini ? 1.5 : 2, opacity: 0.75, dashArray: mini ? '1 4' : '2 6',
+      lineCap: 'round', lineJoin: 'round', interactive: false,
+    }).addTo(map);
     const tail = L.polyline([], {
       color, weight: mini ? 2 : 3, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false,
     }).addTo(map);
@@ -20861,10 +20898,10 @@
           + (hops ? `${res.relayedSender ? escHtml(res.relayedSender) + ' → ' : ''}${escHtml(hops)} → us<br>` : ''))
       + `${res.row.rssi != null ? res.row.rssi + ' dBm' : ''} ${res.row.snr != null ? '/ ' + res.row.snr + ' SNR' : ''}<br>`
       + `${escHtml(when)}`, {sticky: true});
+    const timing = _mcRxTiming(_mcRxPixelLength(res.points, map), geom.segs.length);
     _mcRxAnims.push({
-      map, geom, tail, dot, color,
-      // Longer paths take longer, so hop count reads as distance travelled.
-      duration: Math.max(MC_RX_HOP_MS, geom.segs.length * MC_RX_HOP_MS),
+      map, geom, guide, tail, dot, color,
+      duration: timing.duration, tailFrac: timing.tail, lead: MC_RX_GUIDE_LEAD_MS,
       startedAt: null, done: false,
     });
     _mcRxUpdateCount();
@@ -20906,20 +20943,24 @@
         a.ring.setStyle({opacity: 1 - t});
         continue;
       }
-      if (elapsed <= a.duration) {
-        const head = elapsed / a.duration;
-        const from = Math.max(0, head - MC_RX_TAIL_LEN);
+      const run = elapsed - (a.lead || 0);   // the guide line shows alone first
+      if (run < 0) continue;
+      const tailFrac = a.tailFrac ?? MC_RX_TAIL_LEN;
+      if (run <= a.duration) {
+        const head = run / a.duration;
+        const from = Math.max(0, head - tailFrac);
         const pt = _mcRxPointAt(a.geom, head);
         if (pt) a.dot.setLatLng(pt);
         a.tail.setLatLngs(_mcRxSlice(a.geom, from, head));
       } else {
         // Arrived: hold the full path briefly, then fade both out together.
-        const fade = (elapsed - a.duration) / MC_RX_FADE_MS;
+        const fade = (run - a.duration) / MC_RX_FADE_MS;
         if (fade >= 1) { a.done = true; continue; }
         const o = 1 - fade;
-        a.tail.setLatLngs(_mcRxSlice(a.geom, Math.max(0, 1 - MC_RX_TAIL_LEN), 1));
+        a.tail.setLatLngs(_mcRxSlice(a.geom, Math.max(0, 1 - tailFrac), 1));
         a.tail.setStyle({opacity: 0.9 * o});
         a.dot.setStyle({fillOpacity: o, opacity: o});
+        if (a.guide) a.guide.setStyle({opacity: 0.75 * o});
       }
     }
     const finished = _mcRxAnims.filter(a => a.done);
@@ -20945,7 +20986,7 @@
   function _mcRxRemoveAnim(a) {
     const map = a.map || leafletMap;
     if (!map) return;
-    [a.tail, a.dot, a.ring].forEach(l => l && map.removeLayer(l));
+    [a.guide, a.tail, a.dot, a.ring].forEach(l => l && map.removeLayer(l));
   }
 
   // Clears ONE map's packets. Sense turns its Traces off whenever the Map tab is

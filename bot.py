@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -9,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from config import CONFIG, DATA_DIR
+from config import CONFIG, CONFIG_LOCK, DATA_DIR
 from db import save_message, save_mc_message
 from helpers import (
     _next_msg_id, push_to_sse,
@@ -60,7 +62,7 @@ BOT_CONFIG_DEFAULTS = {
 
 # S529 (Claude, at Filip's ask): ONE home per reply list, used by BOTH the Meshtastic and the MeshCore
 # builders. Budgets (bytes, emoji count 4) keep a reply inside one 160-byte MeshCore message after the
-# [label], a channel sender name and the RF info: jokes <= 100, ping/test <= 55, ack <= 50, dot <= 80
+# [label], a channel sender name and the hop/byte/scope info: jokes <= 100, ping/test <= 55, ack <= 50, dot <= 80
 # (pinned by tests/test_bot_texts.py, with no duplicates and no em dashes).
 # Jokes: mesh, MeshCore, radio, field and hobby humour, plus a few about the bot itself.
 BOT_JOKES = [
@@ -927,18 +929,16 @@ def handle_bot_command(packet, interface):
             return
 
         cmd    = cmd_key
-        snr    = packet.get("rxSnr")
-        rssi   = packet.get("rxRssi")
-        snr_s  = f"SNR:{snr:.1f}" if snr is not None else "SNR:?"
-        rs_s   = f" RSSI:{rssi}" if rssi is not None else ""
-        rf_info = f"[RF] {snr_s}{rs_s}"
+        # S542 round J: no SNR/RSSI (they only describe the last hop). The
+        # Meshtastic reply carries the hop count the packet itself recorded.
+        hop_info = _build_mt_hop_info(packet)
 
         if cmd == "ping":
-            response = f"{bot_ping_text(bot_line("ping", BOT_PING_LINES))} {rf_info}"
+            response = f"{bot_ping_text(bot_line("ping", BOT_PING_LINES))}{hop_info}"
         elif cmd == "ack":
-            response = f"✋{bot_line("ack", BOT_ACK_LINES)} {rf_info}"
+            response = f"✋{bot_line("ack", BOT_ACK_LINES)}{hop_info}"
         elif cmd == "test":
-            response = f"🎙{bot_line("test", BOT_TEST_LINES)} {rf_info}"
+            response = f"🎙{bot_line("test", BOT_TEST_LINES)}{hop_info}"
         elif cmd == "sitrep":
             response = build_sitrep()
         elif cmd == "cmd":
@@ -1056,38 +1056,204 @@ def build_mc_motd_text(cfg, config_id):
     )
 
 
-def _build_mc_rf_info(msg):
-    parts = []
-    snr = msg.get("snr") if msg.get("snr") is not None else msg.get("SNR")
-    rssi = msg.get("rssi") if msg.get("rssi") is not None else msg.get("RSSI")
-    path_len = msg.get("path_len")
-    path_hash_mode = msg.get("path_hash_mode")
-
-    if snr is not None:
-        try:
-            parts.append(f"SNR:{float(snr):.1f} dB")
-        except (TypeError, ValueError):
-            pass
-    if rssi is not None:
-        try:
-            parts.append(f"RSSI:{int(rssi)} dBm")
-        except (TypeError, ValueError):
-            pass
+def _build_mt_hop_info(packet):
+    """Meshtastic hop part: the packet's own hopStart - hopLimit, or nothing."""
+    hop_start = packet.get("hopStart")
+    hop_limit = packet.get("hopLimit")
+    if hop_start is None or hop_limit is None:
+        return ""
     try:
-        hop_len = int(path_len)
+        hops = int(hop_start) - int(hop_limit)
     except (TypeError, ValueError):
-        hop_len = None
-    if hop_len is not None and hop_len >= 0:
-        hop_label = "direct" if hop_len == 0 else f"{hop_len} hop{'s' if hop_len != 1 else ''}"
-        try:
-            hash_mode = int(path_hash_mode)
-            if hash_mode >= 0:
-                hop_label += f" · {hash_mode + 1}B/hop"
-        except (TypeError, ValueError):
-            pass
-        parts.append(hop_label)
+        return ""
+    if hops < 0:
+        return ""
+    return " [RF] direct" if hops == 0 else f" [RF] hops {hops}"
 
-    return f" [RF] {' | '.join(parts)}" if parts else ""
+
+def _mc_hop_label(msg):
+    """MC hop label as before: 'direct' or 'N hops'; '' when not known."""
+    try:
+        hop_len = int(msg.get("path_len"))
+    except (TypeError, ValueError):
+        return ""
+    if hop_len < 0:
+        return ""
+    return "direct" if hop_len == 0 else f"{hop_len} hop{'s' if hop_len != 1 else ''}"
+
+
+def _mc_path_byte_size(msg, config_id=None):
+    """Path hash width in bytes (1-3), from the message or the radio config."""
+    path = msg.get("path") if msg.get("path") is not None else msg.get("observed_path")
+    path_hex = "" if isinstance(path, list) else re.sub(r"[^0-9a-fA-F]", "", str(path or "")).lower()
+    hashes, hop_len = _mc_msg_path_hashes(msg)
+    size = _mc_msg_path_hash_size(msg, path_hex, hop_len, default=None)
+    if size is None and hashes:
+        size = max(1, min(3, (len(str(hashes[0])) + 1) // 2))
+    if size is None and config_id:
+        size = _mc_configured_path_hash_size(config_id)
+    return max(1, min(3, size)) if size else None
+
+
+def _mc_known_region_names(config_id):
+    """Region names OM knows for this radio: catalog, default, channel scopes."""
+    names = []
+
+    def add(raw):
+        if raw is None:
+            return
+        name = str(raw).strip().lstrip("#").strip().lower()
+        if not name or name in ("!none", "*"):
+            return
+        if name not in names:
+            names.append(name)
+
+    with CONFIG_LOCK:
+        for node in CONFIG.get("mc_nodes", []) or []:
+            if str(node.get("id") or "") != str(config_id):
+                continue
+            for region in node.get("regions") or []:
+                add(region)
+            add(node.get("default_scope"))
+            for value in (node.get("channel_scopes") or {}).values():
+                add(value)
+    try:
+        from mesh_mc import get_mc_scope_state
+        add(get_mc_scope_state(config_id)[1])
+    except Exception:
+        pass
+    return names
+
+
+def _mc_transport_code_for_name(name, payload_type, payload):
+    """Firmware TransportKey::calcTransportCode: HMAC-SHA256(key, type || payload)[:2].
+
+    Key is sha256('#name')[:16] (shared with mesh_mc._mc_scope_key_bytes), the
+    type byte is the 4-bit Packet payload type, and 0000/FFFF are reserved the
+    same way the firmware adjusts them. Bytes are compared in wire order, which
+    is how meshcore's parser exposes transport_code (hex of the 4 packet bytes).
+    """
+    from mesh_mc import _mc_scope_key_bytes
+    key = _mc_scope_key_bytes(name)
+    digest = hmac.new(key, bytes([payload_type]) + payload, hashlib.sha256).digest()[:2]
+    if digest == b"\x00\x00":
+        digest = b"\x01\x00"
+    elif digest == b"\xff\xff":
+        digest = b"\xfe\xff"
+    return digest.hex()
+
+
+def _mc_region_name_for_msg(msg, config_id):
+    """Name of the region whose transport code matches this packet, or ''."""
+    code = msg.get("transport_code")
+    if code is None:
+        return ""
+    if isinstance(code, (bytes, bytearray)):
+        code_hex = bytes(code).hex()
+    else:
+        code_hex = re.sub(r"[^0-9a-fA-F]", "", str(code)).lower()
+    if len(code_hex) < 4:
+        return ""
+    target = code_hex[:4]
+
+    ptype = msg.get("payload_type")
+    if ptype is None and msg.get("payload_typename"):
+        try:
+            from mesh_mc import _MC_PAYLOAD_TYPENAMES
+            ptype = list(_MC_PAYLOAD_TYPENAMES).index(str(msg.get("payload_typename")).upper())
+        except (ImportError, ValueError):
+            ptype = None
+    try:
+        ptype = int(ptype)
+    except (TypeError, ValueError):
+        return ""
+    if ptype < 0 or ptype > 15:
+        return ""
+
+    payload = msg.get("pkt_payload")
+    if payload is None:
+        payload = msg.get("payload_bytes")
+    if isinstance(payload, str):
+        try:
+            payload = bytes.fromhex(payload)
+        except ValueError:
+            return ""
+    elif isinstance(payload, (bytes, bytearray)):
+        payload = bytes(payload)
+    else:
+        return ""
+
+    for name in _mc_known_region_names(config_id):
+        if _mc_transport_code_for_name(name, ptype, payload) == target:
+            return name
+    return ""
+
+
+def _mc_scope_text(msg, config_id):
+    """Sender scope part: region name, 'scope ?', 'no scope' or '' (direct/unknown)."""
+    route = msg.get("route_type")
+    if route is None:
+        route = msg.get("route_typename")
+    if route is None:
+        return ""
+    if isinstance(route, str):
+        name = route.strip().upper()
+        if name in ("TC_FLOOD", "TRANSPORT_FLOOD"):
+            kind = "tc_flood"
+        elif name == "FLOOD":
+            kind = "flood"
+        elif name in ("DIRECT", "TC_DIRECT", "TRANSPORT_DIRECT"):
+            kind = "direct"
+        else:
+            try:
+                route = int(name)
+            except ValueError:
+                return ""
+            name = ""
+    else:
+        name = ""
+    if not name:
+        try:
+            route_num = int(route)
+        except (TypeError, ValueError):
+            return ""
+        if route_num == 0:
+            kind = "tc_flood"
+        elif route_num == 1:
+            kind = "flood"
+        elif route_num in (2, 3):
+            kind = "direct"
+        else:
+            return ""
+    if kind == "direct":
+        return ""
+    if kind == "flood":
+        return "no scope"
+    return _mc_region_name_for_msg(msg, config_id) or "scope ?"
+
+
+def _mc_scope_suffix(msg, config_id):
+    text = _mc_scope_text(msg, config_id)
+    return f" {text}" if text else ""
+
+
+def _build_mc_ping_info(msg):
+    """MC ping keeps ONLY the hop label (no bytes, no scope, no SNR/RSSI)."""
+    hop = _mc_hop_label(msg)
+    return f" [RF] {hop}" if hop else ""
+
+
+def _build_mc_rf_info(msg, config_id=None):
+    """MC ack info: hop label + byte width (as before, no SNR/RSSI) + scope."""
+    hop = _mc_hop_label(msg)
+    if hop:
+        size = _mc_path_byte_size(msg, config_id)
+        if size:
+            hop += f" · {size}B/hop"
+    scope_suffix = _mc_scope_suffix(msg, config_id)
+    if not hop and not scope_suffix:
+        return ""
+    return f" [RF] {hop}{scope_suffix}" if hop else f" [RF]{scope_suffix}"
 
 
 def _mc_msg_path_hash_size(msg, path_hex="", hop_len=None, default=1):
@@ -1450,8 +1616,8 @@ def _build_mc_test_hops_info(msg, config_id):
     display_hops = hop_len if hop_len is not None else len(hashes) if hashes else "?"
     byte_suffix = _mc_msg_path_byte_suffix(msg, hashes, hop_len, config_id)
     if hop_len == 0:
-        return f" | Hops(0): direct{byte_suffix}"
-    if hashes:
+        info = f" | Hops(0): direct{byte_suffix}"
+    elif hashes:
         start_pos = _mc_sender_position(config_id, msg)
         end_pos = _mc_own_position(config_id)
         resolutions = _mc_resolve_path_contacts(config_id, hashes, start_pos, end_pos)
@@ -1459,10 +1625,13 @@ def _build_mc_test_hops_info(msg, config_id):
         for idx, hop_hash in enumerate(hashes):
             contact = resolutions[idx]["contact"] if resolutions else _mc_resolve_hop_contact(config_id, hop_hash)
             labels.append(_mc_hop_short_label(contact, hop_hash))
-        return f" | Hops({display_hops}): {', '.join(labels)}{byte_suffix}"
-    if hop_len and hop_len > 0:
-        return f" | Hops({hop_len}): unknown{byte_suffix}"
-    return f" | Hops(?): unknown{byte_suffix}"
+        info = f" | Hops({display_hops}): {', '.join(labels)}{byte_suffix}"
+    elif hop_len and hop_len > 0:
+        info = f" | Hops({hop_len}): unknown{byte_suffix}"
+    else:
+        info = f" | Hops(?): unknown{byte_suffix}"
+    # S542 round J: same scope part as MC ack (same helper, same wording).
+    return info + _mc_scope_suffix(msg, config_id)
 
 
 # A reply to an incoming flood message waits a random few seconds first. Fired
@@ -1667,12 +1836,11 @@ def handle_mc_bot_command(msg, config_id, subtype):
             return
 
         cmd = cmd_key
-        rf_info = _build_mc_rf_info(msg)
         if cmd == "ping":
-            # Signal info like ack/test (S541: MC ping had none since April, no reason recorded).
-            response = bot_ping_text(bot_line("ping", BOT_PING_LINES)) + rf_info
+            # S542 round J (Filip): ping keeps ONLY the hop count.
+            response = bot_ping_text(bot_line("ping", BOT_PING_LINES)) + _build_mc_ping_info(msg)
         elif cmd == "ack":
-            response = "✋" + bot_line("ack", BOT_ACK_LINES) + rf_info
+            response = "✋" + bot_line("ack", BOT_ACK_LINES) + _build_mc_rf_info(msg, config_id)
         elif cmd == "test":
             response = "🎙" + bot_line("test", BOT_TEST_LINES) + _build_mc_test_hops_info(msg, config_id)
         elif cmd == "sitrep":

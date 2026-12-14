@@ -5,8 +5,8 @@ BOT_TEST_LINES / BOT_DOT_LINES), used by both the Meshtastic and the MeshCore bu
 what makes a line shippable on a mesh:
 
 - it fits: a MeshCore message is 160 bytes (mesh_mc.MC_MAX_DM_MSG_BYTES) and the reply also carries the
-  "[label] " prefix, on a channel the sender-name prefix, and for ping/ack/test the RF info, so each table
-  has a byte budget (emoji count as their real UTF-8 size);
+  "[label] " prefix, on a channel the sender-name prefix, and for ping/ack/test the hop/byte/scope info, so
+  each table has a byte budget (emoji count as their real UTF-8 size);
 - no duplicates inside a table (diversity is the point);
 - Filip's copy rule: no em or en dashes;
 - no inline copy left in the builders (one home per list).
@@ -57,7 +57,12 @@ BUDGETS = {
 MC_MESSAGE_BYTES = 160
 LABEL = "[OM Bot Ljubljana] "          # the longest label in use today (gandalf)
 CHANNEL_SENDER = "X" * 32 + ": "       # MeshCore puts "<sender>: " in front of a channel text
-RF_WORST = " [RF] SNR:-12.25 dB | RSSI:-120"
+SCOPE_NAME_WORST = "x" * 30            # MeshCore RegionMap name[31]: 30 chars + NUL
+# S542 round J: no SNR/RSSI. Worst-case info suffixes (longest hop count 63, widest
+# hash 3B, longest region name, one resolved 1-hop entry in the MC test hop list).
+MC_PING_WORST = " [RF] 63 hops"
+MC_ACK_WORST = " [RF] 63 hops · 3B/hop " + SCOPE_NAME_WORST
+MC_TEST_WORST = " | Hops(1): AA0 | 3byte " + SCOPE_NAME_WORST
 
 
 class BotTextTests(unittest.TestCase):
@@ -89,15 +94,15 @@ class BotTextTests(unittest.TestCase):
             "BOT_JOKES": lambda s: LABEL + s,
             "BOT_JOKES_MC": lambda s: LABEL + s,
             "BOT_JOKES_MT": lambda s: LABEL + s,
-            "BOT_PING_LINES": lambda s: LABEL + "\U0001F3D3PONG | " + s + " " + RF_WORST,
-            "BOT_ACK_LINES": lambda s: LABEL + "✋" + s + RF_WORST,
-            "BOT_TEST_LINES": lambda s: LABEL + "\U0001F399" + s + RF_WORST,
+            "BOT_PING_LINES": lambda s: LABEL + "\U0001F3D3PONG | " + s + MC_PING_WORST,
+            "BOT_ACK_LINES": lambda s: LABEL + "✋" + s + MC_ACK_WORST,
+            "BOT_TEST_LINES": lambda s: LABEL + "\U0001F399" + s + MC_TEST_WORST,
             "BOT_DOT_LINES": lambda s: LABEL + "\U0001F440 " + s,
         }
         for name, build in worst.items():
             longest = max(getattr(bot, name), key=lambda s: len(s.encode("utf-8")))
             total = len((CHANNEL_SENDER + build(longest)).encode("utf-8"))
-            self.assertLessEqual(total, MC_MESSAGE_BYTES, f"{name}: {total} B for {longest!r}")
+            self.assertLessEqual(total, MC_MESSAGE_BYTES, f"{name}: {total} B > {MC_MESSAGE_BYTES} B")
 
     def test_no_duplicates(self):
         for name in BUDGETS:
@@ -166,13 +171,17 @@ class BotTextTests(unittest.TestCase):
         self.assertLessEqual(len(own), 8, f"own-Pong lines should stay rare: {len(own)}")
         self.assertGreaterEqual(len(own), 1, "some lines keep their own Pong (Filip: rare cases allowed)")
 
-    def test_ping_builders_use_the_helper_and_mc_ping_reports_signal(self):
+    def test_ping_builders_use_the_helper_and_wire_the_new_info(self):
         with open(BOT_SRC, encoding="utf-8") as f:
             src = f.read()
         self.assertEqual(src.count('bot_ping_text(bot_line("ping", BOT_PING_LINES))'), 2)
         self.assertNotIn("PONG | {random.choice", src)
-        # MeshCore ping carries the RF info like MC ack and the Meshtastic ping (S541)
-        self.assertIn('response = bot_ping_text(bot_line("ping", BOT_PING_LINES)) + rf_info', src)
+        # S542 round J (Filip): MC ping keeps only the hop count; ack gets the
+        # hop+byte+scope helper; test keeps its hop list and appends the scope.
+        self.assertIn('response = bot_ping_text(bot_line("ping", BOT_PING_LINES)) + _build_mc_ping_info(msg)', src)
+        self.assertIn('response = "✋" + bot_line("ack", BOT_ACK_LINES) + _build_mc_rf_info(msg, config_id)', src)
+        self.assertIn('response = "🎙" + bot_line("test", BOT_TEST_LINES) + _build_mc_test_hops_info(msg, config_id)', src)
+        self.assertNotIn("rf_info = ", src)
 
     def test_each_network_gets_only_its_own_jokes(self):
         # S541 (Filip: "BOT replies to MT and MC ... each system correct reply").

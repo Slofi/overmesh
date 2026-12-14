@@ -2520,6 +2520,33 @@ def _rx_copy_from_entry(msg, rx):
     }
 
 
+def _mc_bot_rx_fields(msg, rx):
+    """Scope fields the bot needs, from the decoded message or its RX log.
+
+    CHANNEL_MSG_RECV / CONTACT_MSG_RECV carry no route type or transport code;
+    only the correlated RX_LOG_DATA entry does (route_typename/route_type,
+    transport_code, payload_type, pkt_payload). Missing evidence stays None so
+    the bot shows nothing instead of guessing a scope.
+    """
+    msg = msg or {}
+    rx = rx or {}
+    route = msg.get("route_typename")
+    if route is None:
+        route = msg.get("route_type")
+    if route is None:
+        route = rx.get("route_typename")
+    if route is None:
+        route = rx.get("route_type")
+    return {
+        "route_type": route,
+        "transport_code": msg.get("transport_code") or rx.get("transport_code"),
+        "payload_type": (msg.get("payload_type") if msg.get("payload_type") is not None
+                         else rx.get("payload_type")),
+        "pkt_payload": (msg.get("pkt_payload") if msg.get("pkt_payload") is not None
+                        else rx.get("pkt_payload")),
+    }
+
+
 # A relayed channel packet's RX log and its decoded message should reach us
 # within a beat of each other. 3.0 s is the same "close enough to be the same
 # reception" bound _enrich_recent_message_from_rx already refuses to cross when
@@ -3769,6 +3796,7 @@ def _subscribe_mc_events(mc, config_id, name):
                 "rssi": sse_msg.get("rx_rssi"),
                 "snr": sse_msg.get("rx_snr"),
             })
+            bot_msg.update(_mc_bot_rx_fields(msg, rx))
             threading.Thread(
                 target=_invoke_mc_bot, args=(bot_msg, config_id, "channel"),
                 daemon=True,
@@ -3855,6 +3883,7 @@ def _subscribe_mc_events(mc, config_id, name):
                 "rssi": sse_msg.get("rx_rssi"),
                 "snr": sse_msg.get("rx_snr"),
             })
+            bot_msg.update(_mc_bot_rx_fields(msg, rx))
             threading.Thread(
                 target=_invoke_mc_bot, args=(bot_msg, config_id, "dm"),
                 daemon=True,

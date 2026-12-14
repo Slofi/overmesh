@@ -255,5 +255,264 @@ class McBotReplyDelayTests(unittest.TestCase):
         self.assertGreater(len(set(slept)), 1)   # random, not a fixed delay
 
 
+def _firmware_transport_code(region, payload_type, payload):
+    """Independent implementation of firmware TransportKey::calcTransportCode."""
+    import hashlib
+    import hmac
+    key = hashlib.sha256(("#" + region).encode("utf-8")).digest()[:16]
+    digest = hmac.new(key, bytes([payload_type]) + payload, hashlib.sha256).digest()[:2]
+    if digest == b"\x00\x00":
+        digest = b"\x01\x00"
+    elif digest == b"\xff\xff":
+        digest = b"\xfe\xff"
+    return digest.hex()
+
+
+class _SyncThread:
+    def __init__(self, target=None, args=(), kwargs=None, daemon=None):
+        self.target = target
+        self.args = args
+        self.kwargs = kwargs or {}
+
+    def start(self):
+        if self.target:
+            self.target(*self.args, **self.kwargs)
+
+
+class McBotScopeInfoTests(unittest.TestCase):
+    RADIO = "mc1"
+    REGION = "si"
+    PAYLOAD = b"\xab\x12\x34\xde\xad\xbe\xef\x01\x02"
+
+    def setUp(self):
+        self._orig_nodes = list(CONFIG.get("mc_nodes", []))
+        self._orig_silent = CONFIG.get("silent_mode")
+        CONFIG["silent_mode"] = False
+        CONFIG["mc_nodes"] = [{
+            "id": self.RADIO,
+            "regions": [self.REGION, "other"],
+            "default_scope": self.REGION,
+            "channel_scopes": {"1": self.REGION, "2": "!none"},
+            "path_hash_mode": 1,
+        }]
+        self.code = _firmware_transport_code(self.REGION, 5, self.PAYLOAD)
+
+    def tearDown(self):
+        CONFIG["mc_nodes"] = list(self._orig_nodes)
+        CONFIG["silent_mode"] = self._orig_silent
+
+    def _msg(self, **kw):
+        msg = {
+            "path_len": 2,
+            "path_hash_size": 2,
+            "route_type": "TC_FLOOD",
+            "transport_code": self.code + "0000",
+            "payload_type": 5,
+            "pkt_payload": self.PAYLOAD,
+            "snr": -3.5,
+            "rssi": -99,
+        }
+        msg.update(kw)
+        return msg
+
+    def test_scoped_known_region_name_and_wrong_match(self):
+        got = bot._mc_scope_text(self._msg(), self.RADIO)
+        self.assertEqual(got, "si", f"got {got!r}, want 'si'")
+        # Both regions are known; the other one's code must resolve to 'other',
+        # never to the first region in the catalog.
+        other_code = _firmware_transport_code("other", 5, self.PAYLOAD)
+        self.assertNotEqual(other_code, self.code)
+        got_other = bot._mc_scope_text(self._msg(transport_code=other_code + "0000"), self.RADIO)
+        self.assertEqual(got_other, "other", f"got {got_other!r}, want 'other'")
+
+    def test_scoped_unknown_code_is_scope_question_mark(self):
+        unlisted = _firmware_transport_code("unlisted", 5, self.PAYLOAD)
+        self.assertNotEqual(unlisted, self.code)
+        got = bot._mc_scope_text(self._msg(transport_code=unlisted + "0000"), self.RADIO)
+        self.assertEqual(got, "scope ?", f"got {got!r}, want 'scope ?'")
+
+    def test_unscoped_flood_is_no_scope(self):
+        got = bot._mc_scope_text(self._msg(route_type="FLOOD"), self.RADIO)
+        self.assertEqual(got, "no scope", f"got {got!r}, want 'no scope'")
+
+    def test_direct_message_has_no_scope_part(self):
+        for route in ("DIRECT", "TC_DIRECT", 2, 3):
+            got = bot._mc_scope_text(self._msg(route_type=route, path_len=0), self.RADIO)
+            self.assertEqual(got, "", f"route {route!r}: got {got!r}, want ''")
+
+    def test_missing_route_or_code_never_guesses(self):
+        no_route = bot._mc_scope_text({"path_len": 2}, self.RADIO)
+        self.assertEqual(no_route, "", f"got {no_route!r}, want ''")
+        no_code = bot._mc_scope_text(self._msg(transport_code=None), self.RADIO)
+        self.assertEqual(no_code, "scope ?", f"got {no_code!r}, want 'scope ?'")
+
+    def test_known_names_include_default_and_channel_scopes(self):
+        CONFIG["mc_nodes"] = [{"id": self.RADIO, "regions": [], "default_scope": "si"}]
+        got = bot._mc_scope_text(self._msg(), self.RADIO)
+        self.assertEqual(got, "si", f"got {got!r}, want 'si'")
+        CONFIG["mc_nodes"] = [{"id": self.RADIO, "channel_scopes": {"0": "si"}}]
+        got = bot._mc_scope_text(self._msg(), self.RADIO)
+        self.assertEqual(got, "si", f"got {got!r}, want 'si'")
+
+    def test_mc_ping_info_is_hop_only(self):
+        got = bot._build_mc_ping_info(self._msg())
+        want = " [RF] 2 hops"
+        self.assertEqual(got, want, f"got {got!r}, want {want!r}")
+        self.assertNotIn("B/hop", got)
+        self.assertNotIn("si", got)
+        self.assertNotIn("scope", got)
+        for banned in ("SNR", "RSSI", "dBm", " dB"):
+            self.assertFalse(banned in got, f"ping info contains {banned!r}: {got!r}")
+        self.assertEqual(bot._build_mc_ping_info(self._msg(path_len=0)), " [RF] direct")
+
+    def test_mc_ack_info_hops_bytes_scope_no_rf_metrics(self):
+        got = bot._build_mc_rf_info(self._msg(), self.RADIO)
+        want = " [RF] 2 hops · 2B/hop si"
+        self.assertEqual(got, want, f"got {got!r}, want {want!r}")
+        for banned in ("SNR", "RSSI", "dBm", " dB"):
+            self.assertFalse(banned in got, f"ack info contains {banned!r}: {got!r}")
+
+    def test_mc_ack_info_scope_variants(self):
+        cases = [
+            (self._msg(transport_code=_firmware_transport_code("unlisted", 5, self.PAYLOAD) + "0000"),
+             " [RF] 2 hops · 2B/hop scope ?"),
+            (self._msg(route_type="FLOOD"), " [RF] 2 hops · 2B/hop no scope"),
+            (self._msg(route_type="DIRECT", path_len=0), " [RF] direct · 2B/hop"),
+            (self._msg(route_type=None), " [RF] 2 hops · 2B/hop"),
+        ]
+        for msg, want in cases:
+            got = bot._build_mc_rf_info(msg, self.RADIO)
+            self.assertEqual(got, want, f"got {got!r}, want {want!r}")
+
+    def test_mc_test_info_keeps_hop_list_and_adds_scope(self):
+        msg = self._msg(path="aa00bb00", path_len=2, path_hash_size=2)
+        got = bot._build_mc_test_hops_info(msg, self.RADIO)
+        want = " | Hops(2): AA0, BB0 | 2byte si"
+        self.assertEqual(got, want, f"got {got!r}, want {want!r}")
+        flood = bot._build_mc_test_hops_info(
+            self._msg(path="aa00bb00", path_len=2, path_hash_size=2, route_type="FLOOD"), self.RADIO)
+        self.assertEqual(flood, " | Hops(2): AA0, BB0 | 2byte no scope", f"got {flood!r}")
+
+    def _run_mc(self, msg):
+        cfg = json.loads(json.dumps(bot.BOT_CONFIG_DEFAULTS))
+        cfg["enabled"] = True
+        cfg["bot_label"] = "OM Bot"
+        captured = {}
+        with mock.patch.object(bot, "load_bot_config", return_value=cfg), \
+                mock.patch.object(bot, "log_bot_activity"), \
+                mock.patch.object(bot, "bot_line", side_effect=lambda deck, lines: "LINE"), \
+                mock.patch.object(bot, "bot_ping_text", side_effect=lambda s: "🏓PONG | " + s), \
+                mock.patch.object(bot, "send_and_record_mc_bot_response",
+                                  side_effect=lambda *a, **k: captured.setdefault("args", a)), \
+                mock.patch.object(bot.threading, "Thread", _SyncThread):
+            bot.handle_mc_bot_command(msg, self.RADIO, "channel")
+        self.assertIn("args", captured, "bot did not send a reply")
+        return captured["args"][1]
+
+    def test_mc_replies_end_to_end(self):
+        ping = self._run_mc(self._msg(text="ping", pubkey_pre="aabbcc", channel_idx=0))
+        self.assertEqual(ping, "[OM Bot] 🏓PONG | LINE [RF] 2 hops", f"got {ping!r}")
+        ack = self._run_mc(self._msg(text="ack", pubkey_pre="aabbcc", channel_idx=0))
+        self.assertEqual(ack, "[OM Bot] ✋LINE [RF] 2 hops · 2B/hop si", f"got {ack!r}")
+        test = self._run_mc(self._msg(
+            text="test", pubkey_pre="aabbcc", channel_idx=0,
+            path="aa00bb00", path_len=2, path_hash_size=2))
+        self.assertEqual(test, "[OM Bot] 🎙LINE | Hops(2): AA0, BB0 | 2byte si", f"got {test!r}")
+        for reply in (ping, ack, test):
+            for banned in ("SNR", "RSSI", "dBm", " dB"):
+                self.assertFalse(banned in reply, f"reply contains {banned!r}: {reply!r}")
+
+
+class MtBotHopInfoTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_silent = CONFIG.get("silent_mode")
+        CONFIG["silent_mode"] = False
+
+    def tearDown(self):
+        CONFIG["silent_mode"] = self._orig_silent
+
+    def test_mt_hop_count_from_hop_start_minus_hop_limit(self):
+        cases = [
+            ({"hopStart": 3, "hopLimit": 1}, " [RF] hops 2"),
+            ({"hopStart": 2, "hopLimit": 2}, " [RF] direct"),
+            ({}, ""),
+            ({"hopStart": 1, "hopLimit": 3}, ""),
+            ({"hopStart": "x", "hopLimit": 1}, ""),
+        ]
+        for packet, want in cases:
+            got = bot._build_mt_hop_info(packet)
+            self.assertEqual(got, want, f"got {got!r}, want {want!r}")
+
+    def _run_mt(self, text, packet_extra):
+        cfg = json.loads(json.dumps(bot.BOT_CONFIG_DEFAULTS))
+        cfg["enabled"] = True
+        cfg["bot_label"] = "OM Bot"
+        packet = {
+            "fromId": "!abc",
+            "toId": "^all",
+            "channel": 0,
+            "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": text},
+            "rxSnr": 5.5,
+            "rxRssi": -80,
+        }
+        packet.update(packet_extra)
+        captured = {}
+        with mock.patch.object(bot, "_radio_id_for_iface", return_value="mt1"), \
+                mock.patch.object(bot, "load_bot_config", return_value=cfg), \
+                mock.patch.object(bot, "get_node_name", return_value="Tester"), \
+                mock.patch.object(bot, "log_bot_activity"), \
+                mock.patch.object(bot, "bot_line", side_effect=lambda deck, lines: "LINE"), \
+                mock.patch.object(bot, "bot_ping_text", side_effect=lambda s: "🏓PONG | " + s), \
+                mock.patch.object(bot, "send_and_record_bot_response",
+                                  side_effect=lambda *a, **k: captured.setdefault("args", a)), \
+                mock.patch.object(bot.threading, "Thread", _SyncThread):
+            bot.handle_bot_command(packet, object())
+        self.assertIn("args", captured, "bot did not send a reply")
+        return captured["args"][1]
+
+    def test_mt_ping_ack_test_hop_part_and_no_snr_rssi(self):
+        cases = [
+            ("ping", "[OM Bot] 🏓PONG | LINE [RF] hops 2"),
+            ("ack", "[OM Bot] ✋LINE [RF] hops 2"),
+            ("test", "[OM Bot] 🎙LINE [RF] hops 2"),
+        ]
+        for cmd, want in cases:
+            got = self._run_mt(cmd, {"hopStart": 3, "hopLimit": 1})
+            self.assertEqual(got, want, f"{cmd}: got {got!r}, want {want!r}")
+            for banned in ("SNR", "RSSI", "dBm", " dB"):
+                self.assertFalse(banned in got, f"{cmd}: reply contains {banned!r}")
+
+    def test_mt_direct_and_unknown_hops(self):
+        direct = self._run_mt("ping", {"hopStart": 2, "hopLimit": 2})
+        self.assertEqual(direct, "[OM Bot] 🏓PONG | LINE [RF] direct", f"got {direct!r}")
+        unknown = self._run_mt("ack", {})
+        self.assertEqual(unknown, "[OM Bot] ✋LINE", f"got {unknown!r}")
+
+
+class McBotScopePropagationTests(unittest.TestCase):
+    def test_rx_fields_reach_the_bot_and_missing_evidence_stays_none(self):
+        import mesh_mc
+        rx = {
+            "route_typename": "TC_FLOOD",
+            "route_type": 0,
+            "transport_code": "aabb0000",
+            "payload_type": 5,
+            "pkt_payload": b"\x01\x02",
+        }
+        got = mesh_mc._mc_bot_rx_fields({}, rx)
+        want = {
+            "route_type": "TC_FLOOD",
+            "transport_code": "aabb0000",
+            "payload_type": 5,
+            "pkt_payload": b"\x01\x02",
+        }
+        self.assertEqual(got, want, f"got {got!r}, want {want!r}")
+        got_none = mesh_mc._mc_bot_rx_fields({}, None)
+        want_none = {"route_type": None, "transport_code": None,
+                     "payload_type": None, "pkt_payload": None}
+        self.assertEqual(got_none, want_none, f"got {got_none!r}, want {want_none!r}")
+        self.assertEqual(bot._mc_scope_text({"route_type": got_none["route_type"]}, "mc1"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

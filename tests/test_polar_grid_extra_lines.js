@@ -124,7 +124,7 @@ eq(on.circles.length, 1, 'switch ON range ring count (got/want)');
 assert(on.markers.some(m => (m.html || '').includes('>1km<')), 'switch ON must keep range-ring km label');
 
 // ── I2: the switch label names what it now does; stored key unchanged ────────
-assert(html.includes('Extra bearing lines (30 deg + NE/SE/SW/NW)'),
+assert(html.includes('Extra bearing lines (30° + NE/SE/SW/NW)'),
   'polar customise switch label must name the extra bearing lines');
 assert(!html.includes('NE / SE / SW / NW lines'),
   'old switch label must be replaced');

@@ -371,6 +371,9 @@
     .hop-pop-list { overflow-y:auto; -webkit-overflow-scrolling:touch; padding:2px 16px 6px; }
     .hop-pop-row { display:flex; align-items:flex-start; gap:8px; padding:5px 4px; border-bottom:1px solid rgba(255,255,255,0.05); }
     .hop-pop-row:last-child { border-bottom:0; }
+    .hop-pop-row-link { cursor:pointer; border-radius:4px; }
+    .hop-pop-row-link:hover, .hop-pop-row-link:focus-visible { background:rgba(56,189,248,0.10); outline:none; }
+    .hop-pop-row-link:hover .hop-pop-name, .hop-pop-row-link:focus-visible .hop-pop-name { color:var(--accent); }
     .hop-pop-num { flex-shrink:0; width:20px; height:20px; border-radius:50%; background:var(--mc-color); color:#000; font-size:10px; font-weight:700; display:flex; align-items:center; justify-content:center; }
     .hop-pop-main { display:flex; flex-direction:column; min-width:0; }
     .hop-pop-name { font-weight:600; overflow-wrap:anywhere; }
@@ -1304,7 +1307,7 @@
     .mc-alt-copy-head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
     .mc-alt-copy-title { font-weight:700; font-size:11px; color:var(--mc-color); }
     .mc-alt-copy-meta { color:var(--muted); font-size:10px; }
-    .mc-alt-hop { display:flex; align-items:center; gap:6px; padding:2px 0; font-size:11px; flex-wrap:wrap; }
+    .mc-alt-hop { display:flex; align-items:center; gap:6px; padding:2px 0; font-size:11px; flex-wrap:wrap; cursor:default; }
     .mc-alt-hop-btn { padding:6px 7px; min-height:32px; }
     .mc-alt-copy-active { border-color:var(--mc-color); background:rgba(56,189,248,0.07); }
     .mc-alt-copy-status { margin-top:4px; color:var(--muted); font-size:10px; line-height:1.4; }
@@ -1319,7 +1322,11 @@
       color:var(--text); border-radius:6px; padding:6px 8px; cursor:pointer; font-size:11px;
     }
     .mc-hop-focus:hover { border-color:var(--mc-color); background:rgba(56,189,248,0.12); }
+    .mc-hop-focus:focus-visible { outline:2px solid var(--mc-color); outline-offset:1px; }
     .mc-hop-focus:disabled { cursor:default; opacity:0.55; border-color:var(--border); background:var(--bg3); }
+    .mc-hop-link { background:none; border:0; padding:0; margin:0; font:inherit; cursor:pointer; }
+    .mc-hop-link:focus-visible { outline:2px solid var(--mc-color); outline-offset:2px; border-radius:2px; }
+    .mc-hop-nopos { cursor:default; color:var(--muted); }
     .mc-hop-focus-main { flex:1; min-width:0; }
     .mc-hop-focus-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .mc-hop-focus-id { display:block; color:var(--muted); font-family:monospace; font-size:10px; margin-top:1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

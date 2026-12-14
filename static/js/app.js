@@ -76,13 +76,45 @@
 
   function _hopPopoverRowsHtml(rows) {
     return (rows || []).map((row, i) => {
-      const cls = `hop-pop-row${row.unresolved ? ' unresolved' : ''}${row.ambiguous ? ' ambiguous' : ''}`;
+      const clickable = !!row.contactId;
+      const cls = `hop-pop-row${clickable ? ' hop-pop-row-link' : ''}${row.unresolved ? ' unresolved' : ''}${row.ambiguous ? ' ambiguous' : ''}`;
       const detail = row.detail ? `<span class="hop-pop-detail">${escHtml(row.detail)}</span>` : '';
-      return `<div class="${cls}">
-        <span class="hop-pop-num">${i + 1}</span>
-        <span class="hop-pop-main"><span class="hop-pop-name">${escHtml(row.primary || '?')}</span>${detail}</span>
-      </div>`;
+      const nameCls = `hop-pop-name${clickable ? ' msg-sender-link' : ''}`;
+      const main = `<span class="hop-pop-num">${i + 1}</span>
+        <span class="hop-pop-main"><span class="${nameCls}">${escHtml(row.primary || '?')}</span>${detail}</span>`;
+      if (!clickable) return `<div class="${cls}">${main}</div>`;
+      return `<div class="${cls}" role="button" tabindex="0"
+        data-contact-id="${escHtml(row.contactId)}"
+        data-contact-name="${escHtml(row.contactName || row.primary || '')}"
+        data-radio-id="${escHtml(row.radioId || '')}"
+        data-hop-net="${escHtml(row.net || 'MC')}"
+        title="Open actions for ${escHtml(row.primary || row.contactId)}"
+        onclick="_mcHopPopoverRowClick(event)"
+        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_mcHopPopoverRowClick(event);}">${main}</div>`;
     }).join('');
+  }
+
+  // A hop row in the chat hop-list popover (S542 round H): close the popover and
+  // open the same pop-up a click on that repeater's name in the chat would open.
+  // MT rows use openChatNodeActions (the MT node-actions dialog); MC rows use
+  // showMcContactPopup (the MC chat sender pop-up). The id and name come from the
+  // row's stamped data, never a new lookup that could pick a different contact.
+  function _mcHopPopoverRowClick(ev) {
+    const el = ev?.currentTarget || ev?.target?.closest?.('[data-contact-id]');
+    if (!el) return;
+    const ds = el.dataset || {};
+    const id = ds.contactId || '';
+    if (!id) return;
+    const name = ds.contactName || id;
+    const radioId = ds.radioId || '';
+    const net = ds.hopNet || 'MC';
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    _closeHopPopover();
+    if (net === 'MT' && typeof openChatNodeActions === 'function') {
+      openChatNodeActions(id, name);
+    } else if (typeof showMcContactPopup === 'function') {
+      showMcContactPopup(ev || { stopPropagation() {} }, id, radioId, name);
+    }
   }
 
   function _hopHoverTitle(model) {
@@ -6895,7 +6927,16 @@
       .map(id => {
         const name = _mtNodeName(id, radioId);
         const known = !!name && name !== id;
-        return { primary: known ? name : id, detail: known ? id : '', ambiguous: false, unresolved: !known };
+        return {
+          primary: known ? name : id,
+          detail: known ? id : '',
+          ambiguous: false,
+          unresolved: !known,
+          contactId: known ? id : '',
+          contactName: known ? name : '',
+          radioId,
+          net: 'MT',
+        };
       });
   }
 
@@ -16855,6 +16896,15 @@
 
   let _mcLogPinnedIdx = null;
 
+  // The path result the open detail panel last drew for an entry (S542 round H).
+  // Clicking a hop row reuses this instead of resolving the path again, so the
+  // focus never lands on a different repeater than the row showed. A WeakMap
+  // keeps it off the entry object, which is serialized to localStorage.
+  let _mcShownPathByEntry = new WeakMap();
+  function _mcRememberShownPath(entry, pathResult) {
+    if (entry && pathResult && typeof entry === 'object') _mcShownPathByEntry.set(entry, pathResult);
+  }
+
   // Every arrival is unshifted onto the activity log, so every index into it
   // moves by one. The detail panel keeps its index in the inline handlers and
   // the alternate-path pin used to keep one too: after one new packet a tap in
@@ -17112,12 +17162,13 @@
         <span class="mc-alt-hop-name">${escHtml(label)}${conf}</span>
         <span class="mc-alt-hop-idx">hop ${i + 1}</span>`;
       if (hopLat != null && hopLon != null) {
-        rows.push(`<button class="mc-hop-focus mc-alt-hop-btn" title="Center the map on ${escHtml(label)} via this copy's path"
+        const contactId = contact?.id || contact?.full_key || '';
+        rows.push(`<button class="mc-hop-focus mc-alt-hop-btn" data-contact-id="${escHtml(String(contactId))}" data-lat="${escHtml(String(hopLat))}" data-lon="${escHtml(String(hopLon))}" title="Center the map on ${escHtml(label)} via this copy's path"
           onmouseenter="_mcAltHopLabel(event,${entryIdx},${copyIdx},${i},true)"
           onmouseleave="_mcAltHopLabel(event,${entryIdx},${copyIdx},${i},false)"
           onclick="event.stopPropagation();_mcFocusAltCopyHop(event,${entryIdx},${copyIdx},${i})">${inner}</button>`);
       } else {
-        rows.push(`<div class="mc-alt-hop" title="No GPS position for this hop">${inner}
+        rows.push(`<div class="mc-alt-hop" title="No known position" onclick="event.stopPropagation()">${inner}
           <span class="mc-alt-hop-unknown">unknown position</span></div>`);
       }
     }
@@ -17519,6 +17570,45 @@
     return resolution?.contact || findMcContactByKeyPrefix(hash, entry.radioId);
   }
 
+  // The contact id + position the renderer stamped on a hop row. A click uses
+  // THIS, never a second contact lookup that could pick another repeater than
+  // the one the row named (S542 round H). Null for callers without a row event.
+  function _mcHopRowTarget(ev) {
+    const ds = ev?.currentTarget?.dataset || null;
+    if (!ds) return null;
+    const contactId = ds.contactId || '';
+    const latRaw = ds.lat != null && ds.lat !== '' ? Number(ds.lat) : NaN;
+    const lonRaw = ds.lon != null && ds.lon !== '' ? Number(ds.lon) : NaN;
+    if (!contactId && !Number.isFinite(latRaw) && !Number.isFinite(lonRaw)) return null;
+    return {
+      contactId,
+      lat: Number.isFinite(latRaw) ? latRaw : null,
+      lon: Number.isFinite(lonRaw) ? lonRaw : null,
+    };
+  }
+
+  // Centre/zoom the MC map on one already-resolved hop and open its marker
+  // popup, with the same brief highlight _mcFocusLogHop always gave (S542 H).
+  function _mcCenterMapOnHop(contactId, latRaw, lonRaw) {
+    const id = String(contactId || '').slice(0, 12);
+    const lat = latRaw != null && latRaw !== '' ? Number(latRaw) : NaN;
+    const lon = lonRaw != null && lonRaw !== '' ? Number(lonRaw) : NaN;
+    const marker = id ? mcMapMarkerById[id] : null;
+    if (marker && leafletMap) {
+      leafletMap.setView(marker.getLatLng(), Math.max(leafletMap.getZoom(), 14));
+      marker.openPopup();
+      highlightMcContact(id, true);
+      setTimeout(() => highlightMcContact(id, false), 1600);
+      return true;
+    }
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      if (leafletMap) leafletMap.setView([lat, lon], Math.max(leafletMap.getZoom(), 14));
+      else centerMcOnMap(lat, lon);
+      return true;
+    }
+    return false;
+  }
+
   // Hovering a repeater row in the alternate paths list RAISES that repeater's
   // hop label, the one the drawn path already carries (mc-hop-label: prefix +
   // name). It must not add a label of its own: that second label landed on top
@@ -17538,9 +17628,19 @@
     if (!here.entry) return;
     const copy = _mcAltPathCopies(here.entry)[copyIdx];
     if (!copy) return;
-    const c = _mcAltCopyHopContact(here.entry, copy, hopIdx);
-    const latRaw = c?.latitude ?? c?.lat;
-    const lonRaw = c?.longitude ?? c?.lon;
+    // The row stamped its own resolution (id + position): use that, and only
+    // fall back to the resolver for callers without a row event.
+    const ds = ev?.currentTarget?.dataset || null;
+    let latRaw;
+    let lonRaw;
+    if (ds && ds.lat != null && ds.lat !== '' && ds.lon != null && ds.lon !== '') {
+      latRaw = ds.lat;
+      lonRaw = ds.lon;
+    } else {
+      const c = _mcAltCopyHopContact(here.entry, copy, hopIdx);
+      latRaw = c?.latitude ?? c?.lat;
+      lonRaw = c?.longitude ?? c?.lon;
+    }
     if (latRaw == null || lonRaw == null) return;
     const lat = Number(latRaw);
     const lon = Number(lonRaw);
@@ -17553,7 +17653,8 @@
 
   // Clicking a repeater inside an alternate copy draws THAT copy's path and
   // centres the map on the hop: the same gesture the main path offers, so the
-  // alternate list is not a dead end.
+  // alternate list is not a dead end. The copy is pinned FIRST, then the map
+  // centres on the hop, so the line stays visible (S542 round H).
   function _mcFocusAltCopyHop(ev, entryIdx, copyIdx, hopIdx) {
     if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
     const here = _mcAltEntryArg(entryIdx, ev);
@@ -17565,20 +17666,21 @@
     _mcAltPathPinned = { entry, uid: _mcEntryUid(entry), copyIdx, domIdx: here.domIdx };
     _mcShowAltCopyPath(here.idx, copyIdx, here.domIdx);
     _mcSetAltCopyActive(here.domIdx, copyIdx);
-    const contact = _mcAltCopyHopContact(entry, copy, hopIdx);
-    const hopLat = contact?.latitude ?? contact?.lat;
-    const hopLon = contact?.longitude ?? contact?.lon;
-    const markerId = String(contact?.id || contact?.full_key || '').slice(0, 12);
-    const marker = markerId ? mcMapMarkerById[markerId] : null;
-    if (marker && leafletMap) {
-      leafletMap.setView(marker.getLatLng(), Math.max(leafletMap.getZoom(), 14));
-      marker.openPopup();
-      highlightMcContact(markerId, true);
-      setTimeout(() => highlightMcContact(markerId, false), 1600);
-    } else if (hopLat != null && hopLon != null) {
-      if (leafletMap) leafletMap.setView([hopLat, hopLon], Math.max(leafletMap.getZoom(), 14));
-      else centerMcOnMap(hopLat, hopLon);
+    let target = _mcHopRowTarget(ev);
+    if (target) {
+      if (target.lat == null || target.lon == null) return;
+    } else {
+      const contact = _mcAltCopyHopContact(entry, copy, hopIdx);
+      const hopLat = contact?.latitude ?? contact?.lat;
+      const hopLon = contact?.longitude ?? contact?.lon;
+      if (hopLat == null || hopLon == null) return;
+      target = {
+        contactId: String(contact?.id || contact?.full_key || ''),
+        lat: Number(hopLat),
+        lon: Number(hopLon),
+      };
     }
+    _mcCenterMapOnHop(target.contactId, target.lat, target.lon);
     const block = ev?.currentTarget?.closest?.('.mc-alt-copy');
     if (block) {
       document.querySelectorAll('.mc-alt-copy.mc-alt-copy-active').forEach(el => {
@@ -17650,7 +17752,16 @@
       const hop = byHash[key];
       if (hop) used.add(key);
       if (hop && !hop.ambiguous) {
-        rows.push({ primary: hop.name || key, detail: hop.name ? key : '', ambiguous: false, unresolved: false });
+        rows.push({
+          primary: hop.name || key,
+          detail: hop.name ? key : '',
+          ambiguous: false,
+          unresolved: false,
+          contactId: hop.contactId || '',
+          contactName: hop.name || key,
+          radioId: entry?.radioId || '',
+          net: 'MC',
+        });
       } else if (hop) {
         rows.push({
           primary: key,
@@ -17669,7 +17780,16 @@
       if (used.has(key)) return;
       rows.push(hop.ambiguous
         ? { primary: key, detail: hop.name ? `possibly ${hop.name}, ambiguous match` : 'ambiguous match', ambiguous: true, unresolved: false }
-        : { primary: hop.name || key, detail: hop.name ? key : '', ambiguous: false, unresolved: false });
+        : {
+          primary: hop.name || key,
+          detail: hop.name ? key : '',
+          ambiguous: false,
+          unresolved: false,
+          contactId: hop.contactId || '',
+          contactName: hop.name || key,
+          radioId: entry?.radioId || '',
+          net: 'MC',
+        });
     });
     return rows;
   }
@@ -17856,33 +17976,45 @@
     return lat != null && lon != null ? [lat, lon] : null;
   }
 
-  function _mcFocusLogHop(entryIdx, hopIdx) {
+  function _mcFocusLogHop(entryIdx, hopIdx, ev) {
     const entry = _mcSenseLogEntries[entryIdx];
     if (!entry) return;
-    const pathResult = _mcFreshPath(entry);
-    const hops = _mcSortedPathHops(pathResult);
-    const hop = hops[hopIdx];
-    if (!hop) return;
-    const point = _mcHopGpsPoint(hop, pathResult, entry.radioId);
-    if (!point) return;
+    const pathResult = _mcShownPathByEntry.get(entry) || _mcFreshPath(entry);
+    let target = _mcHopRowTarget(ev);
+    if (target) {
+      // A clickable row always stamped its position; no position means no jump.
+      if (target.lat == null || target.lon == null) return;
+    } else {
+      const hops = _mcSortedPathHops(pathResult);
+      const hop = hops[hopIdx];
+      if (!hop) return;
+      const point = _mcHopGpsPoint(hop, pathResult, entry.radioId);
+      if (!point) return;
+      target = { contactId: String(hop.contactId || ''), lat: Number(point[0]), lon: Number(point[1]) };
+    }
     _mcLogPinnedIdx = entryIdx;
     if (pathResult) showMcHoverPath(pathResult, true);
-    const markerId = String(hop.contactId || '').slice(0, 12);
-    const marker = markerId ? mcMapMarkerById[markerId] : null;
-    if (marker && leafletMap) {
-      leafletMap.setView(marker.getLatLng(), Math.max(leafletMap.getZoom(), 14));
-      marker.openPopup();
-      highlightMcContact(markerId, true);
-      setTimeout(() => highlightMcContact(markerId, false), 1600);
-    } else if (leafletMap) {
-      leafletMap.setView(point, Math.max(leafletMap.getZoom(), 14));
-    } else {
-      centerMcOnMap(point[0], point[1]);
-    }
+    _mcCenterMapOnHop(target.contactId, target.lat, target.lon);
     renderMcSenseLog();
   }
 
+  // A hop NAME inside a Sense detail table row (S542 round H): a real button
+  // with the existing link style when the row's hop has a known position; plain
+  // text with the "No known position" tooltip otherwise. The clicked row stamps
+  // its own contact + point so the focus never re-resolves to another repeater.
+  function _mcHopNameHtml(hop, name, entryIdx, entry, pathResult, knownPoint = null) {
+    const label = escHtml(name || hop?.hash || '?');
+    const point = knownPoint || (hop && pathResult ? _mcHopGpsPoint(hop, pathResult, entry?.radioId) : null);
+    if (!hop || !point) {
+      return `<span class="mc-hop-nopos" title="No known position">${label}</span>`;
+    }
+    const contactId = String(hop.contactId || '');
+    return `<button class="msg-sender-link mc-hop-link" data-contact-id="${escHtml(contactId)}" data-lat="${escHtml(String(point[0]))}" data-lon="${escHtml(String(point[1]))}" title="Center map on ${escHtml(name || hop.hash || 'hop')}"
+      onclick="event.stopPropagation();_mcFocusLogHop(${entryIdx},-1,event)">${label}</button>`;
+  }
+
   function _mcLogHopListHtml(entry, pathResult, entryIdx) {
+    _mcRememberShownPath(entry, pathResult);
     const resolvedHops = _mcSortedPathHops(pathResult);
     const rawHashes = _mcRawHopHashesForEntry(entry);
     if (!resolvedHops.length && !rawHashes.length) return '';
@@ -17899,8 +18031,10 @@
         point ? `${Number(point[0]).toFixed(5)}, ${Number(point[1]).toFixed(5)}` : 'no GPS',
         Number.isFinite(hop.legKm) ? `leg ${_distanceLabel(hop.legKm)}` : null
       ].filter(Boolean).join(' · ');
-      rows.push(`<button class="mc-hop-focus" ${point ? '' : 'disabled'} title="${point ? 'Center map on this hop/RPTR' : 'This hop has no resolved GPS position'}"
-        onclick="event.stopPropagation();_mcFocusLogHop(${entryIdx},${idx})">
+      const focusAttrs = point
+        ? `data-contact-id="${escHtml(String(hop.contactId || ''))}" data-lat="${escHtml(String(point[0]))}" data-lon="${escHtml(String(point[1]))}" title="Center map on this hop/RPTR" onclick="event.stopPropagation();_mcFocusLogHop(${entryIdx},${idx},event)"`
+        : `disabled title="No known position"`;
+      rows.push(`<button class="mc-hop-focus" ${focusAttrs}>
         <span class="mc-hop-prefix">${escHtml(hop.hash || '?')}</span>
         <span class="mc-hop-focus-main">
           <span class="mc-hop-focus-name">${escHtml(hop.name || hop.hash || '?')}</span>
@@ -17911,7 +18045,7 @@
 
     rawHashes.forEach((hash, rawIdx) => {
       if (resolvedHops.some(h => String(h.hash || '').toLowerCase() === hash)) return;
-      rows.push(`<button class="mc-hop-focus" disabled title="Hop ID is known, but no contact/GPS match is available yet">
+      rows.push(`<button class="mc-hop-focus" disabled title="No known position">
         <span class="mc-hop-prefix">${escHtml(hash)}</span>
         <span class="mc-hop-focus-main">
           <span class="mc-hop-focus-name">Unresolved hop ${rawIdx + 1}</span>
@@ -17928,6 +18062,7 @@
   }
 
   function _mcInlineHopPathHtml(entry, pathResult, entryIdx, fallbackText) {
+    _mcRememberShownPath(entry, pathResult);
     const rawHashes = _mcRawHopHashesForEntry(entry);
     if (!rawHashes.length) return fallbackText ? escHtml(fallbackText) : '-';
     const resolvedHops = _mcSortedPathHops(pathResult);
@@ -17937,20 +18072,21 @@
       const point = _mcHopGpsPoint(hop, pathResult, entry?.radioId);
       const hash = String(hop.hash || '').toLowerCase();
       if (!point) {
-        parts.push(`<span class="mc-hop-prefix" title="No resolved GPS/contact match">${escHtml(hash)}</span>`);
+        parts.push(`<span class="mc-hop-prefix" title="No known position">${escHtml(hash)}</span>`);
         return;
       }
       const name = hop.name && hop.name !== hash ? ` ${escHtml(hop.name)}` : '';
       parts.push(`<button class="mc-hop-focus" style="display:inline-flex;width:auto;padding:2px 6px;margin:0 3px 3px 0"
+        data-contact-id="${escHtml(String(hop.contactId || ''))}" data-lat="${escHtml(String(point[0]))}" data-lon="${escHtml(String(point[1]))}"
         title="Center map on ${escHtml(hop.name || hash)}"
-        onclick="event.stopPropagation();_mcFocusLogHop(${entryIdx},${hopIdx})">
+        onclick="event.stopPropagation();_mcFocusLogHop(${entryIdx},${hopIdx},event)">
         <span class="mc-hop-prefix">${escHtml(hash)}</span><span>${name}</span>
       </button>`);
     });
     // Append unresolved hashes (not matched to any contact with GPS) at the end
     rawHashes.forEach((hash) => {
       if (resolvedHops.some(h => String(h.hash || '').toLowerCase() === hash)) return;
-      parts.push(`<span class="mc-hop-prefix" title="No resolved GPS/contact match">${escHtml(hash)}</span>`);
+      parts.push(`<span class="mc-hop-prefix" title="No known position">${escHtml(hash)}</span>`);
     });
     return parts.join('');
   }
@@ -17981,6 +18117,7 @@
     if (!panel || !title || !body) return;
     panel.dataset.detailKind = 'mc-log';
     const entryIdx = _mcLogPinnedIdx !== null ? _mcLogPinnedIdx : _mcSenseLogEntries.indexOf(entry);
+    _mcRememberShownPath(entry, entry.pathResult);
 
     const td = (label, val) =>
       `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
@@ -18008,7 +18145,8 @@
           const hashChip = `<span class="mc-hop-prefix">${escHtml(hop.hash || node.hash || '?')}</span>`;
           const confLabel = _mcHopConfidenceLabel(hop);
           const conf = confLabel ? ` · ${confLabel}` : '';
-          rows += td(`Hop ${i+1}`, `${hashChip}${escHtml(hop.name || node.hash || '?')}${escHtml(conf)} · received at ${snr}`);
+          const nameHtml = _mcHopNameHtml(hop, hop.name || node.hash || '?', entryIdx, entry, entry.pathResult);
+          rows += td(`Hop ${i+1}`, `${hashChip}${nameHtml}${escHtml(conf)} · received at ${snr}`);
         });
         const finalNode = path[hops];
         if (finalNode?.snr != null) {
@@ -18020,11 +18158,15 @@
           if (i < hops) {
             const resolution = node.hash ? _mcPickPathHopResolution(node.hash, entry.radioId, null, null, null, null, i, hops, { requireGps: false }) : null;
             const contact = resolution?.contact || (node.hash ? findMcContactByKeyPrefix(node.hash, entry.radioId) : null);
-            const label = contact ? escHtml(contact.long_name || contact.id || node.hash) : escHtml(node.hash || '?');
+            const cLat = contact?.latitude ?? contact?.lat;
+            const cLon = contact?.longitude ?? contact?.lon;
+            const knownPoint = cLat != null && cLon != null ? [Number(cLat), Number(cLon)] : null;
+            const hopObj = contact ? { hash: node.hash || '', contactId: contact.id || contact.full_key || null } : null;
+            const labelHtml = _mcHopNameHtml(hopObj, contact ? (contact.long_name || contact.id || node.hash) : (node.hash || '?'), entryIdx, entry, entry.pathResult, knownPoint);
             const snr = node.snr != null ? node.snr.toFixed(1) + ' dB' : '-';
             const confLabel = _mcHopConfidenceLabel(resolution);
             const conf = confLabel ? ` · ${confLabel}` : '';
-            rows += td(`Hop ${i+1}: ${label}`, `received at ${snr}${escHtml(conf)}`);
+            rows += td(`Hop ${i+1}: ${labelHtml}`, `received at ${snr}${escHtml(conf)}`);
           } else {
             if (node.snr != null) {
               const snrLabel = entry.ours ? 'Response back to us' : 'Received by our radio';
@@ -18041,6 +18183,7 @@
       title.textContent = entry.name || '?';
       const contact = findMcContactByKeyPrefix(entry.id || '', entry.radioId);
       const entryPath = _mcFreshPath(entry);
+      _mcRememberShownPath(entry, entryPath);
       const typeLabel = (_MC_TYPE_LABELS || [])[contact?.type ?? entry.typeIdx] || '?';
       let rows = td('Type', escHtml(typeLabel));
       // The path THIS advert came in on (S541), from the copies the radio heard.
@@ -18063,10 +18206,11 @@
         rows += th('Via (as heard)');
         heardHashes.forEach((hashHex, i) => {
           const hop = heardHops.find(h => String(h.hash || '').toLowerCase() === hashHex) || null;
-          const name = hop ? escHtml(hop.name || hashHex) : escHtml(hashHex);
+          const name = hop ? (hop.name || hashHex) : hashHex;
+          const nameHtml = _mcHopNameHtml(hop, name, entryIdx, entry, entryPath);
           const confLabel = hop ? _mcHopConfidenceLabel(hop) : '';
           const conf = confLabel ? ` · ${confLabel}` : '';
-          rows += td(`Hop ${i+1}`, `<span class="mc-hop-prefix">${escHtml(hashHex)}</span>${name}${escHtml(conf)}`);
+          rows += td(`Hop ${i+1}`, `<span class="mc-hop-prefix">${escHtml(hashHex)}</span>${nameHtml}${escHtml(conf)}`);
         });
       }
       // Our stored route TO the node: a separate fact, labelled with its direction.
@@ -18099,6 +18243,7 @@
 
     } else if (entry.kind === 'message') {
       const msgMeta = _mcResolveEntryPath(entry);
+      _mcRememberShownPath(entry, msgMeta.path);
       title.textContent = entry.name || '?';
       const chanLabel = mcKnownChannels[entry.channel] || (entry.channel === 0 ? 'Public channel' : `Channel ${entry.channel}`);
       const hopLabel = _mcMessageHopMeta(entry, msgMeta.path)?.detail || 'Unknown';

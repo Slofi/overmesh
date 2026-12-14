@@ -23,6 +23,7 @@ import os
 from contextlib import ExitStack
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -47,6 +48,12 @@ import mesh_mc  # noqa: E402
 from meshcore import EventType  # noqa: E402
 
 
+# Keep the fixture inside RX_OBS_MAX_AGE_S (24 h): a fixed epoch from the day
+# the test was written made the suite fail a day later, since _rx_obs_timestamp
+# replaces anything older than 24 h with now.
+_RX_RECV_TS = int(time.time()) - 60
+
+
 def _rx(**kw):
     """One RX_LOG_DATA payload as the meshcore parser emits it."""
     rx = {
@@ -57,7 +64,7 @@ def _rx(**kw):
         "path_hash_size": 2,
         "rssi": -97,
         "snr": 6.25,
-        "recv_time": 1797159854,
+        "recv_time": _RX_RECV_TS,
     }
     rx.update(kw)
     return rx
@@ -122,7 +129,7 @@ class RxObsLivePush(unittest.TestCase):
         # IDENTITY, not equality: the browser must receive exactly what the DB gets.
         self.assertIs(msg["row"], queued[0])
         self.assertEqual(msg["row"]["obs_type"], "rx")
-        self.assertEqual(msg["row"]["ts"], 1797159854)
+        self.assertEqual(msg["row"]["ts"], _RX_RECV_TS)
         self.assertIsInstance(msg["row"]["ts"], int)
         self.assertEqual(msg["row"]["path"], "eada7c3f")
         self.assertEqual(msg["row"]["payload_type"], "TEXT_MSG")

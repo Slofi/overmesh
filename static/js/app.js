@@ -6461,15 +6461,16 @@
       L.marker(lPt, {icon: L.divIcon({html: `<div style="font-size:11px;color:${gcKmLabel};white-space:nowrap;font-weight:700;text-shadow:0 0 3px #000,0 0 6px #000,0 0 10px #000;letter-spacing:0.02em">${label}</div>`, iconAnchor: [-2, 8], className: ''}), interactive: false}).addTo(_polarGridLayer);
     });
     const cardinals = {0:'N', 90:'E', 180:'S', 270:'W'};
-    for (let b = 0; b < 360; b += 30) {
-      const isMajor = b % 90 === 0;
-      L.polyline([[cLat, cLon], _offsetByKm(cLat, cLon, 55, b)], {color: isMajor ? gcB : gc, weight: isMajor ? wMajor : wMinor, interactive: false, dashArray: isMajor ? null : '3,6'}).addTo(_polarGridLayer);
-      if (cardinals[b]) {
-        L.marker(_offsetByKm(cLat, cLon, 52, b), {icon: L.divIcon({html: `<div style="font-size:11px;color:${gcLabel};font-weight:700;text-shadow:0 0 4px #000">${cardinals[b]}</div>`, iconAnchor: [6, 8], className: ''}), interactive: false}).addTo(_polarGridLayer);
-      }
-    }
+    [0, 90, 180, 270].forEach(b => {
+      L.polyline([[cLat, cLon], _offsetByKm(cLat, cLon, 55, b)], {color: gcB, weight: wMajor, interactive: false, dashArray: null}).addTo(_polarGridLayer);
+      L.marker(_offsetByKm(cLat, cLon, 52, b), {icon: L.divIcon({html: `<div style="font-size:11px;color:${gcLabel};font-weight:700;text-shadow:0 0 4px #000">${cardinals[b]}</div>`, iconAnchor: [6, 8], className: ''}), interactive: false}).addTo(_polarGridLayer);
+    });
     if (_showIntercardinals) {
       const wIntercard = wMinor + (wMajor - wMinor) * 0.55;
+      for (let b = 0; b < 360; b += 30) {
+        if (b % 90 === 0) continue;
+        L.polyline([[cLat, cLon], _offsetByKm(cLat, cLon, 55, b)], {color: gc, weight: wMinor, interactive: false, dashArray: '3,6'}).addTo(_polarGridLayer);
+      }
       const intercardinals = {45:'NE', 135:'SE', 225:'SW', 315:'NW'};
       [45, 135, 225, 315].forEach(b => {
         L.polyline([[cLat, cLon], _offsetByKm(cLat, cLon, 55, b)], {color: gcB, weight: wIntercard, interactive: false, dashArray: '8,6'}).addTo(_polarGridLayer);

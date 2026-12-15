@@ -812,6 +812,7 @@ def init_mc_msgs_db(db_path):
             rx_snr          REAL,
             rx_copies       TEXT,
             rx_confidence   TEXT,
+            heard_count     INTEGER DEFAULT 0,
             dedupe_key      TEXT UNIQUE
         )''')
         try:
@@ -820,6 +821,10 @@ def init_mc_msgs_db(db_path):
             pass
         try:
             c.execute("ALTER TABLE messages ADD COLUMN rx_confidence TEXT")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            c.execute("ALTER TABLE messages ADD COLUMN heard_count INTEGER DEFAULT 0")
         except sqlite3.OperationalError:
             pass
         c.execute("CREATE INDEX IF NOT EXISTS idx_mc_messages_ts ON messages (ts DESC)")
@@ -1329,8 +1334,8 @@ def save_mc_message(msg):
             INSERT OR IGNORE INTO messages
                 (id, radio_id, radio_name, subtype, channel, from_id, from_name, to_id, to_name,
                  text, ts, sent, status, route_type, path, path_len, path_hash_mode, path_hash_size,
-                 rx_rssi, rx_snr, rx_copies, rx_confidence, dedupe_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 rx_rssi, rx_snr, rx_copies, rx_confidence, heard_count, dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             msg_id,
             radio_id,
@@ -1354,6 +1359,7 @@ def save_mc_message(msg):
             msg.get("rx_snr"),
             json.dumps(msg.get("rx_copies") or [], separators=(",", ":")),
             msg.get("rx_confidence"),
+            int(msg.get("heard_count") or 0),
             dedupe_key,
         ))
         conn.execute('''
@@ -1378,8 +1384,9 @@ def update_mc_message_rx(radio_id, msg):
                    path_hash_size=?,
                    rx_rssi=?,
                    rx_snr=?,
-                   rx_copies=?
-                   ,rx_confidence=?
+                   rx_copies=?,
+                   rx_confidence=?,
+                   heard_count=?
              WHERE id=?
         ''', (
             msg.get("route_type"),
@@ -1391,6 +1398,7 @@ def update_mc_message_rx(radio_id, msg):
             msg.get("rx_snr"),
             json.dumps(msg.get("rx_copies") or [], separators=(",", ":")),
             msg.get("rx_confidence"),
+            int(msg.get("heard_count") or 0),
             msg_id,
         ))
         return cur.rowcount

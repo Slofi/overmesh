@@ -77,6 +77,7 @@ node tests/test_s543_om_c.js
 node tests/test_s543_om_d.js
 node tests/test_s543_om_e.js
 node tests/test_s543_om_f.js
+node tests/test_s543_om_k.js
 node tests/test_s543_om_g.js
 
 # JS lint (no-undef) — the only check that sees client-side ReferenceErrors,

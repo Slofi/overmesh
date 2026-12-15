@@ -14278,6 +14278,8 @@
         snr: data.rx_snr,
         rssi: data.rx_rssi,
       });
+      // A sent row updated in place (heard repeats) already exists under its id.
+      const existingMcRow = !!(data.id && mcMessages.some(m => m.id === data.id));
       const addedMcMessage = _mcMergeMessages([data], { silent: true });
       // Suppress notifications only for true archive replays: duplicate messages that are
       // more than 2 minutes old AND arrived within 30s of reconnect. Fresh messages (<2 min)
@@ -14351,6 +14353,9 @@
             console.warn('MC activity message log failed:', e);
           }
         }
+      } else if (data.sent && existingMcRow) {
+        // A sent row updated in place (e.g. heard repeats): redraw its status.
+        renderMcMessages();
       } else if (!data.sent && !isArchiveReplay) {
         // Message was already in mcMessages (archive race-loaded it silently before SSE arrived).
         // Still need to render so it becomes visible and the tab/unread state updates.
@@ -16017,7 +16022,28 @@
       const sent = m.sent || m.from_id === 'me';
       if (sent) {
         const radioLabel = mcLastStatus[m.radio_id]?.name || m.radio_name || m.radio_id || '';
-        const statusHtml = `<div class="msg-status ${m.status || 'pending'}" data-msgid="${escHtml(m.id || '')}">${m.status === 'delivered' ? '✓' : m.status === 'failed' ? '✗' : '·'}</div>`;
+        // How many DISTINCT repeater paths heard this channel send repeated.
+        // Stored by the server as heard_count; rx_copies is the fallback for
+        // a row written without it. One tick style: delivered (DM) and sent
+        // (channel) both render ✓; sent with repeats renders "✓ heard N×".
+        const rawHeard = Number(m.heard_count);
+        let heard = (Number.isFinite(rawHeard) && rawHeard > 0) ? Math.floor(rawHeard) : 0;
+        if (!heard && Array.isArray(m.rx_copies) && m.rx_copies.length) {
+          const seenHeardPaths = new Set();
+          m.rx_copies.forEach(c => seenHeardPaths.add([
+            String(c?.path || '').toLowerCase(),
+            String(c?.path_len),
+            String(c?.path_hash_size),
+          ].join('|')));
+          heard = seenHeardPaths.size;
+        }
+        const statusSymbol = m.status === 'delivered' ? '✓'
+          : m.status === 'sent' ? (heard >= 1 ? `✓ heard ${heard}×` : '✓')
+          : m.status === 'failed' ? '✗' : '·';
+        const statusTitle = m.status === 'sent'
+          ? (heard >= 1 ? `Sent by the radio; heard repeated ${heard} times` : 'Sent by the radio')
+          : '';
+        const statusHtml = `<div class="msg-status ${m.status || 'pending'}" data-msgid="${escHtml(m.id || '')}"${statusTitle ? ` title="${escHtml(statusTitle)}"` : ''}>${escHtml(statusSymbol)}</div>`;
         const shareHtml = _omLogShareDisplay(m.text);
         return `<div class="chat-msg sent" ${rowMeta}>
           <div class="msg-meta">${escHtml(radioLabel)} · Me · ${ts}${logBtn}</div>
@@ -19802,8 +19828,15 @@
       const data = await r.json().catch(() => ({}));
       if (!r.ok || data.error) throw new Error(data.error || r.status);
       const localMsg = mcMessages.find(x => x.id === msgId);
-      if (localMsg && data.message) Object.assign(localMsg, data.message, { status: 'delivered' });
-      else _setMcMsgStatus(msgId, 'delivered');
+      // The server's status is the truth: DMs are "delivered" (ACK), channel
+      // sends are "sent" (the radio confirmed the send; no receipt exists).
+      const okStatus = kind === 'dm' ? 'delivered' : 'sent';
+      if (localMsg && data.message) {
+        Object.assign(localMsg, data.message);
+        if (!localMsg.status) localMsg.status = okStatus;
+      } else {
+        _setMcMsgStatus(msgId, okStatus);
+      }
       _saveMcMessages();
       renderMcMessages();
       if (kind === 'channel') {

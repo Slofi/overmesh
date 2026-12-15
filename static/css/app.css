@@ -1687,6 +1687,7 @@
     .msg-status { font-size: 11px; margin-top: 2px; }
     .msg-status.pending   { color: var(--muted); }
     .msg-status.delivered { color: var(--accent); }
+    .msg-status.sent      { color: var(--accent); }
     .msg-status.failed    { color: var(--red); }
     @keyframes pulse-dot-green {
       0%, 100% { box-shadow: 0 0 5px 2px rgba(74, 222, 128, 0.55), inset 0 0 0 1px rgba(255,255,255,0.06); }

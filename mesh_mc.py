@@ -12,6 +12,7 @@ import concurrent.futures
 import datetime
 import functools
 import hashlib
+import hmac
 import inspect
 import json
 import logging
@@ -27,6 +28,7 @@ except ImportError:
 import threading
 import time
 
+from Crypto.Cipher import AES
 from meshcore import MeshCore, EventType
 from meshcore.ble_cx import BLEConnection
 from meshcore.packets import AdvType, AnonReqType, BinaryReqType
@@ -1467,11 +1469,23 @@ _mc_channel_hashes: dict[str, dict[int, str]] = {}
 # Same index -> the channel NAME, for the heard-log DETAIL ("#slovenija: text").
 # Filled by the same verified channel read that primes the hash cache.
 _mc_channel_names: dict[str, dict[int, str]] = {}
+# Same index -> the 16-byte channel secret, from the same CHANNEL_INFO read.
+# Needed to decrypt a GRP_TXT RX_LOG_DATA packet and prove it is the repeat of
+# one of OUR sent channel messages (see _mc_handle_heard_repeat).
+_mc_channel_secrets: dict[str, dict[int, bytes]] = {}
 # Overall budget for the one-time post-connect channel read that primes the hash
 # cache. The connect coroutine is itself awaited under a 120 s timeout
 # (connect_mc_node), and a radio that times out on a slot read would otherwise
 # stack 5 s per slot; this keeps the prime well inside the connect ceiling.
 MC_CHANNEL_HASH_PRIME_BUDGET_S = 20.0
+# A channel send's heard-repeat window: only RX_LOG_DATA heard this soon after
+# our own send can be counted as its repeat.
+MC_HEARD_REPEAT_WINDOW_S = 60.0
+# recv_time from the library is int(time.time()); sent_at is float. This tiny
+# grace keeps second-rounding from dropping a repeat heard right after the send.
+MC_HEARD_REPEAT_GRACE_S = 2.0
+# radio id -> list of successfully sent channel rows still inside the window.
+_mc_sent_channel_watches: dict[str, list[dict]] = {}
 _mc_recent_messages: dict[str, list[dict]] = {}  # radio id -> recent inbound mc_message dicts
 _mc_drain_active: set[str] = set()
 _mc_drain_pending: set[str] = set()   # fired MESSAGES_WAITING while drain was active — re-drain on finish
@@ -2580,19 +2594,76 @@ def _remember_mc_channel_hashes(config_id, channels):
         return
     cache = _mc_channel_hashes.setdefault(config_id, {})
     names = _mc_channel_names.setdefault(config_id, {})
+    secrets = _mc_channel_secrets.setdefault(config_id, {})
     for ch in channels or []:
         try:
             idx = int(ch.get("channel_idx"))
         except (TypeError, ValueError, AttributeError):
             continue
+        secret = ch.get("channel_secret")
+        if isinstance(secret, str):
+            try:
+                secret = bytes.fromhex(secret)
+            except ValueError:
+                secret = None
+        if isinstance(secret, (bytes, bytearray)) and len(secret) == 16:
+            secrets[idx] = bytes(secret)
         value = str(ch.get("channel_hash") or "").lower()
         if len(value) != 2:
-            value = _mc_channel_hash_from_secret(ch.get("channel_secret"))
+            value = _mc_channel_hash_from_secret(secret)
         if value:
             cache[idx] = value
         channel_name = str(ch.get("channel_name") or "").strip()
         if channel_name:
             names[idx] = channel_name
+
+
+def _forget_mc_channel(config_id, channel_idx):
+    """Drop one channel's cached hash/name/secret after it was cleared."""
+    try:
+        idx = int(channel_idx)
+    except (TypeError, ValueError):
+        return
+    for cache in (_mc_channel_hashes, _mc_channel_names, _mc_channel_secrets):
+        per = cache.get(config_id)
+        if per is not None:
+            per.pop(idx, None)
+
+
+def _mc_channel_secret_for(config_id, channel_idx):
+    """The 16-byte channel secret from the last verified channel read, or None."""
+    if config_id is None or channel_idx is None:
+        return None
+    try:
+        idx = int(channel_idx)
+    except (TypeError, ValueError):
+        return None
+    secret = _mc_channel_secrets.get(config_id, {}).get(idx)
+    return bytes(secret) if isinstance(secret, (bytes, bytearray)) and len(secret) == 16 else None
+
+
+def _mc_self_node_name(config_id):
+    """The radio's own node name from SELF_INFO — what its firmware puts before
+    every channel message on air as \"Name: text\"."""
+    if not config_id:
+        return ""
+    with mc_connections_lock:
+        info = (mc_connections.get(config_id, {}) or {}).get("node_info") or {}
+        name = info.get("name")
+    return str(name or "")
+
+
+def _mc_channel_wire_text(sender_name, text):
+    """The exact plaintext body MeshCore firmware builds for a channel send.
+
+    BaseChatMesh::sendGroupMessage prefixes the node's own name and ': ' before
+    the user text (MeshCore companion firmware); incoming channel messages show
+    the same \"Name: text\" form. Empty name = not provable, so no wire text.
+    """
+    name = str(sender_name or "")
+    if not name:
+        return ""
+    return f"{name}: {text or ''}"
 
 
 def _mc_channel_hash_for(config_id, channel_idx):
@@ -2837,6 +2908,216 @@ def _enrich_recent_message_from_rx(config_id, rx, name):
         "[MC:%s] Enriched message %s with %d RX copies; primary path_len=%s rssi=%s",
         name, msg.get("id"), len(msg.get("rx_copies") or []), msg.get("path_len"), msg.get("rx_rssi")
     )
+
+
+def _mc_grp_txt_plaintext(rx, secret):
+    """Authenticate + decrypt one RX_LOG_DATA GRP_TXT payload with a channel secret.
+
+    The channel packet layout is the one the library's parser reads for known
+    channels: chan_hash(1) + MAC(2) + AES-ECB(secret, timestamp(4 LE) + flags(1)
+    + "Name: text" zero-padded to 16 bytes). The MAC is HMAC-SHA256(secret,
+    ciphertext)[:2]. It is checked BEFORE decrypting; any missing or malformed
+    field returns None (never a guess). Returns timestamp/flags/text or None.
+    """
+    if not rx or not isinstance(secret, (bytes, bytearray)) or len(secret) != 16:
+        return None
+    if str(rx.get("payload_typename") or "").upper() != "GRP_TXT":
+        return None
+    try:
+        ciphertext = bytes.fromhex(str(rx.get("crypted") or ""))
+    except (TypeError, ValueError):
+        return None
+    if not ciphertext or len(ciphertext) % 16 != 0:
+        return None
+    mac_hex = str(rx.get("cipher_mac") or "").lower()
+    if len(mac_hex) != 4:
+        return None
+    expected_mac = hmac.new(bytes(secret), ciphertext, hashlib.sha256).digest()[:2].hex()
+    if not hmac.compare_digest(mac_hex, expected_mac):
+        return None
+    try:
+        plain = AES.new(bytes(secret), AES.MODE_ECB).decrypt(ciphertext)
+    except Exception:
+        return None
+    if len(plain) < 5:
+        return None
+    timestamp = int.from_bytes(plain[0:4], "little", signed=False)
+    flags = plain[4]
+    try:
+        text = plain[5:].rstrip(b"\x00").decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return {
+        "timestamp": timestamp,
+        "txt_type": flags >> 2,
+        "attempt": flags & 0x03,
+        "text": text,
+    }
+
+
+def _mc_repeat_path_key(copy):
+    """Identity of a repeat copy: the path it arrived through (a repeater heard
+    twice is one repeat, even if its signal readings differ)."""
+    copy = copy or {}
+    return (
+        str(copy.get("path") or "").lower(),
+        str(copy.get("path_len")),
+        str(copy.get("path_hash_size")),
+    )
+
+
+def _mc_dedup_repeat_copies(copies):
+    out = []
+    seen = set()
+    for copy in copies or []:
+        if not copy:
+            continue
+        key = _mc_repeat_path_key(copy)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(copy)
+    return out
+
+
+def _mc_prune_sent_channel_watches(config_id, now=None):
+    now = time.time() if now is None else float(now)
+    watches = _mc_sent_channel_watches.get(config_id)
+    if not watches:
+        return
+    cutoff = now - MC_HEARD_REPEAT_WINDOW_S
+    watches[:] = [w for w in watches if float(w.get("sent_at") or 0) >= cutoff]
+    if not watches:
+        _mc_sent_channel_watches.pop(config_id, None)
+
+
+def _mc_register_sent_channel_watch(config_id, msg, sender_name=None, secret=None, now=None):
+    """Remember one successfully sent channel row for heard-repeat matching.
+
+    Only a row whose on-air plaintext can be rebuilt exactly is watched: the
+    radio's own SELF_INFO name, the channel's 16-byte secret (from a verified
+    CHANNEL_INFO read) and the exact timestamp passed to the library send.
+    Anything missing returns None — a repeat is never guessed.
+    """
+    if not config_id or not msg or not msg.get("id"):
+        return None
+    try:
+        chan = int(msg.get("channel"))
+        ts = int(msg.get("ts"))
+    except (TypeError, ValueError):
+        return None
+    if secret is None:
+        secret = _mc_channel_secret_for(config_id, chan)
+    if isinstance(secret, str):
+        try:
+            secret = bytes.fromhex(secret)
+        except ValueError:
+            secret = None
+    if not isinstance(secret, (bytes, bytearray)) or len(secret) != 16:
+        return None
+    name = _mc_self_node_name(config_id) if sender_name is None else sender_name
+    wire_text = _mc_channel_wire_text(name, msg.get("text") or "")
+    if not wire_text:
+        return None
+    now = time.time() if now is None else float(now)
+    _mc_prune_sent_channel_watches(config_id, now)
+    rec = {
+        "id": msg["id"],
+        "channel": chan,
+        "channel_hash": _mc_channel_hash_from_secret(bytes(secret)),
+        "secret": bytes(secret),
+        "sender_name": name,
+        "wire_text": wire_text,
+        "ts": ts,
+        "sent_at": now,
+        "msg": dict(msg),
+    }
+    _mc_sent_channel_watches.setdefault(config_id, []).append(rec)
+    return rec
+
+
+def _mc_rx_matches_sent_channel(rec, rx, now=None):
+    """True only when `rx` is provably the repeat of the watched channel send.
+
+    Proof: payload is GRP_TXT, the packet's channel hash equals our channel's,
+    it arrived inside the post-send window, its MAC authenticates with OUR
+    channel secret, and the decrypted bytes are exactly our on-air timestamp
+    plus "<our node name>: <text>". A foreign packet on the same channel fails
+    at least the MAC/plaintext comparison.
+    """
+    if not rec or not rx:
+        return False
+    if str(rx.get("payload_typename") or "").upper() != "GRP_TXT":
+        return False
+    rx_hash = str(rx.get("chan_hash") or "").lower()
+    if not rx_hash or rx_hash != str(rec.get("channel_hash") or "").lower():
+        return False
+    rx_time = rx.get("stored_at")
+    if rx_time is None:
+        rx_time = rx.get("recv_time")
+    if rx_time is None:
+        rx_time = time.time() if now is None else now
+    try:
+        rx_time = float(rx_time)
+    except (TypeError, ValueError):
+        return False
+    sent_at = float(rec.get("sent_at") or 0)
+    if rx_time < sent_at - MC_HEARD_REPEAT_GRACE_S:
+        return False
+    if rx_time > sent_at + MC_HEARD_REPEAT_WINDOW_S:
+        return False
+    plain = _mc_grp_txt_plaintext(rx, rec.get("secret"))
+    if not plain:
+        return False
+    if plain.get("timestamp") != int(rec.get("ts") or 0):
+        return False
+    return plain.get("text") == rec.get("wire_text")
+
+
+def _mc_handle_heard_repeat(config_id, rx, now=None, name=None):
+    """Attribute one RX_LOG_DATA GRP_TXT to OUR sent channel row, when proven.
+
+    Distinct repeat paths are counted once; the updated row (heard_count +
+    rx_copies + primary path fields) is written back under the SAME row id and
+    pushed over SSE. Returns the updated row dict when it changed, else None.
+    """
+    now = time.time() if now is None else float(now)
+    _mc_prune_sent_channel_watches(config_id, now)
+    watches = list(_mc_sent_channel_watches.get(config_id) or [])
+    if not watches or not rx:
+        return None
+    updated = None
+    for rec in watches:
+        if not _mc_rx_matches_sent_channel(rec, rx, now=now):
+            continue
+        msg = rec.get("msg") or {}
+        copy = _rx_copy_from_entry(msg, rx)
+        if not copy:
+            continue
+        if not rx.get("path") and rx.get("path_len") is not None:
+            # A direct copy has no path bytes; keep the RX's own hop count
+            # instead of inheriting a previous copy's path_len from msg.
+            copy["path"] = None
+            copy["path_len"] = rx.get("path_len")
+        copy["confidence"] = "high"
+        copies = list(msg.get("rx_copies") or [])
+        key = _mc_repeat_path_key(copy)
+        if any(_mc_repeat_path_key(c) == key for c in copies):
+            continue  # the same repeater/path heard again: still one repeat
+        copies.append(copy)
+        copies = _mc_dedup_repeat_copies(copies)
+        _apply_rx_copies_to_message(msg, copies)
+        msg["heard_count"] = len(_mc_dedup_repeat_copies(msg.get("rx_copies") or []))
+        rec["msg"] = msg
+        update_mc_message_rx(config_id, msg)
+        push_to_sse(msg)
+        updated = msg
+        log.info(
+            "[MC:%s] Heard repeat %d of sent channel message %s (path_len=%s rssi=%s)",
+            name or config_id, msg["heard_count"], msg.get("id"),
+            msg.get("path_len"), msg.get("rx_rssi"),
+        )
+    return updated
 
 
 def _merge_mc_contact_records(old_contact, new_contact):
@@ -4090,6 +4371,9 @@ def _subscribe_mc_events(mc, config_id, name):
         try:
             p = event.payload or {}
             _remember_rx_log(config_id, p)
+            # Count a heard repeat of one of OUR sent channel messages (proven
+            # by channel secret + MAC + exact timestamp/name/text; same row id).
+            _mc_handle_heard_repeat(config_id, p, name=name)
             # Heard-log: one row for EVERY raw packet, decoded or not. Formatting
             # + queueing only; no disk I/O on the asyncio thread (see lora_log).
             lora_log.log_mc_rx(name, p)
@@ -4357,9 +4641,13 @@ async def _set_path_hash_mode_async(config_id, preferred_mode):
     return result
 
 
-async def _send_chan_msg_async(config_id, chan_idx, text):
+async def _send_chan_msg_async(config_id, chan_idx, text, timestamp=None):
     mc, _ = _get_mc(config_id)
-    return await mc.commands.send_chan_msg(chan_idx, text)
+    if timestamp is None:
+        return await mc.commands.send_chan_msg(chan_idx, text)
+    # Pin the on-air timestamp to the row's own ts so a heard repeat can be
+    # matched exactly (the library otherwise picks int(time.time()) itself).
+    return await mc.commands.send_chan_msg(chan_idx, text, timestamp=timestamp)
 
 
 async def _send_dm_async(config_id, pubkey_prefix, text):
@@ -5018,14 +5306,28 @@ def send_chan_msg(config_id, chan_idx, text, timeout=10):
     _ensure_mc_tx_allowed("MC channel message")
     chunks = _mc_split_text_by_bytes(text, _mc_channel_msg_limit(config_id))
     result = None
+    sent_timestamp = None
     # Scope lock spans assert + all chunks: the device has ONE scope slot, so a
     # concurrent send on another channel must not swap it mid-message.
     with _mc_scope_lock(config_id):
         _assert_mc_scope_locked(config_id, chan_idx=chan_idx, timeout=timeout)
         for idx, chunk in enumerate(chunks):
-            result = run_mc(_send_chan_msg_async(config_id, chan_idx, chunk), timeout=timeout)
+            chunk_ts = int(time.time())
+            result = run_mc(
+                _send_chan_msg_async(config_id, chan_idx, chunk, timestamp=chunk_ts),
+                timeout=timeout,
+            )
+            if sent_timestamp is None:
+                sent_timestamp = chunk_ts
             if len(chunks) > 1 and idx < len(chunks) - 1:
                 time.sleep(MC_SPLIT_SEND_DELAY_SEC)
+    if result is not None and sent_timestamp is not None:
+        # Expose the exact timestamp that went into the command on the returned
+        # Event, so routes.mc stores the same second the packet carries.
+        try:
+            result.sent_timestamp = sent_timestamp
+        except Exception:
+            pass
     return result
 
 
@@ -5393,6 +5695,20 @@ async def _set_channel_async(config_id, idx, name, key_hex=None):
     r = await mc.commands.set_channel(int(idx), name, secret)
     if r.type == EventType.ERROR:
         raise RuntimeError(f"Device rejected channel set: {getattr(r, 'payload', r)}")
+    # Keep the hash/secret cache in step with the device. Mirror the library's
+    # own key rule: a '#' name or no explicit key derives SHA256(name)[:16].
+    if name:
+        if name.startswith("#") or secret is None:
+            effective_secret = hashlib.sha256(name.encode("utf-8")).digest()[:16]
+        else:
+            effective_secret = secret
+        _remember_mc_channel_hashes(config_id, [{
+            "channel_idx": int(idx),
+            "channel_name": name,
+            "channel_secret": effective_secret,
+        }])
+    else:
+        _forget_mc_channel(config_id, idx)
     return r
 
 

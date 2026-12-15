@@ -20,6 +20,7 @@ from flask import Blueprint, jsonify, request
 from config import CONFIG, CONFIG_LOCK, save_config
 from helpers import _as_bool, push_to_sse
 from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
+                     _mc_register_sent_channel_watch,
                      send_chan_msg, send_dm, send_advert, refresh_contacts,
                      refresh_contacts_authoritative,
                      get_device_info, set_radio_params, set_tx_power,
@@ -1033,37 +1034,73 @@ def api_mc_send_chan(radio_id):
     if byte_len > max_bytes:
         return jsonify({"error": f"Message too long ({byte_len} bytes, max {max_bytes})"}), 400
 
+    ts = int(time.time())
+
+    def _store_and_push(status):
+        msg = {
+            "type": "mc_message",
+            "radio_id": radio_id,
+            "radio_name": next((n.get("name") for n in CONFIG.get("mc_nodes", []) if n.get("id") == radio_id), radio_id),
+            "network": "mc",
+            "subtype": "channel",
+            "channel": chan,
+            "from_id": "me",
+            "from_name": "Me",
+            "text": text,
+            "ts": ts,
+            "sent": True,
+            # MeshCore channel sends have no receipt: "sent" means the radio
+            # confirmed the channel send (CMD_SEND_CHANNEL_TXT_MSG -> OK);
+            # repeats heard afterwards are counted on this same row id.
+            "status": status,
+            "heard_count": 0,
+            "rx_copies": [],
+        }
+        msg["id"] = _resolve_sent_msg_id(msg, data)
+        save_mc_message(msg)
+        push_to_sse(msg)  # broadcast to OM's own UI so a send from any client (incl. OPS-TOC) shows live
+        return msg
+
+    def _failed_send(status_code, error_text):
+        _store_and_push("failed")
+        return jsonify({"error": error_text}), status_code
+
     try:
         result = send_chan_msg(radio_id, chan, text)
     except RuntimeError as e:
-        return jsonify({"error": str(e)}), 503
+        return _failed_send(503, str(e))
     except Exception as e:
         log.warning(f"[MC] send_chan failed: {e}")
-        return jsonify({"error": str(e)}), 500
+        return _failed_send(500, str(e))
     result_type = getattr(getattr(result, "type", None), "name", None)
     if result_type == "ERROR":
-        return jsonify({"error": f"Device rejected channel message: {getattr(result, 'payload', {})}"}), 502
-    msg = {
-        "type": "mc_message",
-        "radio_id": radio_id,
-        "radio_name": next((n.get("name") for n in CONFIG.get("mc_nodes", []) if n.get("id") == radio_id), radio_id),
-        "network": "mc",
-        "subtype": "channel",
-        "channel": chan,
-        "from_id": "me",
-        "from_name": "Me",
-        "text": text,
-        "ts": int(time.time()),
-        "sent": True,
-        # MeshCore channel sends return OK when the device accepts the message.
-        # Unlike DMs, this is not a TX confirmation.
-        "status": "queued",
-    }
-    msg["id"] = _resolve_sent_msg_id(msg, data)
-    save_mc_message(msg)
-    push_to_sse(msg)  # broadcast to OM's own UI so a send from any client (incl. OPS-TOC) shows live
+        return _failed_send(
+            502, f"Device rejected channel message: {getattr(result, 'payload', {})}"
+        )
+    # meshcore 2.3.9.1's send_chan_msg waits for [OK, ERROR] (commands/
+    # messaging.py:198); MSG_SENT is the DM/command confirmation. Both mean
+    # the radio accepted the transmission for sending.
+    if result_type not in ("OK", "MSG_SENT"):
+        return _failed_send(
+            502, f"Device did not confirm channel message: {getattr(result, 'payload', {})}"
+        )
+    # The mesh_mc wrapper pinned the exact on-air timestamp and exposes it on
+    # the returned Event; store that same second so repeat matching is exact.
+    sent_ts = getattr(result, "sent_timestamp", None)
+    if sent_ts is not None:
+        try:
+            ts = int(sent_ts)
+        except (TypeError, ValueError):
+            pass
+    msg = _store_and_push("sent")
+    # Remember this row for the heard-repeat window (needs the channel secret
+    # and our radio's own name; never fatal to the send itself).
+    try:
+        _mc_register_sent_channel_watch(radio_id, msg)
+    except Exception as e:
+        log.warning(f"[MC] could not watch sent channel message for repeats: {e}")
 
-    return jsonify({"ok": True, "queued": True, "tx_event": result_type, "message": msg})
+    return jsonify({"ok": True, "sent": True, "tx_event": result_type, "message": msg})
 
 
 @bp.route("/api/mc/<radio_id>/send_dm", methods=["POST"])

@@ -1,5 +1,31 @@
 # OverMesh Release Notes
 
+## 2026.12.15.1
+
+### Security
+
+- **Names from the mesh are shown as text in OverMesh's questions and messages.** A node or channel name that contained web code could run it in your browser when you deleted that node. Names now always appear exactly as written.
+
+### Changed
+
+- **One kind of question for changes.** Anything that deletes or clears asks first, in red, with its own word on the button ("Delete channel", "Clear activity log", "Reboot node"). About a dozen actions that deleted on one click now ask. Questions that do not delete (such as Update) are no longer red. Closing a DM tab simply closes it.
+- **Only risky switches ask.** Silent Running, login, turning a radio on or off, radio settings that change the RF, and the remote manager's commands ask before they act. Everyday preferences switch at once. Login can only be turned on once a password is set.
+- **One way to close things.** Every window, menu and panel closes with its X, with Esc (the top one only) or by clicking outside. Closing an editor with unsaved changes asks "Discard changes?".
+- **One message per action.** A save shows one short status line instead of several messages at once. Bot settings save as you change them.
+- **Easier on a phone.** On touch screens, buttons and row actions are bigger and always visible. The desktop looks the same.
+- **Keyboard.** Tabs and buttons can be reached with Tab and pressed with Enter or Space. Enter in a dialog only submits where it did before.
+- **Send follows your accent colour**, with black or white text, whichever reads better.
+- **Polar grid:** only N, E, S and W by default. The extra-lines switch adds the 30° lines and NE, SE, SW, NW.
+- **Bot replies:** no more SNR and RSSI, which only describe the last hop. Ping shows the hop count; ack and test show the hops, the path byte size and the sender's region.
+
+### Added
+
+- **Click a hop to find it.** In the Sense paths and alternate paths, clicking a repeater's name jumps to it on the map. In Chat, clicking a hop opens the same menu as clicking a node's name.
+
+### Fixed
+
+- **MT chat channels show up right away** when you switch to MT. Before, they only appeared after pressing Refresh.
+
 ## 2026.12.13.13
 
 ### Changed

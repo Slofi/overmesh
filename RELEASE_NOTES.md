@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.15.4
+
+### Changed
+
+- **Your own MC node shows by its name** in Nodes, History and its contact card, the same way the Meshtastic radio's own node does. The map popups still mark both with YOU.
+
 ## 2026.12.15.3
 
 ### Added

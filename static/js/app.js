@@ -3909,11 +3909,20 @@
     if (mcBtn) mcBtn.style.display = historyShowMc ? '' : 'none';
   }
 
+  // Visibility pills (Nodes, History, Map) are "MT | MC" like Sense, but each toggles
+  // on its own (both may be on, or both off), so aria-pressed mirrors .active.
+  function _setVisPill(id, on) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('active', on);
+    if (el.setAttribute) el.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
   function toggleHistoryNet(net) {
     if (net === 'mt') historyShowMt = !historyShowMt;
     else historyShowMc = !historyShowMc;
-    document.getElementById('hist-mt-pill')?.classList.toggle('active', historyShowMt);
-    document.getElementById('hist-mc-pill')?.classList.toggle('active', historyShowMc);
+    _setVisPill('hist-mt-pill', historyShowMt);
+    _setVisPill('hist-mc-pill', historyShowMc);
     _syncHistoryIgnoredBtns();
     filterHistory();
   }
@@ -4027,14 +4036,14 @@
     if (type === 'mt') {
       mapShowMt = !mapShowMt;
       localStorage.setItem('mapShowMt', mapShowMt ? '1' : '0');
-      document.getElementById('nodes-mt-pill')?.classList.toggle('active', mapShowMt);
-      document.getElementById('map-mt-pill')?.classList.toggle('active', mapShowMt);
+      _setVisPill('nodes-mt-pill', mapShowMt);
+      _setVisPill('map-mt-pill', mapShowMt);
       updateMapMarkers(allNodes);
     } else {
       mapShowMc = !mapShowMc;
       localStorage.setItem('mapShowMc', mapShowMc ? '1' : '0');
-      document.getElementById('nodes-mc-pill')?.classList.toggle('active', mapShowMc);
-      document.getElementById('map-mc-pill')?.classList.toggle('active', mapShowMc);
+      _setVisPill('nodes-mc-pill', mapShowMc);
+      _setVisPill('map-mc-pill', mapShowMc);
       renderMcMapMarkers();
       _updateScanBtnVisibility();
     }
@@ -4075,14 +4084,14 @@
   }
 
   function initNodesFilterPills() {
-    document.getElementById('nodes-mt-pill')?.classList.toggle('active', mapShowMt);
-    document.getElementById('nodes-mc-pill')?.classList.toggle('active', mapShowMc);
+    _setVisPill('nodes-mt-pill', mapShowMt);
+    _setVisPill('nodes-mc-pill', mapShowMc);
     initMqttFilterPill();
   }
 
   function initMapFilterPills() {
-    document.getElementById('map-mt-pill')?.classList.toggle('active', mapShowMt);
-    document.getElementById('map-mc-pill')?.classList.toggle('active', mapShowMc);
+    _setVisPill('map-mt-pill', mapShowMt);
+    _setVisPill('map-mc-pill', mapShowMc);
   }
 
   function _updateMapLegend() {
@@ -4101,14 +4110,14 @@
     if (net === 'mt') {
       mapShowMt = !mapShowMt;
       localStorage.setItem('mapShowMt', mapShowMt ? '1' : '0');
-      document.getElementById('map-mt-pill')?.classList.toggle('active', mapShowMt);
-      document.getElementById('nodes-mt-pill')?.classList.toggle('active', mapShowMt);
+      _setVisPill('map-mt-pill', mapShowMt);
+      _setVisPill('nodes-mt-pill', mapShowMt);
       updateMapMarkers(allNodes);
     } else {
       mapShowMc = !mapShowMc;
       localStorage.setItem('mapShowMc', mapShowMc ? '1' : '0');
-      document.getElementById('map-mc-pill')?.classList.toggle('active', mapShowMc);
-      document.getElementById('nodes-mc-pill')?.classList.toggle('active', mapShowMc);
+      _setVisPill('map-mc-pill', mapShowMc);
+      _setVisPill('nodes-mc-pill', mapShowMc);
       renderMcMapMarkers();
       _updateScanBtnVisibility();
     }
@@ -23859,10 +23868,10 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       const savedMc = localStorage.getItem('mapShowMc') !== '0';
       mapShowMt = savedMt;
       mapShowMc = savedMc;
-      document.getElementById('map-mt-pill')?.classList.toggle('active', mapShowMt);
-      document.getElementById('nodes-mt-pill')?.classList.toggle('active', mapShowMt);
-      document.getElementById('map-mc-pill')?.classList.toggle('active', mapShowMc);
-      document.getElementById('nodes-mc-pill')?.classList.toggle('active', mapShowMc);
+      _setVisPill('map-mt-pill', mapShowMt);
+      _setVisPill('nodes-mt-pill', mapShowMt);
+      _setVisPill('map-mc-pill', mapShowMc);
+      _setVisPill('nodes-mc-pill', mapShowMc);
       _updateMapLegend();
       updateMapMarkers(allNodes);
       renderMcMapMarkers();

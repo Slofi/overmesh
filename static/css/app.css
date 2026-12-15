@@ -2512,10 +2512,6 @@
     /* Network pills carry the network colour: MT green, MC sky (R2, I44). */
     .btn-net-mt.active { color: var(--green); background: rgba(63,185,80,0.16); border-color: var(--green); }
     .btn-net-mc.active { color: var(--mc-color); background: var(--mc-dim); border-color: var(--mc-color); }
-    /* Visibility pills are a different kind: eye icon + Show label, neutral (never a network colour). */
-    .btn.vis-pill { background: var(--bg3); border-color: var(--border); color: var(--muted); }
-    .btn.vis-pill.active { background: var(--bg3); border-color: var(--muted); color: var(--text); }
-    .btn.vis-pill .vis-eye { margin-right: 3px; opacity: 0.85; }
     /* One primary button style for the one commit action per surface (R8, I43). */
     .btn-primary, .btn.btn-primary, .cpicker-hbtn.primary, .modal-primary, #confirm-ok {
       background: var(--accent-dim);

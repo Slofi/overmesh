@@ -11,13 +11,15 @@
 //    Enter submits a dialog ONLY from an input opted in with data-enter-submit
 //    (named button target), never from search/secondary fields or a textarea;
 //  - one look per state: one active/selected treatment for tabs/pills/toolbar
-//    buttons; visibility pills (eye + Show MT/MC) visibly different from
-//    network pills (network colour); one primary button style; one verb map
-//    used by THE dialog callers; one icon per action (refresh/edit/delete/close)
-//    and aria-label on every icon-only control;
+//    buttons; visibility pills (Nodes/History/Map) are "MT | MC" with the
+//    network-pill classes like Sense (no eye, no "Show"), aria-pressed follows
+//    the state and each toggles on its own (both on/off possible); one primary
+//    button style; one verb map used by THE dialog callers; one icon per action
+//    (refresh/edit/delete/close) and aria-label on every icon-only control;
 //  - ARMED: a hover-only action without its coarse rule FAILS; a clickable div
 //    without role FAILS; a < 44 px coarse target FAILS; a second focus outline
-//    FAILS; dialog callers bypassing the verb map FAIL.
+//    FAILS; dialog callers bypassing the verb map FAIL; eye/"Show MT" back on a
+//    visibility pill FAILS; exclusive visibility pills FAIL.
 const fs = require('fs');
 const path = require('path');
 const REPO = path.join(__dirname, '..');
@@ -574,32 +576,163 @@ assert(activeRule, 'one shared active-state rule for .tab.active and .btn.active
   assert(/var\(--accent-dim\)/.test(d.background || '') && /var\(--accent\)/.test(d['border-color'] || '') && /var\(--accent\)/.test(d.color || ''),
     'shared active treatment must be accent-dim background + accent border/text');
 }
-// Visibility pills vs network pills are visibly different kinds.
-{
-  const visIds = ['nodes-mt-pill', 'nodes-mc-pill', 'hist-mt-pill', 'hist-mc-pill', 'map-mt-pill', 'map-mc-pill'];
-  for (const id of visIds) {
-    const m = new RegExp(`<button\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)</button>`).exec(tpl);
-    assert(m, `visibility pill #${id} must be a button`);
-    assert(/vis-pill/.test(m[0]), `#${id} must carry the vis-pill class`);
-    assert(!/btn-net-(mt|mc)/.test(m[0]), `#${id} must not carry a network colour class`);
-    assert(/vis-eye/.test(m[0]) || /Show (MT|MC)/.test(m[1]), `#${id} must show an eye icon or Show MT/MC label`);
+// Visibility pills (Nodes, History, Map) are "MT | MC" like Sense: network-pill
+// classes, no eye, no "Show"; each toggles on its own (both on or both off
+// possible) and aria-pressed follows the state.
+const VIS_PILLS = [
+  ['nodes-mt-pill', 'MT', 'mt'], ['nodes-mc-pill', 'MC', 'mc'],
+  ['hist-mt-pill', 'MT', 'mt'], ['hist-mc-pill', 'MC', 'mc'],
+  ['map-mt-pill', 'MT', 'mt'], ['map-mc-pill', 'MC', 'mc'],
+];
+function visPillMarkupErrors(htmlText, cssText) {
+  const errs = [];
+  for (const [id, label, net] of VIS_PILLS) {
+    const m = new RegExp(`<button\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)</button>`).exec(htmlText);
+    if (!m) { errs.push(`#${id} must be a <button>`); continue; }
+    const tag = m[0].slice(0, m[0].indexOf('>') + 1);
+    const innerRaw = m[1];
+    const cls = tagAttr(tag, 'class') || '';
+    if (!/\btype="button"/.test(tag)) errs.push(`#${id} must be type="button"`);
+    if (!/\bbtn\b/.test(cls) || !new RegExp(`\\bbtn-net-${net}\\b`).test(cls)) {
+      errs.push(`#${id} must carry btn + btn-net-${net} (got class "${cls}")`);
+    }
+    if (/vis-pill|vis-eye/.test(m[0])) errs.push(`#${id} still carries vis-pill/vis-eye`);
+    if (/<[^>]+>/.test(innerRaw)) errs.push(`#${id} must have a plain text label, no eye span`);
+    const inner = decodeEntities(innerRaw.replace(/<[^>]*>/g, '')).trim();
+    if (inner !== label) errs.push(`#${id} label got "${inner}" want "${label}"`);
+    if (/Show\b/i.test(innerRaw) || inner.includes('\u{1F441}')) errs.push(`#${id} must not say Show or show an eye`);
+    if (tagAttr(tag, 'aria-pressed') !== 'true') errs.push(`#${id} must start aria-pressed="true"`);
+    if (!/\bactive\b/.test(cls)) errs.push(`#${id} must start active`);
+    if (!tagAttr(tag, 'title')) errs.push(`#${id} must keep its title tooltip`);
   }
   const netIds = ['chat-net-mt', 'chat-net-mc', 'sense-net-mt', 'sense-net-mc', 'bot-net-mt', 'bot-net-mc'];
   for (const id of netIds) {
-    const m = new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`).exec(tpl);
-    assert(m, `network pill #${id} must be a button`);
-    assert(/btn-net-(mt|mc)/.test(m[0]), `#${id} must carry its network colour class`);
-    assert(!/vis-pill/.test(m[0]), `#${id} must not be a visibility pill`);
+    const m = new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`).exec(htmlText);
+    if (!m) { errs.push(`network pill #${id} must be a button`); continue; }
+    if (!/btn-net-(mt|mc)/.test(m[0])) errs.push(`#${id} must carry its network colour class`);
+    if (/vis-pill/.test(m[0])) errs.push(`#${id} must not be a visibility pill`);
   }
+  for (const net of ['mt', 'mc']) {
+    const s = new RegExp(`<button\\b[^>]*id="sense-net-${net}"[^>]*>([\\s\\S]*?)</button>`).exec(htmlText);
+    if (s && decodeEntities(s[1].replace(/<[^>]*>/g, '')).trim() !== net.toUpperCase()) {
+      errs.push(`#sense-net-${net} must stay the matching Sense ${net.toUpperCase()} pill`);
+    }
+  }
+  if (/vis-pill|vis-eye/.test(cssText)) errs.push('unused .vis-pill/.vis-eye CSS must be removed');
+  return errs;
+}
+
+// Each pill toggles on its own: run the REAL toggle/init functions against a
+// fake document seeded from the template, and check .active + aria-pressed.
+function visPillBehaviourErrors(source, markup = tpl) {
+  const errs = [];
+  const els = {};
+  for (const [id] of VIS_PILLS) {
+    const m = new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`).exec(markup);
+    const cls = new Set(((m && tagAttr(m[0], 'class')) || '').split(/\s+/).filter(Boolean));
+    const attrs = {};
+    if (m && tagAttr(m[0], 'aria-pressed') != null) attrs['aria-pressed'] = tagAttr(m[0], 'aria-pressed');
+    els[id] = {
+      id, style: {}, classList: {
+        toggle(c, on) { if (on) cls.add(c); else cls.delete(c); },
+        contains(c) { return cls.has(c); },
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    };
+  }
+  const store = {};
+  const document = { getElementById: id => els[id] || null };
+  const localStorage = {
+    getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+  };
+  const noop = () => {};
+  let api;
+  try {
+    api = new Function(
+      'document', 'localStorage', 'allNodes', 'mcLastStatus', 'pipOpen',
+      'updateMapMarkers', 'renderMcMapMarkers', 'updatePipMarkers', '_updateScanBtnVisibility',
+      '_updateMapLegend', '_scheduleSignalHeatmapRefresh', 'renderLive', 'filterHistory',
+      '_syncHistoryIgnoredBtns', 'initMqttFilterPill',
+      `
+      let mapShowMt = true, mapShowMc = true, historyShowMt = true, historyShowMc = true;
+      ${extractFunction(source, '_setVisPill')}
+      ${extractFunction(source, 'toggleNodeFilter')}
+      ${extractFunction(source, 'toggleMapFilter')}
+      ${extractFunction(source, 'toggleHistoryNet')}
+      ${extractFunction(source, 'initNodesFilterPills')}
+      ${extractFunction(source, 'initMapFilterPills')}
+      return { toggleNodeFilter, toggleMapFilter, toggleHistoryNet, initNodesFilterPills, initMapFilterPills };
+      `
+    )(document, localStorage, [], {}, false,
+       noop, noop, noop, noop, noop, noop, noop, noop, noop, noop);
+  } catch (e) {
+    return ['visibility pill sandbox failed: ' + (e && e.message || e)];
+  }
+  const checkPair = (mtId, mcId, mt, mc, label) => {
+    const gotMt = els[mtId].classList.contains('active');
+    const gotMc = els[mcId].classList.contains('active');
+    if (gotMt !== mt) errs.push(`${label}: #${mtId} active got ${gotMt} want ${mt}`);
+    if (gotMc !== mc) errs.push(`${label}: #${mcId} active got ${gotMc} want ${mc} (each pill toggles on its own)`);
+    const ariaMt = els[mtId].getAttribute('aria-pressed');
+    const ariaMc = els[mcId].getAttribute('aria-pressed');
+    if (ariaMt !== String(mt)) errs.push(`${label}: #${mtId} aria-pressed got ${ariaMt} want ${mt}`);
+    if (ariaMc !== String(mc)) errs.push(`${label}: #${mcId} aria-pressed got ${ariaMc} want ${mc}`);
+  };
+  const checkNodesMap = (label, mt, mc) => {
+    checkPair('nodes-mt-pill', 'nodes-mc-pill', mt, mc, label + ' [Nodes]');
+    checkPair('map-mt-pill', 'map-mc-pill', mt, mc, label + ' [Map]');
+  };
+  api.toggleNodeFilter('mt');
+  checkNodesMap('Nodes MT off', false, true);
+  api.toggleNodeFilter('mc');
+  checkNodesMap('Nodes MC off too (both off allowed)', false, false);
+  api.toggleNodeFilter('mc');
+  checkNodesMap('Nodes MC back on', false, true);
+  api.toggleNodeFilter('mt');
+  checkNodesMap('Nodes both on possible', true, true);
+  api.toggleMapFilter('mc');
+  checkNodesMap('Map MC off', true, false);
+  api.toggleMapFilter('mc');
+  api.toggleMapFilter('mt');
+  checkNodesMap('Map MT off', false, true);
+  api.toggleMapFilter('mc');
+  checkNodesMap('Map both off allowed', false, false);
+  api.toggleMapFilter('mc');
+  api.toggleMapFilter('mt');
+  checkNodesMap('Map both on possible', true, true);
+  // init helpers re-sync class + aria-pressed from the saved state.
+  api.toggleNodeFilter('mt');
+  api.toggleNodeFilter('mc');
+  els['nodes-mt-pill'].classList.toggle('active', true);
+  els['nodes-mt-pill'].setAttribute('aria-pressed', 'true');
+  api.initNodesFilterPills();
+  api.initMapFilterPills();
+  checkNodesMap('init pills resync both off', false, false);
+  // History has its own pair of flags and toggles independently too.
+  api.toggleHistoryNet('mt');
+  checkPair('hist-mt-pill', 'hist-mc-pill', false, true, 'History MT off');
+  api.toggleHistoryNet('mc');
+  checkPair('hist-mt-pill', 'hist-mc-pill', false, false, 'History both off allowed');
+  api.toggleHistoryNet('mc');
+  checkPair('hist-mt-pill', 'hist-mc-pill', false, true, 'History MC back on');
+  api.toggleHistoryNet('mt');
+  checkPair('hist-mt-pill', 'hist-mc-pill', true, true, 'History both on possible');
+  return errs;
+}
+
+{
+  const markErrs = visPillMarkupErrors(tpl, css);
+  assert(markErrs.length === 0, 'visibility pills markup: ' + markErrs.join('; '));
+  const behErrs = visPillBehaviourErrors(src);
+  assert(behErrs.length === 0, 'visibility pills behaviour: ' + behErrs.join('; '));
   const netMt = rules.filter(r => !r.media && sels(r).includes('.btn-net-mt.active'));
   const netMc = rules.filter(r => !r.media && sels(r).includes('.btn-net-mc.active'));
   assert(netMt.some(r => /var\(--green\)/.test(decls(r.body).color || '')), 'MT network pill active must use the MT network colour');
   assert(netMc.some(r => /var\(--mc-color\)/.test(decls(r.body).color || '')), 'MC network pill active must use the MC network colour');
-  const visRules = rules.filter(r => !r.media && sels(r).includes('.btn.vis-pill.active'));
-  const vis = visRules[visRules.length - 1];
-  assert(vis && !/var\(--(green|mc-color)\)/.test(vis.body), 'visibility pill active must stay neutral (not network-coloured)');
+  console.log('ok: visibility pills are MT | MC with network-pill classes (no eye/Show); aria-pressed follows state; each toggles independently (both on/off possible)');
 }
-console.log('ok: one active/selected look; visibility (eye/Show) vs network (network colour) pills are distinct');
 
 // One primary button style (Send buttons are the filled exception, S543 OM-X4c).
 {
@@ -1003,6 +1136,29 @@ console.log('ok: top tabs keep their names and order');
   assert(bad !== src, 'ARM setup: showConfirm OM_VERBS lookup not found');
   assert(verbMapErrors(bad).some(e => /OM_VERBS/.test(e)), 'ARM: showConfirm bypassing OM_VERBS must fail');
   console.log('ok: ARM — showConfirm bypassing the verb map FAILS');
+}
+{
+  // 6. Putting the eye + "Show MT" back on a visibility pill must FAIL.
+  const bad = tpl.replace(
+    /(<button\b[^>]*id="map-mt-pill"[^>]*>)[^<]*(<\/button>)/,
+    '$1<span class="vis-eye" aria-hidden="true">👁</span>Show MT$2'
+  );
+  assert(bad !== tpl, 'ARM setup: map-mt-pill button not found');
+  const errs = visPillMarkupErrors(bad, css);
+  assert(errs.length > 0, 'ARM: eye + Show MT back on a visibility pill must fail');
+  console.log('ok: ARM — eye/Show MT back on a visibility pill FAILS: ' + errs[0]);
+}
+{
+  // 7. Making the two pills exclusive (one on switches the other off) must FAIL.
+  let bad = src;
+  for (const [flag, other] of [['mapShowMt', 'mapShowMc'], ['mapShowMc', 'mapShowMt']]) {
+    const needle = `${flag} = !${flag};`;
+    assert(bad.includes(needle), `ARM setup: "${needle}" not found`);
+    bad = bad.split(needle).join(`${needle} if (${flag}) ${other} = false;`);
+  }
+  const errs = visPillBehaviourErrors(bad);
+  assert(errs.length > 0, 'ARM: exclusive visibility pills must fail');
+  console.log('ok: ARM — exclusive visibility pills FAIL: ' + errs[0]);
 }
 
 // ── S543 OM-X4b: real dialog markup + armed opt-in check ─────────────────────

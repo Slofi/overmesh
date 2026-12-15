@@ -311,8 +311,8 @@
         </div>
         <button class="btn active" id="fav-filter-btn" onclick="toggleFavFirst()" title="Sort favourited nodes to top">&#9733; Fav first</button>
         <div class="view-toggle" id="nodes-net-filter" style="margin-left:4px">
-          <button type="button" id="nodes-mt-pill" class="btn vis-pill active" onclick="toggleNodeFilter('mt')" title="Show/hide Meshtastic nodes"><span class="vis-eye" aria-hidden="true">👁</span>Show MT</button>
-          <button type="button" id="nodes-mc-pill" class="btn vis-pill active" onclick="toggleNodeFilter('mc')" title="Show/hide MeshCore contacts"><span class="vis-eye" aria-hidden="true">👁</span>Show MC</button>
+          <button type="button" id="nodes-mt-pill" class="btn btn-net-mt active" onclick="toggleNodeFilter('mt')" title="Show/hide Meshtastic nodes" aria-pressed="true">MT</button>
+          <button type="button" id="nodes-mc-pill" class="btn btn-net-mc active" onclick="toggleNodeFilter('mc')" title="Show/hide MeshCore contacts" aria-pressed="true">MC</button>
         </div>
         <div id="cols-menu-wrap" style="position:relative">
           <button class="btn" id="cols-menu-btn" onclick="toggleLiveColsMenu(event)" title="Choose which columns are visible in the Nodes table"><span aria-hidden="true">☰</span><span>Columns</span></button>
@@ -340,8 +340,8 @@
           <button class="search-clear" onclick="clearSearch('history-search')" title="Clear search" aria-label="Clear search">✕</button>
         </div>
         <div class="view-toggle" style="margin-right:2px">
-          <button type="button" id="hist-mt-pill" class="btn vis-pill active" onclick="toggleHistoryNet('mt')" title="Show/hide Meshtastic nodes"><span class="vis-eye" aria-hidden="true">👁</span>Show MT</button>
-          <button type="button" id="hist-mc-pill" class="btn vis-pill active" onclick="toggleHistoryNet('mc')" title="Show/hide MeshCore contacts"><span class="vis-eye" aria-hidden="true">👁</span>Show MC</button>
+          <button type="button" id="hist-mt-pill" class="btn btn-net-mt active" onclick="toggleHistoryNet('mt')" title="Show/hide Meshtastic nodes" aria-pressed="true">MT</button>
+          <button type="button" id="hist-mc-pill" class="btn btn-net-mc active" onclick="toggleHistoryNet('mc')" title="Show/hide MeshCore contacts" aria-pressed="true">MC</button>
         </div>
         <button class="btn active" id="db-fav-first-btn" onclick="toggleDbFavFirst()" title="Sort favourited nodes to top">&#9733; Fav first</button>
         <button class="btn" id="db-show-ignored-btn" onclick="toggleShowIgnored()" title="Show only ignored Meshtastic nodes">&#128683; MT ignored</button>
@@ -457,10 +457,10 @@
         <button type="button" class="btn active" id="map-btn-map"   onclick="toggleSensePanel(false)" title="Show map view">Map</button>
         <button type="button" class="btn"        id="map-btn-sense" onclick="toggleSensePanel(true)"  title="Open Sense panel. Scan and detect nearby nodes">Sense</button>
       </div>
-      <!-- Map mode: MT/MC visibility pill (eye + Show label, neutral) -->
+      <!-- Map mode: MT|MC visibility double pill (same look as Sense, each toggles on its own) -->
       <div class="view-toggle" id="map-net-filter" style="margin-left:8px">
-        <button type="button" id="map-mt-pill" class="btn vis-pill active" onclick="toggleMapFilter('mt')" title="Show/hide Meshtastic nodes on map"><span class="vis-eye" aria-hidden="true">👁</span>Show MT</button>
-        <button type="button" id="map-mc-pill" class="btn vis-pill active" onclick="toggleMapFilter('mc')" title="Show/hide MeshCore contacts on map"><span class="vis-eye" aria-hidden="true">👁</span>Show MC</button>
+        <button type="button" id="map-mt-pill" class="btn btn-net-mt active" onclick="toggleMapFilter('mt')" title="Show/hide Meshtastic nodes on map" aria-pressed="true">MT</button>
+        <button type="button" id="map-mc-pill" class="btn btn-net-mc active" onclick="toggleMapFilter('mc')" title="Show/hide MeshCore contacts on map" aria-pressed="true">MC</button>
       </div>
       <button id="signal-heatmap-toolbar-btn" class="btn" onclick="toggleSignalHeatmap()" title="Toggle signal heatmap. It follows the visible MT/MC selector and uses separate palettes when both are enabled." style="margin-left:8px">Heat</button>
       <!-- Sense mode: MT/MC active network pill (network colour) -->

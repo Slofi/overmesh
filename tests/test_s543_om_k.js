@@ -7,11 +7,11 @@
 //
 // This drives the REAL _mcMergeMessages, live mc_message branch and
 // renderMcMessages in a fake DOM and pins:
-//  - status "sent" renders "✓" with class msg-status sent (one tick style);
+//  - status "sent" renders "✓" with class msg-status sent;
 //  - heard_count 2 renders "✓ heard 2×" with the tooltip
 //    "Sent by the radio; heard repeated 2 times";
 //  - status "queued" renders "·" (old history untouched);
-//  - status "failed" renders "✗"; a DM delivered row still renders "✓";
+//  - status "failed" renders "✗"; a DM delivered row renders "✓✓" (OM-Q);
 //  - received rows are unchanged (no status line);
 //  - a live SSE update of the sent row (same id, heard_count 2) redraws it;
 //  - ARMED: old symbol logic FAILS "sent row: got '·', want '✓'".
@@ -168,7 +168,7 @@ const rows = [
     ts: 1004, sent: true, status: 'failed' },
   { type: 'mc_message', network: 'mc', id: 'k-dm', radio_id: 'mc1', radio_name: 'MC1',
     subtype: 'dm', channel: 0, from_id: 'me', to_id: 'ddeeff00', to_name: 'Peer',
-    text: 'dm row', ts: 1005, sent: true, status: 'delivered' },
+    text: 'dm row', ts: 1005, sent: true, status: 'delivered', ack_timeout_s: 12 },
   { type: 'mc_message', network: 'mc', id: 'k-rx', radio_id: 'mc1', radio_name: 'MC1',
     subtype: 'channel', channel: 0, from_id: 'aabbccdd', from_name: 'Peer',
     text: 'Peer: received row', ts: 1006, sent: false },
@@ -206,9 +206,9 @@ function statusErrors(source) {
   const dmEnv = makeEnv(source, rows.filter(r => r.subtype === 'dm'), 'dm:ddeeff00');
   dmEnv.render();
   const dm = statusFor(dmEnv.container.innerHTML, 'k-dm');
-  if (!dm) errs.push("DM delivered row: got no status div, want '✓'");
-  else if (dm.cls !== 'delivered' || dm.text !== '✓') {
-    errs.push(`DM delivered row: got class ${dm.cls} text '${dm.text}', want delivered / '✓'`);
+  if (!dm) errs.push("DM delivered row: got no status div, want '✓✓'");
+  else if (dm.cls !== 'delivered' || dm.text !== '✓✓') {
+    errs.push(`DM delivered row: got class ${dm.cls} text '${dm.text}', want delivered / '✓✓'`);
   }
 
   if (statusFor(html, 'k-rx') !== null) errs.push('received row: got a status div, want none (unchanged)');
@@ -219,7 +219,7 @@ function statusErrors(source) {
 {
   const errs = statusErrors(src);
   assert(errs.length === 0, errs.join('; '));
-  console.log('ok: sent ✓, heard 2× + tooltip, queued ·, failed ✗, DM delivered ✓, received unchanged');
+  console.log('ok: sent ✓, heard 2× + tooltip, queued ·, failed ✗, DM delivered ✓✓, received unchanged');
 }
 
 // ── 2. A live SSE update of the sent row redraws "✓ heard 2×" ───────────────
@@ -243,22 +243,29 @@ function statusErrors(source) {
   console.log('ok: live sent-row update redraws the new heard count');
 }
 
-// ── 3. CSS has the sent tick style (one tick style, existing classes) ───────
+// ── 3. CSS: delivered accent, sent not accented (OM-Q) ─────────────────────
 {
   const css = fs.readFileSync(path.join(REPO, 'static/css/app.css'), 'utf8');
-  assert(/\.msg-status\.sent\s*\{\s*color:\s*var\(--accent\);\s*\}/.test(css),
-    'CSS must style .msg-status.sent like .delivered (accent tick)');
-  console.log('ok: .msg-status.sent shares the delivered tick style');
+  assert(/\.msg-status\.delivered\s*\{\s*color:\s*var\(--accent\);\s*\}/.test(css),
+    'CSS must keep .msg-status.delivered accented');
+  assert(/\.msg-status\.sent\s*\{\s*color:\s*var\(--text\);\s*\}/.test(css),
+    'CSS must render .msg-status.sent in normal text, not the delivered accent');
+  console.log('ok: delivered is accented, sent is plain');
 }
 
 // ── ARM: old status logic must FAIL sent/queued got-want ────────────────────
 {
-  const newSymbol = "        const statusSymbol = m.status === 'delivered' ? '✓'\n"
-    + "          : m.status === 'sent' ? (heard >= 1 ? `✓ heard ${heard}×` : '✓')\n"
-    + "          : m.status === 'failed' ? '✗' : '·';";
-  const oldSymbol = "        const statusSymbol = m.status === 'delivered' ? '✓' : m.status === 'failed' ? '✗' : '·';";
-  assert(src.includes(newSymbol), 'ARM setup: the sent status symbol block was not found');
-  const badSrc = src.replace(newSymbol, oldSymbol);
+  const startMarker = '        const rawTimeout = Number(m.ack_timeout_s);';
+  const endMarker = '        const statusHtml = ';
+  const start = src.indexOf(startMarker);
+  const end = src.indexOf(endMarker, start);
+  assert(start > 0 && end > start, 'ARM setup: status block not found');
+  const oldBlock = [
+    "        const statusSymbol = m.status === 'delivered' ? '✓' : m.status === 'failed' ? '✗' : '·';",
+    "        const statusClass = m.status || 'pending';",
+    "        const statusTitle = '';",
+  ].join('\n') + '\n';
+  const badSrc = src.slice(0, start) + oldBlock + src.slice(end);
   assert(badSrc !== src, 'ARM setup: could not restore the old symbol logic');
   const badErrs = statusErrors(badSrc);
   const sentErr = badErrs.find(e => /sent row: got '·', want '✓'/.test(e)) || '';

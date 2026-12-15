@@ -813,6 +813,7 @@ def init_mc_msgs_db(db_path):
             rx_copies       TEXT,
             rx_confidence   TEXT,
             heard_count     INTEGER DEFAULT 0,
+            ack_timeout_s   REAL,
             dedupe_key      TEXT UNIQUE
         )''')
         try:
@@ -825,6 +826,13 @@ def init_mc_msgs_db(db_path):
             pass
         try:
             c.execute("ALTER TABLE messages ADD COLUMN heard_count INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        # S543 OM-Q: the DM ACK wait (seconds) this row was stored with, so a
+        # reloaded "not confirmed" row can still say "within N s". NULL on rows
+        # stored before OM-Q — those old "delivered" rows were never ACK-checked.
+        try:
+            c.execute("ALTER TABLE messages ADD COLUMN ack_timeout_s REAL")
         except sqlite3.OperationalError:
             pass
         c.execute("CREATE INDEX IF NOT EXISTS idx_mc_messages_ts ON messages (ts DESC)")
@@ -1334,8 +1342,8 @@ def save_mc_message(msg):
             INSERT OR IGNORE INTO messages
                 (id, radio_id, radio_name, subtype, channel, from_id, from_name, to_id, to_name,
                  text, ts, sent, status, route_type, path, path_len, path_hash_mode, path_hash_size,
-                 rx_rssi, rx_snr, rx_copies, rx_confidence, heard_count, dedupe_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 rx_rssi, rx_snr, rx_copies, rx_confidence, heard_count, ack_timeout_s, dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
             msg_id,
             radio_id,
@@ -1360,6 +1368,7 @@ def save_mc_message(msg):
             json.dumps(msg.get("rx_copies") or [], separators=(",", ":")),
             msg.get("rx_confidence"),
             int(msg.get("heard_count") or 0),
+            msg.get("ack_timeout_s"),
             dedupe_key,
         ))
         conn.execute('''
@@ -1368,6 +1377,22 @@ def save_mc_message(msg):
             )
         ''')
     return msg_id
+
+
+def update_mc_message_status(radio_id, msg_id, status):
+    """Set one MC message row's status (S543 OM-Q: DM sent -> delivered / not_confirmed).
+
+    Only the status column changes; every other field of the archive row stays.
+    Returns the number of rows changed (0 when the id is gone).
+    """
+    if not radio_id or not msg_id or not status:
+        return 0
+    with get_mc_msgs_db(radio_id) as conn:
+        cur = conn.execute(
+            "UPDATE messages SET status=? WHERE id=?",
+            (str(status), str(msg_id)),
+        )
+        return cur.rowcount
 
 
 def update_mc_message_rx(radio_id, msg):
@@ -1424,6 +1449,12 @@ def load_mc_messages(radio_id, limit=500):
                 row["rx_copies"] = []
         else:
             row["rx_copies"] = []
+        # OM-Q read-only marker, never written back: rows stored "delivered"
+        # before ACK tracking (no ack_timeout_s) were only "sent" on air, so
+        # the UI keeps them as a single ✓ instead of claiming ✓✓ delivered.
+        row["legacy_delivered"] = bool(
+            row.get("status") == "delivered" and row.get("ack_timeout_s") is None
+        )
     return rows
 
 

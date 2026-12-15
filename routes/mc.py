@@ -22,6 +22,9 @@ from helpers import _as_bool, push_to_sse
 from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
                      _apply_rx_copies_to_message,
                      _mc_register_sent_channel_watch,
+                     _mc_result_expected_ack,
+                     _mc_result_suggested_timeout_s,
+                     _mc_register_dm_ack_wait,
                      send_chan_msg, send_dm, send_advert, refresh_contacts,
                      refresh_contacts_authoritative,
                      get_device_info, set_radio_params, set_tx_power,
@@ -1173,36 +1176,70 @@ def api_mc_send_dm(radio_id):
     if byte_len > MC_MAX_DM_MSG_BYTES:
         return jsonify({"error": f"Message too long ({byte_len} bytes, max {MC_MAX_DM_MSG_BYTES})"}), 400
 
+    def _store_and_push(status, ack_timeout_s=None):
+        msg = {
+            "type": "mc_message",
+            "radio_id": radio_id,
+            "radio_name": next((n.get("name") for n in CONFIG.get("mc_nodes", []) if n.get("id") == radio_id), radio_id),
+            "network": "mc",
+            "subtype": "dm",
+            "from_id": "me",
+            "to_id": target,
+            "text": text,
+            "ts": int(time.time()),
+            "sent": True,
+            "status": status,
+            "heard_count": 0,
+            "rx_copies": [],
+        }
+        if ack_timeout_s is not None:
+            msg["ack_timeout_s"] = ack_timeout_s
+        msg["id"] = _resolve_sent_msg_id(msg, data)
+        save_mc_message(msg)
+        push_to_sse(msg)  # broadcast to OM's own UI so a send from any client (incl. OPS-TOC) shows live
+        return msg
+
+    def _failed_send(status_code, error_text):
+        _store_and_push("failed")
+        return jsonify({"error": error_text}), status_code
+
     try:
         result = send_dm(radio_id, target, text)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except RuntimeError as e:
-        return jsonify({"error": _mc_friendly_device_error(e) or str(e)}), 503
+        return _failed_send(503, _mc_friendly_device_error(e) or str(e))
     except Exception as e:
         log.warning(f"[MC] send_dm failed: {e}")
-        return jsonify({"error": str(e)}), 500
+        return _failed_send(500, str(e))
     result_type = getattr(getattr(result, "type", None), "name", None)
     if result_type == "ERROR":
-        return jsonify({"error": _mc_friendly_device_error(result)
-                        or f"Device rejected DM: {getattr(result, 'payload', {})}"}), 502
+        return _failed_send(
+            502,
+            _mc_friendly_device_error(result)
+            or f"Device rejected DM: {getattr(result, 'payload', {})}",
+        )
+    if result_type != "MSG_SENT":
+        return _failed_send(
+            502, f"Device did not confirm DM: {getattr(result, 'payload', {})}"
+        )
 
-    msg = {
-        "type": "mc_message",
-        "radio_id": radio_id,
-        "radio_name": next((n.get("name") for n in CONFIG.get("mc_nodes", []) if n.get("id") == radio_id), radio_id),
-        "network": "mc",
-        "subtype": "dm",
-        "from_id": "me",
-        "to_id": target,
-        "text": text,
-        "ts": int(time.time()),
-        "sent": True,
-        "status": "delivered",
-    }
-    msg["id"] = _resolve_sent_msg_id(msg, data)
-    save_mc_message(msg)
-    push_to_sse(msg)  # broadcast to OM's own UI so a send from any client (incl. OPS-TOC) shows live
+    # MSG_SENT means the radio ACCEPTED the packet, not that the recipient got
+    # it. The receipt is a separate EventType.ACK carrying expected_ack; store
+    # "sent" now and let the ACK handler / timeout sweep update this same row.
+    expected_ack = _mc_result_expected_ack(result)
+    ack_timeout_s = _mc_result_suggested_timeout_s(result)
+    msg = _store_and_push("sent", ack_timeout_s=ack_timeout_s)
+    if expected_ack:
+        try:
+            _mc_register_dm_ack_wait(radio_id, msg, expected_ack, timeout_s=ack_timeout_s)
+        except Exception as e:
+            log.warning(f"[MC] could not watch sent DM for ACK: {e}")
+    else:
+        log.warning(
+            f"[MC] send_dm {radio_id}: MSG_SENT carried no expected_ack; "
+            f"row {msg['id']} stays 'sent' (no ACK can be matched)"
+        )
     return jsonify({"ok": True, "tx_event": result_type, "message": msg})
 
 

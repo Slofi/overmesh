@@ -38,7 +38,7 @@ from meshcore.tcp_cx import TCPConnection
 from config import CONFIG, CONFIG_LOCK, DATA_DIR
 import lora_log
 from bridge import publish_inbound_message
-from db import log_position, save_mc_message, update_mc_message_rx, save_passive_obs, save_passive_obs_bulk, mc_msgs_db_path, register_mc_msgs_db, init_mc_msgs_db, mc_passive_db_path, register_mc_passive_db
+from db import log_position, save_mc_message, update_mc_message_rx, update_mc_message_status, save_passive_obs, save_passive_obs_bulk, mc_msgs_db_path, register_mc_msgs_db, init_mc_msgs_db, mc_passive_db_path, register_mc_passive_db
 from helpers import push_to_sse
 from state import mc_connections, mc_connections_lock
 
@@ -1487,6 +1487,23 @@ MC_HEARD_REPEAT_WINDOW_S = 60.0
 MC_HEARD_REPEAT_GRACE_S = 2.0
 # radio id -> list of successfully sent channel rows still inside the window.
 _mc_sent_channel_watches: dict[str, list[dict]] = {}
+# --- DM acknowledgement waits (S543 OM-Q) --------------------------------
+# A MeshCore DM's MSG_SENT reply carries expected_ack (4 bytes) and
+# suggested_timeout (ms); the recipient answers with EventType.ACK whose code
+# equals expected_ack. The wait is in memory only — a restart forgets it and
+# the row keeps the status it already has (no guessing).
+MC_DM_ACK_TIMEOUT_MIN_S = 5.0
+MC_DM_ACK_TIMEOUT_MAX_S = 60.0
+MC_DM_ACK_TIMEOUT_DEFAULT_S = 15.0
+# A late ACK still upgrades a "not_confirmed" row to "delivered" for this long
+# after its timeout (bounded so the wait list cannot grow forever).
+MC_DM_LATE_ACK_WINDOW_S = 300.0
+# radio id -> list of DM ACK waits: id, expected_ack, timeout_s, sent_at,
+# status ("sent" | "not_confirmed"), msg.
+_mc_dm_ack_waits: dict[str, list[dict]] = {}
+_mc_dm_ack_lock = threading.Lock()
+_mc_dm_ack_reaper = None
+_mc_dm_ack_reaper_wake = threading.Event()
 _mc_recent_messages: dict[str, list[dict]] = {}  # radio id -> recent inbound mc_message dicts
 _mc_drain_active: set[str] = set()
 _mc_drain_pending: set[str] = set()   # fired MESSAGES_WAITING while drain was active — re-drain on finish
@@ -3242,6 +3259,225 @@ def _mc_handle_heard_repeat(config_id, rx, now=None, name=None):
     return updated
 
 
+# ---------------------------------------------------------------------------
+# DM ACKs and timeouts (S543 OM-Q)
+# ---------------------------------------------------------------------------
+
+def _mc_normalize_ack_code(code):
+    """Lowercase 8-char hex ACK code from bytes or hex, or '' when invalid."""
+    if isinstance(code, (bytes, bytearray)):
+        raw = bytes(code)
+        return raw.hex() if len(raw) == 4 else ""
+    text = str(code or "").strip().lower()
+    if text.startswith("0x"):
+        text = text[2:]
+    if len(text) != 8:
+        return ""
+    try:
+        bytes.fromhex(text)
+    except ValueError:
+        return ""
+    return text
+
+
+def _mc_result_expected_ack(result):
+    """The 4-byte expected_ack from a MSG_SENT Event, as lowercase hex."""
+    payload = getattr(result, "payload", None)
+    if isinstance(payload, dict) and payload.get("expected_ack") is not None:
+        code = _mc_normalize_ack_code(payload.get("expected_ack"))
+        if code:
+            return code
+    attributes = getattr(result, "attributes", None)
+    if isinstance(attributes, dict):
+        return _mc_normalize_ack_code(attributes.get("expected_ack"))
+    return ""
+
+
+def _mc_dm_ack_timeout_seconds(suggested_timeout_ms=None):
+    """Clamp the radio's suggested_timeout (milliseconds) to sane seconds.
+
+    Bounds: 5 s minimum, 60 s maximum; 15 s when the reply carries no usable
+    value. The firmware computes it from airtime (MyMesh.cpp:888-895), so a
+    real DM usually lands inside the bounds already.
+    """
+    try:
+        ms = float(suggested_timeout_ms)
+    except (TypeError, ValueError):
+        return MC_DM_ACK_TIMEOUT_DEFAULT_S
+    if ms <= 0:
+        return MC_DM_ACK_TIMEOUT_DEFAULT_S
+    return max(MC_DM_ACK_TIMEOUT_MIN_S, min(MC_DM_ACK_TIMEOUT_MAX_S, ms / 1000.0))
+
+
+def _mc_result_suggested_timeout_s(result):
+    payload = getattr(result, "payload", None)
+    raw = payload.get("suggested_timeout") if isinstance(payload, dict) else None
+    return _mc_dm_ack_timeout_seconds(raw)
+
+
+def _mc_set_dm_row_status(config_id, msg, status):
+    """Persist one DM row's new status and push it over SSE."""
+    msg = dict(msg or {})
+    if not config_id or not msg.get("id"):
+        return None
+    msg["status"] = status
+    update_mc_message_status(config_id, msg["id"], status)
+    push_to_sse(msg)
+    return msg
+
+
+def _mc_register_dm_ack_wait(config_id, msg, expected_ack, timeout_s=None, now=None):
+    """Remember one sent DM row until its ACK or its timeout.
+
+    Returns the wait record, or None when no usable expected_ack exists (the
+    row then stays "sent": without a code an ACK can never be proven ours).
+    """
+    if not config_id or not msg or not msg.get("id"):
+        return None
+    ack = _mc_normalize_ack_code(expected_ack)
+    if not ack or ack == "00000000":
+        return None
+    try:
+        timeout = float(timeout_s) if timeout_s is not None else MC_DM_ACK_TIMEOUT_DEFAULT_S
+    except (TypeError, ValueError):
+        timeout = MC_DM_ACK_TIMEOUT_DEFAULT_S
+    if timeout <= 0:
+        timeout = MC_DM_ACK_TIMEOUT_DEFAULT_S
+    timeout = max(MC_DM_ACK_TIMEOUT_MIN_S, min(MC_DM_ACK_TIMEOUT_MAX_S, timeout))
+    now = time.time() if now is None else float(now)
+    wait_msg = dict(msg)
+    wait_msg["status"] = "sent"
+    wait_msg.setdefault("ack_timeout_s", timeout)
+    rec = {
+        "id": wait_msg["id"],
+        "expected_ack": ack,
+        "timeout_s": timeout,
+        "sent_at": now,
+        "status": "sent",
+        "msg": wait_msg,
+    }
+    with _mc_dm_ack_lock:
+        _mc_dm_ack_waits.setdefault(config_id, []).append(rec)
+    _ensure_mc_dm_ack_reaper()
+    return rec
+
+
+def _mc_handle_ack(config_id, code, now=None, name=None):
+    """Match one EventType.ACK code to a waiting DM row on the SAME radio.
+
+    Only an exact expected_ack match changes anything; a different code leaves
+    every row and wait untouched. A match upgrades the row to "delivered"
+    (archive + SSE), including a row already marked "not_confirmed" — as long
+    as it is still inside the late-ACK window.
+    """
+    ack = _mc_normalize_ack_code(code)
+    if not config_id or not ack:
+        return None
+    now = time.time() if now is None else float(now)
+    matched = []
+    with _mc_dm_ack_lock:
+        waits = list(_mc_dm_ack_waits.get(config_id) or [])
+        if not waits:
+            return None
+        keep = []
+        for rec in waits:
+            if rec.get("expected_ack") != ack:
+                keep.append(rec)
+                continue
+            if rec.get("status") == "delivered":
+                continue
+            deadline = float(rec.get("sent_at") or 0) + float(rec.get("timeout_s") or 0)
+            if rec.get("status") == "not_confirmed" and now > deadline + MC_DM_LATE_ACK_WINDOW_S:
+                continue  # late-ACK window expired: drop, do not claim delivery
+            msg = dict(rec.get("msg") or {})
+            msg["status"] = "delivered"
+            rec["msg"] = msg
+            rec["status"] = "delivered"
+            rec["delivered_at"] = now
+            matched.append(rec)
+        if keep:
+            _mc_dm_ack_waits[config_id] = keep
+        else:
+            _mc_dm_ack_waits.pop(config_id, None)
+    updated = None
+    for rec in matched:
+        updated = _mc_set_dm_row_status(config_id, rec["msg"], "delivered") or updated
+        trip = max(0.0, now - float(rec.get("sent_at") or now))
+        log.info(
+            "[MC:%s] DM %s acknowledged (%s) after %.1fs",
+            name or config_id, rec.get("id"), ack, trip,
+        )
+    return updated
+
+
+def _mc_check_dm_ack_timeouts(config_id=None, now=None, name=None):
+    """Mark overdue "sent" DM rows "not_confirmed"; expire old late waits.
+
+    The row is persisted as not_confirmed and pushed; the wait is kept so a
+    late ACK can still upgrade it to delivered (MC_DM_LATE_ACK_WINDOW_S).
+    """
+    now = time.time() if now is None else float(now)
+    changed = []
+    with _mc_dm_ack_lock:
+        ids = [config_id] if config_id is not None else list(_mc_dm_ack_waits.keys())
+        for rid in ids:
+            waits = _mc_dm_ack_waits.get(rid)
+            if not waits:
+                continue
+            keep = []
+            for rec in waits:
+                status = rec.get("status")
+                if status == "delivered":
+                    continue
+                sent_at = float(rec.get("sent_at") or 0)
+                timeout_s = float(rec.get("timeout_s") or MC_DM_ACK_TIMEOUT_DEFAULT_S)
+                deadline = sent_at + timeout_s
+                if status == "sent" and now >= deadline:
+                    msg = dict(rec.get("msg") or {})
+                    msg["status"] = "not_confirmed"
+                    rec["msg"] = msg
+                    rec["status"] = "not_confirmed"
+                    rec["not_confirmed_at"] = now
+                    changed.append((rid, rec))
+                if rec.get("status") == "not_confirmed" and now > deadline + MC_DM_LATE_ACK_WINDOW_S:
+                    continue
+                keep.append(rec)
+            if keep:
+                _mc_dm_ack_waits[rid] = keep
+            else:
+                _mc_dm_ack_waits.pop(rid, None)
+    updated = []
+    for rid, rec in changed:
+        msg = _mc_set_dm_row_status(rid, rec["msg"], "not_confirmed")
+        if msg:
+            updated.append(msg)
+        log.info(
+            "[MC:%s] DM %s not confirmed after %.1fs (no ACK)",
+            name or rid, rec.get("id"), rec.get("timeout_s"),
+        )
+    return updated
+
+
+def _mc_dm_ack_reaper_loop():
+    while True:
+        try:
+            _mc_check_dm_ack_timeouts()
+        except Exception as e:
+            log.warning(f"[MC] DM ACK timeout sweep failed: {e}")
+        _mc_dm_ack_reaper_wake.wait(1.0)
+        _mc_dm_ack_reaper_wake.clear()
+
+
+def _ensure_mc_dm_ack_reaper():
+    global _mc_dm_ack_reaper
+    if _mc_dm_ack_reaper is not None and _mc_dm_ack_reaper.is_alive():
+        return
+    _mc_dm_ack_reaper = threading.Thread(
+        target=_mc_dm_ack_reaper_loop, name="mc-dm-ack-reaper", daemon=True
+    )
+    _mc_dm_ack_reaper.start()
+
+
 def _merge_mc_contact_records(old_contact, new_contact):
     old_key, old_clean = _mc_sanitize_contact("", old_contact or {})
     new_key, new_clean = _mc_sanitize_contact("", new_contact or {})
@@ -4611,6 +4847,18 @@ def _subscribe_mc_events(mc, config_id, name):
     mc.subscribe(EventType.TRACE_DATA,        on_trace_data)
     mc.subscribe(EventType.RX_LOG_DATA,       on_rx_log_data)
     mc.subscribe(EventType.DISCOVER_RESPONSE, on_discover_response)
+
+    def on_ack(event):
+        try:
+            attrs = getattr(event, "attributes", None) or {}
+            payload = getattr(event, "payload", None) or {}
+            code = attrs.get("code")
+            if not code and isinstance(payload, dict):
+                code = payload.get("code")
+            _mc_handle_ack(config_id, code, name=name)
+        except Exception as e:
+            log.warning(f"[MC:{name}] on_ack error: {e}")
+    mc.subscribe(EventType.ACK, on_ack)
 
     def on_binary_response(event):
         try:

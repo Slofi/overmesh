@@ -16170,10 +16170,9 @@
       const sent = m.sent || m.from_id === 'me';
       if (sent) {
         const radioLabel = mcLastStatus[m.radio_id]?.name || m.radio_name || m.radio_id || '';
-        // How many DISTINCT repeater paths heard this channel send repeated.
+        // How many DISTINCT repeater paths heard this send repeated (OM-K).
         // Stored by the server as heard_count; rx_copies is the fallback for
-        // a row written without it. One tick style: delivered (DM) and sent
-        // (channel) both render ✓; sent with repeats renders "✓ heard N×".
+        // a row written without it.
         const rawHeard = Number(m.heard_count);
         let heard = (Number.isFinite(rawHeard) && rawHeard > 0) ? Math.floor(rawHeard) : 0;
         if (!heard && Array.isArray(m.rx_copies) && m.rx_copies.length) {
@@ -16185,13 +16184,47 @@
           ].join('|')));
           heard = seenHeardPaths.size;
         }
-        const statusSymbol = m.status === 'delivered' ? '✓'
-          : m.status === 'sent' ? (heard >= 1 ? `✓ heard ${heard}×` : '✓')
-          : m.status === 'failed' ? '✗' : '·';
-        const statusTitle = m.status === 'sent'
-          ? (heard >= 1 ? `Sent by the radio; heard repeated ${heard} times` : 'Sent by the radio')
-          : '';
-        const statusHtml = `<div class="msg-status ${m.status || 'pending'}" data-msgid="${escHtml(m.id || '')}"${statusTitle ? ` title="${escHtml(statusTitle)}"` : ''}>${escHtml(statusSymbol)}</div>`;
+        // OM-Q: delivered means the recipient's ACK matched. Rows stored
+        // "delivered" before ACK tracking carry legacy_delivered (from the
+        // server on read) — or, in a browser's cached copy from before the
+        // upgrade, no ack_timeout_s — and keep the single ✓ they always meant.
+        const rawTimeout = Number(m.ack_timeout_s);
+        const ackTimeout = (Number.isFinite(rawTimeout) && rawTimeout > 0) ? Math.round(rawTimeout) : null;
+        const legacyDelivered = m.status === 'delivered'
+          && (m.legacy_delivered === true || m.ack_timeout_s == null);
+        let statusSymbol, statusClass, statusTitle;
+        if (m.status === 'delivered' && !legacyDelivered) {
+          statusSymbol = '✓✓';
+          statusClass = 'delivered';
+          statusTitle = 'Delivered: the recipient acknowledged this message';
+        } else if (m.status === 'delivered' || m.status === 'sent') {
+          statusSymbol = heard >= 1 ? `✓ heard ${heard}×` : '✓';
+          statusClass = 'sent';
+          if (legacyDelivered) {
+            statusTitle = 'Sent by the radio (older row: the old delivered mark was not confirmed by an ACK)';
+          } else if (heard >= 1) {
+            statusTitle = `Sent by the radio; heard repeated ${heard} times`;
+          } else if (m.subtype === 'dm') {
+            statusTitle = "Sent by the radio; waiting for the recipient's acknowledgement";
+          } else {
+            statusTitle = 'Sent by the radio; channel messages have no delivery receipt';
+          }
+        } else if (m.status === 'not_confirmed') {
+          statusSymbol = 'not confirmed';
+          statusClass = 'not_confirmed';
+          statusTitle = ackTimeout != null
+            ? `No acknowledgement from the recipient within ${ackTimeout} s; it may still have arrived`
+            : 'No acknowledgement from the recipient; it may still have arrived';
+        } else if (m.status === 'failed') {
+          statusSymbol = '✗';
+          statusClass = 'failed';
+          statusTitle = 'Send failed: the radio did not accept the message';
+        } else {
+          statusSymbol = '·';
+          statusClass = m.status || 'pending';
+          statusTitle = m.status === 'pending' ? 'Waiting for the radio to accept the message' : '';
+        }
+        const statusHtml = `<div class="msg-status ${statusClass}" data-msgid="${escHtml(m.id || '')}"${statusTitle ? ` title="${escHtml(statusTitle)}"` : ''}>${escHtml(statusSymbol)}</div>`;
         const shareHtml = _omLogShareDisplay(m.text);
         return `<div class="chat-msg sent" ${rowMeta}>
           <div class="msg-meta">${escHtml(radioLabel)} · Me · ${ts}${logBtn}</div>
@@ -19979,9 +20012,10 @@
       const data = await r.json().catch(() => ({}));
       if (!r.ok || data.error) throw new Error(data.error || r.status);
       const localMsg = mcMessages.find(x => x.id === msgId);
-      // The server's status is the truth: DMs are "delivered" (ACK), channel
-      // sends are "sent" (the radio confirmed the send; no receipt exists).
-      const okStatus = kind === 'dm' ? 'delivered' : 'sent';
+      // The server's status is the truth: the radio accepting a send is
+      // "sent" (both channel and DM); a DM only becomes "delivered" later on
+      // the recipient's ACK, pushed as an update to this same row id.
+      const okStatus = 'sent';
       if (localMsg && data.message) {
         Object.assign(localMsg, data.message);
         if (!localMsg.status) localMsg.status = okStatus;

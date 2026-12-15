@@ -20,11 +20,12 @@ import lora_log
 from db import get_prefs_db, init_msgs_db, load_messages, save_message, update_message_status
 from bridge import publish_inbound_message
 from helpers import _next_msg_id, _radio_id_for_iface, get_node_name, mt_channel_name, push_to_sse
+from hw_models import hw_model_name
 from sense import _sense_lock, _sense_state
 from state import (
     chat_lock, chat_messages,
     connections, connections_lock,
-    mt_last_heard, mt_last_heard_lock, mt_via_mqtt, mt_node_position,
+    mt_last_heard, mt_last_heard_lock, mt_via_mqtt, mt_last_relay, mt_node_position,
     pending_acks, pending_acks_lock,
     waypoints_cache, waypoints_lock,
     _tr_pending, _tr_pending_lock,
@@ -94,6 +95,229 @@ def _node_num_from_id(node_id):
 
 
 # ---------------------------------------------------------------------------
+# "Heard via" (MeshPacket.relay_node) + radio metadata
+# ---------------------------------------------------------------------------
+
+def packet_relay_node(packet):
+    """Return MeshPacket.relay_node as an int (1..255), or None.
+
+    The meshtastic library builds the packet dict with MessageToDict, so the
+    protobuf field `relay_node` reaches OM as `relayNode` (camelCase). The
+    value is the LAST BYTE of the relaying node's number (firmware 2.6+
+    next-hop routing); 0 / missing means direct, unknown, or old firmware.
+    Also accepts `relay_node` so synthetic/test dicts work either way.
+    """
+    if not isinstance(packet, dict):
+        return None
+    raw = packet.get("relayNode")
+    if raw is None:
+        raw = packet.get("relay_node")
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if value <= 0:
+        return None
+    return value & 0xFF
+
+
+def _node_num_of(node, fallback_key=None):
+    if not isinstance(node, dict):
+        return None
+    num = node.get("num")
+    if num is not None:
+        try:
+            return int(num)
+        except (TypeError, ValueError):
+            pass
+    for candidate in ((node.get("user") or {}).get("id"), fallback_key):
+        if candidate is not None:
+            parsed = _node_num_from_id(candidate)
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _node_display_name(node, node_id=None):
+    user = (node or {}).get("user") or {}
+    for key in ("longName", "long_name", "shortName", "short_name"):
+        value = user.get(key)
+        if value and value != "null":
+            return str(value)
+    return node_id or "?"
+
+
+def _role_is_relay(role):
+    # ROUTER=2, ROUTER_CLIENT=3, REPEATER=4 in Config.DeviceConfig.Role
+    if isinstance(role, str):
+        raw = role.strip().upper()
+        if raw.isdigit():
+            role = int(raw)
+        else:
+            return raw in ("ROUTER", "ROUTER_CLIENT", "REPEATER", "ROUTER_LATE")
+    try:
+        return int(role) in (2, 3, 4)
+    except (TypeError, ValueError):
+        return False
+
+
+def _relay_candidate_sort_key(candidate):
+    return (
+        1 if candidate.get("heard_direct") else 0,
+        1 if candidate.get("is_relay_role") else 0,
+        float(candidate.get("last_heard") or 0),
+    )
+
+
+def resolve_mt_relay(relay_byte, nodes, local_num=None):
+    """Resolve a 1-byte relay_node against an MT NodeDB.
+
+    A relay_node byte matches EVERY node whose node number ends in that byte,
+    so >1 match is reported as ambiguous ("via ? (N candidates)"), never as a
+    certain name. Candidates are ordered by preference: heard directly, then
+    ROUTER/REPEATER roles, then most recently heard. The local node itself is
+    never a relay. 0 / missing -> status "none" (nothing extra shown).
+    """
+    if relay_byte is None:
+        return {"relay_node": None, "status": "none", "label": "", "candidates": []}
+    try:
+        relay = int(relay_byte)
+    except (TypeError, ValueError):
+        return {"relay_node": None, "status": "none", "label": "", "candidates": []}
+    if relay <= 0:
+        return {"relay_node": None, "status": "none", "label": "", "candidates": []}
+    relay &= 0xFF
+
+    items = nodes.items() if isinstance(nodes, dict) else enumerate(nodes or [])
+    candidates = []
+    for key, node in items:
+        if not isinstance(node, dict):
+            continue
+        num = _node_num_of(node, key)
+        if num is None or (num & 0xFF) != relay:
+            continue
+        if local_num is not None:
+            try:
+                if num == int(local_num):
+                    continue
+            except (TypeError, ValueError):
+                pass
+        user = node.get("user") or {}
+        node_id = user.get("id") or (f"!{num:08x}" if num is not None else str(key))
+        hops = node.get("hopsAway")
+        try:
+            heard = float(node.get("lastHeard") or 0)
+        except (TypeError, ValueError):
+            heard = 0.0
+        candidates.append({
+            "id": node_id,
+            "num": num,
+            "name": _node_display_name(node, node_id),
+            "short_name": user.get("shortName") or user.get("short_name") or "",
+            "role": user.get("role"),
+            "hops_away": hops,
+            "last_heard": heard,
+            "heard_direct": hops is not None and hops == 0,
+            "is_relay_role": _role_is_relay(user.get("role")),
+        })
+    candidates.sort(key=_relay_candidate_sort_key, reverse=True)
+
+    if not candidates:
+        return {"relay_node": relay, "status": "unknown", "label": "via ?", "candidates": []}
+    if len(candidates) == 1:
+        return {
+            "relay_node": relay,
+            "status": "exact",
+            "label": f"via {candidates[0]['name']}",
+            "candidates": candidates,
+        }
+    return {
+        "relay_node": relay,
+        "status": "ambiguous",
+        "label": f"via ? ({len(candidates)} candidates)",
+        "candidates": candidates,
+    }
+
+
+_RADIO_INFO_UNKNOWN = {
+    "firmware_version": "unknown",
+    "hardware_model": "unknown",
+    "role": "unknown",
+}
+
+
+def _metadata_get(meta, *keys):
+    if meta is None:
+        return None
+    if isinstance(meta, dict):
+        for key in keys:
+            if key in meta and meta[key] is not None:
+                return meta[key]
+        return None
+    for key in keys:
+        try:
+            value = getattr(meta, key)
+        except Exception:
+            continue
+        if value is not None:
+            return value
+    return None
+
+
+def get_mt_radio_info(iface):
+    """Firmware version / hardware model / role the radio reported at connect.
+
+    The meshtastic library fills `iface.metadata` (DeviceMetadata) from the
+    FromRadio.metadata message the radio sends during the config handshake
+    (mesh_interface.py `_handleFromRadio`). No extra admin request is made.
+    connect_node records it after the constructor returns and the config/settings
+    endpoints re-read it lazily, so metadata arriving a moment after the config
+    wait unblocks is still picked up. Anything not reported is "unknown".
+    """
+    meta = getattr(iface, "metadata", None) if iface is not None else None
+    if meta is None or isinstance(meta, bool):
+        return dict(_RADIO_INFO_UNKNOWN)
+
+    fw_raw = _metadata_get(meta, "firmware_version", "firmwareVersion")
+    firmware = fw_raw.strip() if isinstance(fw_raw, str) else ""
+
+    hw_raw = _metadata_get(meta, "hw_model", "hwModel")
+    hardware = "unknown"
+    # Accept real protobuf ints, enum-name strings and plain ints/strings from
+    # test doubles; reject Mock/arbitrary objects (not reported metadata).
+    if isinstance(hw_raw, str):
+        hw_raw = hw_raw.strip()
+    elif isinstance(hw_raw, bool) or not isinstance(hw_raw, int):
+        hw_raw = None
+    if hw_raw is not None and hw_raw not in ("", "UNSET", "0", 0):
+        try:
+            name = hw_model_name(hw_raw)
+        except Exception:
+            name = None
+        if name and str(name).lower() != "unknown" and str(name) != "0":
+            hardware = str(name)
+
+    role_raw = _metadata_get(meta, "role")
+    role = "unknown"
+    if isinstance(role_raw, str):
+        raw = role_raw.strip()
+        if raw.isdigit():
+            role = DEVICE_ROLES.get(int(raw), "unknown")
+        elif raw:
+            role = raw
+    elif isinstance(role_raw, int) and not isinstance(role_raw, bool):
+        role = DEVICE_ROLES.get(role_raw, "unknown")
+
+    return {
+        "firmware_version": firmware or "unknown",
+        "hardware_model": hardware,
+        "role": role,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Packet handler
 # ---------------------------------------------------------------------------
 
@@ -103,6 +327,9 @@ def on_text_receive(packet, interface):
         portnum = decoded.get("portnum", "")
         _rid = None
         _from_name = None
+        # Firmware 2.6+ relay byte (last byte of the relaying node's number).
+        # 0 / missing -> None: direct, old firmware, or unknown.
+        _relay = packet_relay_node(packet)
 
         # The meshtastic library only updates lastHeard for TEXT + NODEINFO packets.
         # Update it here for ALL packet types so Nodes tab reflects any received response.
@@ -114,6 +341,7 @@ def on_text_receive(packet, interface):
                 with mt_last_heard_lock:
                     mt_last_heard[(_rid, _fid)] = _new_ts
                     mt_via_mqtt[(_rid, _fid)] = bool(packet.get("viaMqtt"))
+                    mt_last_relay[(_rid, _fid)] = _relay
             _nodes = getattr(interface, "nodes", None)
             if _nodes is None:
                 _nodes = {}
@@ -190,6 +418,7 @@ def on_text_receive(packet, interface):
                     "hops_away": _hops,
                     "snr": packet.get("rxSnr"),
                     "rssi": packet.get("rxRssi"),
+                    "relay_node": _relay,
                 }))
 
         # Heard-log: one row per decoded packet, every portnum. Formatting +
@@ -267,12 +496,17 @@ def on_text_receive(packet, interface):
                 "neighbor_count": len(nb_list) if nb_list else None,
                 "text":           decoded.get("text") if portnum == "TEXT_MESSAGE_APP" else None,
                 "pkt_id":         int(packet.get("id", 0) or 0),
+                # Non-zero relay byte (last byte of relaying node's number);
+                # None when the packet was direct / old firmware.
+                "relay_node":     _relay,
                 "ts":             int(time.time()),
             }
             with _sense_lock:
                 existing = next((r for r in _sense_state["responses"] if r["from_id"] == from_id), None)
                 if existing:
                     existing.update({k: v for k, v in entry.items() if v is not None})
+                    # A newer direct packet clears the previous "via".
+                    existing["relay_node"] = _relay
                     node_out = dict(existing)
                 else:
                     if len(_sense_state["responses"]) >= 500:
@@ -389,6 +623,9 @@ def on_text_receive(packet, interface):
             "hop_start":    hop_start,
             "hop_limit":    hop_limit,
             "hops":         hops,
+            # Non-zero relay byte (last byte of relaying node's number), or
+            # None when direct / old firmware. Stored so history shows "via".
+            "relay_node":   _relay,
         }
         with chat_lock:
             chat_messages.append(msg)
@@ -679,10 +916,15 @@ def connect_node(node_cfg):
                 init_msgs_db(msgs_db)
         except Exception as e:
             log.warning(f"[{node_id}] Could not set up per-radio DB: {e}")
+        # Firmware / hardware / role the radio reported at connect (DeviceMetadata).
+        # The library fills iface.metadata during the config handshake; anything
+        # it did not report is "unknown".
+        radio_info = get_mt_radio_info(iface)
         with connections_lock:
             connections[node_id]["iface"] = iface
             connections[node_id]["status"] = "connected"
             connections[node_id]["status_ts"] = time.time()
+            connections[node_id]["radio_info"] = radio_info
             if msgs_db:
                 connections[node_id]["msgs_db"] = msgs_db
         push_to_sse(json.dumps({"type": "node_status", "radio_id": node_id,

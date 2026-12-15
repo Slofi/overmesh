@@ -9,7 +9,7 @@ from hw_models import hw_model_name
 from config import CONFIG, CONFIG_LOCK, save_config
 from state import (
     connections, connections_lock,
-    mt_last_heard, mt_last_heard_lock, mt_via_mqtt, mt_node_position,
+    mt_last_heard, mt_last_heard_lock, mt_via_mqtt, mt_last_relay, mt_node_position,
     sse_clients, sse_lock, _sse_queue_last_ok,
 )
 
@@ -328,6 +328,7 @@ def get_node_data():
                 legacy_key = (node_id_str, "")
                 with mt_last_heard_lock:
                     via_mqtt = bool(mt_via_mqtt.get((node_id, node_id_str), False))
+                    relay_node = mt_last_relay.get((node_id, node_id_str))
                     pos_info = mt_node_position.get((node_id, node_id_str)) or {}
                 # Position source/movement from the raw-packet capture (Light B):
                 # pos_source ∈ {"LOC_INTERNAL","LOC_EXTERNAL","LOC_MANUAL",""}
@@ -343,9 +344,11 @@ def get_node_data():
                     "radio_id":     node_id,    "radio_name":   node_name,
                     "radio_status": status,
                     "id":           node_id_str,
+                    "node_num":     node.get("num"),
                     "long_name":    user.get("longName",  "Unknown"),
                     "short_name":   user.get("shortName", "?"),
                     "hw_model":     hw_model_name(user.get("hwModel")),
+                    "role":         user.get("role"),
                     "snr":          snr,         "rssi":    node.get("rssi"),
                     "battery":      battery,
                     "last_heard":   last_seen_str,
@@ -356,6 +359,9 @@ def get_node_data():
                     "is_favorite":  fav_key in favorites or legacy_key in favorites,
                     "is_ignored":   fav_key in ignored or legacy_key in ignored,
                     "via_mqtt":     via_mqtt,
+                    # Last packet's relay byte (last byte of relaying node's
+                    # number); None when direct / old firmware.
+                    "relay_node":   relay_node,
                     "pos_source":   pos_source,
                     "pos_moved":    pos_moved,
                     "air_util":     metrics.get("airUtilTx"),

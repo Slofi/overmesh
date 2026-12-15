@@ -23,6 +23,12 @@ mt_last_heard_lock = threading.Lock()
 # Guarded by mt_last_heard_lock (written in the same critical section).
 mt_via_mqtt        = {}
 
+# Last relay byte (MeshPacket.relay_node, non-zero only) seen on a packet from
+# each MT node: (radio_id, node_id) -> int 1..255 or None. Firmware 2.6+ puts
+# the LAST BYTE of the relaying node's number here (0 = direct/unknown/old
+# firmware). Guarded by mt_last_heard_lock.
+mt_last_relay      = {}
+
 # Last position packet info per node, keyed by (radio_id, node_id):
 # {source, lat, lon, ts}. The meshtastic lib's nodeDB drops the proto
 # locationSource field, so OM captures it here from the raw packet path to

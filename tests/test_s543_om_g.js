@@ -186,6 +186,7 @@ function makeApp(source, opts = {}) {
     'function dmContactName(m) { return (m.sent || m.from_id === "bot") ? (m.to_name || m.to_id) : m.from_name; }',
     'function _mtMessageRouteMeta() { return null; }',
     'function _mtMessageHopModel() { return null; }',
+    'function _mtRelayVia() { return null; }',
     'function _hopHoverTitle() { return ""; }',
     seenBlock,
     extract(source, '_mtMarkCatchUpUnread'),

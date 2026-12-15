@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request
 from config import BASE_DIR, CONFIG, CONFIG_LOCK, DATA_DIR, save_config
 from db import get_auth_setting, set_auth_setting
 from helpers import _as_bool, push_to_sse
-from mesh import connect_node
+from mesh import connect_node, get_mt_radio_info
 from state import chat_lock, chat_messages, connections, connections_lock, mc_connections, mc_connections_lock
 import logging
 log = logging.getLogger(__name__)
@@ -636,17 +636,37 @@ def api_settings_update_run():
 def api_settings_nodes():
     with connections_lock:
         statuses = {k: v.get("status", "disconnected") for k, v in connections.items()}
-    nodes = [
-        {
-            "id":         n["id"],
-            "name":       n["name"],
-            "port":       n.get("port", ""),
-            "usb_serial": n.get("usb_serial", ""),
-            "enabled":    n.get("enabled", True),
-            "status":     statuses.get(n["id"], "disconnected"),
-        }
-        for n in CONFIG["nodes"]
-    ]
+        radio_infos = {}
+        for k, v in connections.items():
+            info = dict(v.get("radio_info") or {})
+            # Refresh from the live iface while connected: DeviceMetadata can
+            # arrive just after the config wait unblocks, or fill in later.
+            if v.get("iface") is not None and (
+                not info
+                or info.get("firmware_version") in (None, "", "unknown")
+                or info.get("hardware_model") in (None, "", "unknown")
+                or info.get("role") in (None, "", "unknown")
+            ):
+                fresh = get_mt_radio_info(v.get("iface"))
+                if fresh:
+                    info = fresh
+                    v["radio_info"] = info
+            radio_infos[k] = info
+    nodes = []
+    for n in CONFIG["nodes"]:
+        info = radio_infos.get(n["id"]) or {}
+        nodes.append({
+            "id":               n["id"],
+            "name":             n["name"],
+            "port":             n.get("port", ""),
+            "usb_serial":       n.get("usb_serial", ""),
+            "enabled":          n.get("enabled", True),
+            "status":           statuses.get(n["id"], "disconnected"),
+            # Radio-reported identity at connect; "unknown" when not reported.
+            "firmware_version": info.get("firmware_version") or "unknown",
+            "hardware_model":   info.get("hardware_model") or "unknown",
+            "radio_role":       info.get("role") or "unknown",
+        })
     return jsonify({"nodes": nodes})
 
 

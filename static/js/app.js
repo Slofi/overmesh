@@ -2397,6 +2397,7 @@
           if (data.hops_away != null) node.hops_away = data.hops_away;
           if (data.snr != null) node.snr = data.snr;
           if (data.rssi != null) node.rssi = data.rssi;
+          if ('relay_node' in data) node.relay_node = data.relay_node;
           node._last_heard_live = true;
           node._last_heard_live_at = Math.floor(Date.now() / 1000);
           node.last_heard = nodeLastHeardLabel(node);
@@ -3474,6 +3475,11 @@
         : escHtml(name);
     const radioLabel = mtRadioLabel(m);
     const radioPart = radioLabel ? `${escHtml(radioLabel)} · ` : '';
+    // "Heard via": only received packets with a non-zero relay byte show it.
+    const relayVia = !m.sent ? _mtRelayVia(m.relay_node, m.radio_id || '') : null;
+    const viaStr = relayVia
+      ? ` · <span class="mt-via" title="${escHtml(relayVia.title)}">${escHtml(relayVia.label)}</span>`
+      : '';
     if (m.from_id === 'bot') {
       const target = m.to_name || m.to_id || (m.is_dm ? '?' : `CH${m.channel ?? 0}`);
       const meta = `<span class="mt-msg-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa;border-color:rgba(167,139,250,0.4)">Bot</span>${radioPart}→ ${escHtml(target)} · ${t}`;
@@ -3495,11 +3501,11 @@
     if (m.is_dm) {
       meta = m.sent
         ? `${radioPart}${t} · You → ${escHtml(m.to_name || m.to_id)}`
-        : `${radioPart}${senderSpan(m.from_id, m.from_name)} → You · ${t}${snrStr}`;
+        : `${radioPart}${senderSpan(m.from_id, m.from_name)} → You · ${t}${snrStr}${viaStr}`;
     } else {
       meta = m.sent
         ? `${radioPart}${t} · ${escHtml(m.from_name)}`
-        : `${radioPart}${senderSpan(m.from_id, m.from_name)} · ${t}${snrStr}`;
+        : `${radioPart}${senderSpan(m.from_id, m.from_name)} · ${t}${snrStr}${viaStr}`;
     }
     const statusHtml = m.sent
       ? `<div class="msg-status ${m.status || 'pending'}" data-msgid="${escHtml(m.id)}">${m.status === 'delivered' ? '✓' : m.status === 'failed' ? '✗' : '·'}</div>`
@@ -5171,6 +5177,7 @@
   function openMtNodeDetails(nodeId) {
     const n = allNodes.find(x => x.id === nodeId);
     if (!n) { showAlert('Node not found.'); return; }
+    const relayVia = _mtRelayVia(n.relay_node, n.radio_id);
     const localRows = [
       ['Network', 'Meshtastic'],
       ['Name', n.long_name],
@@ -5181,6 +5188,7 @@
       ['SNR', n.snr != null ? `${n.snr} dB` : ''],
       ['Battery', battDisplay(n.battery)],
       ['Hops', n.hops_away],
+      ['Heard via', relayVia ? relayVia.full : ''],
       ['Distance', _mtNodeDistanceLabel(n)],
       ['Latitude', n.latitude],
       ['Longitude', n.longitude],
@@ -7325,6 +7333,101 @@
     }) || null;
   }
 
+  // ── MT "heard via" (MeshPacket.relay_node) ────────────────────────────────
+  // Firmware 2.6+ sets relay_node to the LAST BYTE of the relaying node's
+  // number (0 = direct / unknown / old firmware). One byte cannot identify a
+  // node uniquely: match every NodeDB node whose number ends in that byte and
+  // never claim certainty when more than one matches. Candidates are ordered
+  // by preference: heard directly, ROUTER/REPEATER roles, recently heard.
+  function _mtNodeLastByte(n) {
+    if (!n) return null;
+    const num = n.node_num != null ? Number(n.node_num) : NaN;
+    if (Number.isFinite(num)) return num & 0xff;
+    const id = String(n.id || '').trim();
+    const hex = id.startsWith('!') ? id.slice(1) : (/^[0-9a-fA-F]+$/.test(id) ? id : '');
+    if (hex.length < 2) return null;
+    const b = parseInt(hex.slice(-2), 16);
+    return Number.isFinite(b) ? b : null;
+  }
+
+  function _mtRelayRoleIsInfra(role) {
+    if (role == null) return false;
+    const s = String(role).trim().toUpperCase();
+    if (/^\d+$/.test(s)) return [2, 3, 4].includes(Number(s));
+    return ['ROUTER', 'ROUTER_CLIENT', 'REPEATER', 'ROUTER_LATE'].includes(s);
+  }
+
+  function _mtRelayCandidates(relayByte, radioId = '') {
+    const raw = Number(relayByte);
+    if (!relayByte || !Number.isFinite(raw) || raw <= 0) return [];
+    const byte = Math.trunc(raw) & 0xff;
+    const match = n => n && n.id && !n.is_local && _mtNodeLastByte(n) === byte;
+    let pool = (allNodes || []).filter(match);
+    if (radioId) {
+      const sameRadio = pool.filter(n => n.radio_id === radioId);
+      if (sameRadio.length) pool = sameRadio;
+    }
+    const cands = pool.map(n => {
+      const usable = v => v && v !== '-' && v !== '?' && v !== 'Unknown';
+      const name = (usable(n.long_name) ? n.long_name : '')
+        || (usable(n.short_name) ? n.short_name : '')
+        || n.id;
+      return {
+        id: n.id,
+        name,
+        shortName: n.short_name || '',
+        role: n.role,
+        hopsAway: n.hops_away,
+        lastHeard: Number(n.last_heard_ts) || 0,
+        heardDirect: n.hops_away != null && Number(n.hops_away) === 0,
+        relayRole: _mtRelayRoleIsInfra(n.role),
+      };
+    });
+    cands.sort((a, b) =>
+      (Number(b.heardDirect) - Number(a.heardDirect))
+      || (Number(b.relayRole) - Number(a.relayRole))
+      || (b.lastHeard - a.lastHeard));
+    return cands;
+  }
+
+  function _mtRelayVia(relayByte, radioId = '') {
+    const raw = Number(relayByte);
+    if (relayByte == null || !Number.isFinite(raw) || raw <= 0) return null;
+    const byte = Math.trunc(raw) & 0xff;
+    const hex = '0x' + byte.toString(16).padStart(2, '0');
+    const cands = _mtRelayCandidates(byte, radioId);
+    if (cands.length === 1) {
+      const c = cands[0];
+      return {
+        status: 'exact', byte, candidate: c, candidates: cands,
+        label: `via ${c.name}`,
+        full: `via ${c.name}`,
+        title: `Relayed by ${c.name} (${c.id})`,
+      };
+    }
+    if (cands.length > 1) {
+      const names = cands.map(c => c.name).join(', ');
+      return {
+        status: 'ambiguous', byte, candidates: cands,
+        label: `via ? (${cands.length} candidates)`,
+        full: `via ? (${cands.length} candidates: ${names})`,
+        title: `1-byte relay ${hex} matches ${cands.length} nodes: ${names}`,
+      };
+    }
+    return {
+      status: 'unknown', byte, candidates: [],
+      label: 'via ?',
+      full: 'via ?',
+      title: `Relay byte ${hex} matches no known node`,
+    };
+  }
+
+  function _mtRelayViaHtml(relayByte, radioId = '') {
+    const via = _mtRelayVia(relayByte, radioId);
+    if (!via) return '';
+    return ` <span class="mt-via" title="${escHtml(via.title)}">${escHtml(via.full)}</span>`;
+  }
+
   function _mtHopRouteLabel(hops) {
     if (hops == null) return 'route';
     return hops === 0 ? 'direct' : `${hops} hop${hops !== 1 ? 's' : ''}`;
@@ -7437,6 +7540,7 @@
     const position = entry.lat != null && entry.lon != null
       ? `${Number(entry.lat).toFixed(5)}, ${Number(entry.lon).toFixed(5)}`
       : (node.latitude != null && node.longitude != null ? `${Number(node.latitude).toFixed(5)}, ${Number(node.longitude).toFixed(5)}` : '');
+    const relayVia = _mtRelayVia(entry.relay_node, entry.radio_id || activeRadioId);
     const rows = [
       ['Network', 'Meshtastic'],
       ['Packet type', _mtSensePacketTypeLabel(entry)],
@@ -7447,6 +7551,7 @@
       ['SNR', entry.snr != null ? `${entry.snr} dB` : ''],
       ['RSSI', entry.rssi != null ? `${entry.rssi} dBm` : ''],
       ['Hops', entry.hops != null ? (Number(entry.hops) === 0 ? 'Direct' : `${entry.hops} hop${Number(entry.hops) !== 1 ? 's' : ''}`) : ''],
+      ['Heard via', relayVia ? relayVia.full : ''],
       ['Battery', battDisplay(entry.battery)],
       ['Voltage', entry.voltage != null ? `${Number(entry.voltage).toFixed ? Number(entry.voltage).toFixed(2) : entry.voltage} V` : ''],
       ['Position', position],
@@ -11417,12 +11522,13 @@
 
   function nodePopupHtml(n) {
     const distanceText = _mtNodeDistanceLabel(n);
+    const relayViaHtml = _mtRelayViaHtml(n.relay_node, n.radio_id || '');
     return `
       <div class="map-popup-name">${escHtml(n.long_name)}${n.is_local ? '<span class="map-popup-local">YOU</span>' : ''}${mqttTag(n.via_mqtt)}</div>
       <div><b>Short:</b> ${escHtml(n.short_name)}${n.hw_model ? ` &nbsp;<span style="color:var(--muted);font-size:10px">${escHtml(n.hw_model)}</span>` : ''}</div>
       <div><b>SNR:</b> ${snrStr(n.snr)} &nbsp; <b>Battery:</b> ${battStr(n.battery)}</div>
       <div><b>Hops:</b> ${n.hops_away ?? '-'} &nbsp; <b>Distance:</b> ${escHtml(distanceText)}</div>
-      <div><b>Last seen:</b> <span class="map-popup-lh" data-ts="${n.last_heard_ts || 0}">${n.last_heard_ts ? senseTimeAgo(n.last_heard_ts) : '-'}</span></div>
+      <div><b>Last seen:</b> <span class="map-popup-lh" data-ts="${n.last_heard_ts || 0}">${n.last_heard_ts ? senseTimeAgo(n.last_heard_ts) : '-'}</span>${relayViaHtml}</div>
       <div style="color:var(--muted);font-size:11px;margin-top:2px">${n.latitude.toFixed(5)}, ${n.longitude.toFixed(5)}</div>
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
         <button class="map-popup-btn" title="Show in Nodes list" onclick="showNodeInList('${jsSafe(n.id)}')">List</button>
@@ -13197,7 +13303,12 @@
       }
       list.innerHTML = data.nodes.map(n => {
         const dot = n.status === 'connected' ? 'dot-connected' : n.status === 'connecting' ? 'dot-connecting' : 'dot-disconnected';
-        return `<div class="radio-row">
+        // Radio-reported identity at connect; "unknown" when the radio did
+        // not report it (no DeviceMetadata at connect).
+        const fw = n.firmware_version || 'unknown';
+        const hw = n.hardware_model || 'unknown';
+        const role = n.radio_role || 'unknown';
+        return `<div class="radio-row" data-radio-id="${escHtml(n.id)}">
           <span class="status-dot ${dot}"></span>
           <span class="radio-row-name">${escHtml(n.name)}</span>
           <span class="radio-row-port" title="${escHtml(n.usb_serial || n.port)}">${escHtml(n.usb_serial ? n.port + ' ⬡' : n.port)}</span>
@@ -13214,6 +13325,9 @@
           <button class="btn-secondary" style="font-size:11px;padding:3px 8px;color:var(--red);border-color:var(--red);margin-left:4px"
             title="Permanently delete this radio and wipe all its message history. Cannot be undone"
             onclick="settingsDeleteNode('${jsSafe(n.id)}','${jsSafe(n.name)}')">Delete</button>
+          <div class="radio-row-meta" style="flex-basis:100%;font-size:11px;color:var(--muted);padding-left:18px">
+            Firmware <span class="radio-row-firmware">${escHtml(fw)}</span> · Hardware <span class="radio-row-hardware">${escHtml(hw)}</span> · Role <span class="radio-row-role">${escHtml(role)}</span>
+          </div>
         </div>`;
       }).join('');
   }
@@ -24657,11 +24771,12 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const sensePopupContent = () => {
       const lbl = n.name && n.name !== 'null' ? n.name : n.from_id;
       const safeName = jsSafe(lbl);
+      const relayViaHtml = _mtRelayViaHtml(n.relay_node, n.radio_id || activeRadioId || '');
       const rows = [
         `<div class="map-popup-name">${escHtml(lbl)}</div>`,
         n.snr     != null ? `<div><b>SNR:</b> ${n.snr.toFixed ? n.snr.toFixed(1) : n.snr} dB</div>` : null,
         n.hops    != null ? `<div><b>Hops:</b> ${n.hops === 0 ? 'Direct' : `${n.hops} hop${n.hops !== 1 ? 's' : ''} away`}</div>` : null,
-        n.ts      != null ? `<div><b>Last seen:</b> <span class="map-popup-lh" data-ts="${n.ts}">${senseTimeAgo(n.ts)}</span></div>` : null,
+        n.ts      != null ? `<div><b>Last seen:</b> <span class="map-popup-lh" data-ts="${n.ts}">${senseTimeAgo(n.ts)}</span>${relayViaHtml}</div>` : null,
         n.battery != null ? `<div><b>Battery:</b> ${n.battery}%</div>` : null,
         n.voltage != null ? `<div><b>Voltage:</b> ${n.voltage.toFixed ? n.voltage.toFixed(2) : n.voltage}V</div>` : null,
         n.alt     != null ? `<div><b>Alt:</b> ${n.alt}m</div>` : null,
@@ -25032,9 +25147,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
 
   function _senseNodeMeta(n) {
     const hasGps = n.lat != null && n.lon != null;
+    const relayVia = _mtRelayVia(n.relay_node, n.radio_id || activeRadioId);
     const meta = [
       n.snr      != null ? `SNR ${n.snr.toFixed ? n.snr.toFixed(1) : n.snr} dB` : null,
       n.hops     != null ? `${n.hops} hop${n.hops !== 1 ? 's' : ''}` : null,
+      relayVia   ? relayVia.full : null,
       n.battery  != null ? (n.battery === 101 ? '🔌' : `🔋 ${n.battery}%`) : null,
       n.voltage  != null ? `${n.voltage.toFixed ? n.voltage.toFixed(2) : n.voltage}V` : null,
       n.alt      != null ? `Alt ${n.alt}m` : null,
@@ -25139,6 +25256,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     dataRow += (n.route ? ` · route: ${n.route.map(escHtml).join(' → ')}` : '');
     dataRow += (n.text ? ` · "${escHtml(String(n.text).slice(0, 70))}${String(n.text).length > 70 ? '…' : ''}"` : '');
     dataRow += (n.neighbor_count != null ? ` · ${n.neighbor_count} neighbors` : '');
+    const relayVia = _mtRelayVia(n.relay_node, n.radio_id || activeRadioId);
+    dataRow += (relayVia ? ` · ${escHtml(relayVia.full)}` : '');
     dataRow = dataRow.replace(/^ · /, '');
     const routeMeta = _mtSenseRouteMeta(n);
     const routeKey = routeMeta ? _mtRouteKey(routeMeta.targetId || n.from_id, n.radio_id || activeRadioId) : '';
@@ -25210,6 +25329,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       text: m.text,
       ts: m.ts || Math.floor(Date.now() / 1000),
       radio_id: m.radio_id,
+      relay_node: m.relay_node,
       msg_id: m.id,
       pkt_id: m.pkt_id,
     });
@@ -25460,9 +25580,16 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           .map(([v,n]) => `<option value="${escHtml(v)}">${escHtml(n)}</option>`).join('');
         presetSel.value = d.modem_preset;
 
-        // Show hw_model next to the Identity & role group title if available
+        // Identity hint: reported hardware, firmware and role ("unknown" when
+        // the radio did not report them at connect).
         const hwEl = document.getElementById('node-cfg-hw');
-        if (hwEl) hwEl.textContent = d.hw_model || '';
+        if (hwEl) {
+          const metaHw = d.hardware_model && d.hardware_model !== 'unknown' ? d.hardware_model : '';
+          const hwPart = metaHw || d.hw_model || 'unknown';
+          const fwPart = d.firmware_version || 'unknown';
+          const rolePart = d.radio_role || 'unknown';
+          hwEl.textContent = `${hwPart} · fw ${fwPart} · ${rolePart}`;
+        }
 
         content.style.display = '';
         // Import lives inside the MT Channels group since S472, so it shows whenever a node is loaded

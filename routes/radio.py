@@ -16,7 +16,7 @@ from helpers import (
     push_to_sse,
     remember_fixed_node_position,
 )
-from mesh import DEVICE_ROLES, LORA_REGIONS, MODEM_PRESETS, get_iface_by_radio
+from mesh import DEVICE_ROLES, LORA_REGIONS, MODEM_PRESETS, get_iface_by_radio, get_mt_radio_info
 from state import chat_lock, chat_messages, connections, connections_lock
 from routes.mc import _qr_svg
 import logging
@@ -162,10 +162,23 @@ def api_radio_config_get(radio_id):
         wifi_ssid     = _str(lc,  "network", "wifi_ssid")
         wifi_psk_set  = bool(_str(lc, "network", "wifi_psk"))
 
+        # Radio-reported identity from DeviceMetadata (filled during connect).
+        # Read-only; "unknown" for anything the radio did not report. The
+        # editable `role` below is still the LocalConfig device role.
+        radio_info = get_mt_radio_info(iface)
+        with connections_lock:
+            if connections.get(radio_id):
+                connections[radio_id]["radio_info"] = radio_info
+
         return jsonify({
             "long_name":    user.get("longName",  ""),
             "short_name":   user.get("shortName", ""),
             "hw_model":     user.get("hwModel",   ""),
+            # radio-reported identity (read-only)
+            "radio_info":       radio_info,
+            "firmware_version": radio_info["firmware_version"],
+            "hardware_model":   radio_info["hardware_model"],
+            "radio_role":       radio_info["role"],
             # device
             "role":                  role,
             "led_heartbeat_disabled": led_heartbeat_disabled,

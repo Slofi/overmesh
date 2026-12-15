@@ -770,7 +770,10 @@ def init_msgs_db(db_path):
             c.execute("ALTER TABLE messages ADD COLUMN reply_pkt_id INTEGER DEFAULT 0")
         except sqlite3.OperationalError:
             pass
-        for col in ("hop_start", "hop_limit", "hops"):
+        # relay_node: MeshPacket.relay_node (1-byte last byte of the relaying
+        # node's number) for "heard via"; NULL for direct/old firmware. Guarded
+        # migration so existing per-radio DBs upgrade in place.
+        for col in ("hop_start", "hop_limit", "hops", "relay_node"):
             try:
                 c.execute(f"ALTER TABLE messages ADD COLUMN {col} INTEGER DEFAULT NULL")
             except sqlite3.OperationalError:
@@ -1217,8 +1220,8 @@ def save_message(msg):
         with get_msgs_db(radio_id) as conn:
             conn.execute('''
                 INSERT OR IGNORE INTO messages
-                    (id, from_id, from_name, to_id, to_name, channel, text, ts, sent, is_dm, status, radio_id, pkt_id, is_emoji, reply_pkt_id, hop_start, hop_limit, hops)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, from_id, from_name, to_id, to_name, channel, text, ts, sent, is_dm, status, radio_id, pkt_id, is_emoji, reply_pkt_id, hop_start, hop_limit, hops, relay_node)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 msg['id'], msg.get('from_id'), msg.get('from_name'),
                 msg.get('to_id'), msg.get('to_name'), msg.get('channel', 0),
@@ -1233,6 +1236,7 @@ def save_message(msg):
                 msg.get('hop_start'),
                 msg.get('hop_limit'),
                 msg.get('hops'),
+                msg.get('relay_node'),
             ))
             conn.execute('''
                 DELETE FROM messages WHERE id NOT IN (

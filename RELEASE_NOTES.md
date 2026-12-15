@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.15.9
+
+### Added
+
+- **Info for every radio.** Settings > Meshtastic and Settings > MeshCore both start with an Info section for each radio: firmware, battery, uptime, noise floor, airtime and packet counts. The MeshCore values used to sit in the collapsed Device group. The Meshtastic values are new: the radio sends them every 15 minutes, and the refresh button asks for them at once without transmitting anything over the air.
+
 ## 2026.12.15.8
 
 ### Added

@@ -1,5 +1,13 @@
 # OverMesh Release Notes
 
+## 2026.12.15.7
+
+### Added
+
+- **MT: heard via.** Meshtastic messages show which node passed them on, where the radio reports it: "via <name>", or "via ? (N candidates)" when the short relay code fits more than one node.
+- **MT: who hears whom.** Nodes that run the Neighbor Info module report which nodes they hear directly. The node popup lists them with their signal ("Hears directly", "Heard directly by"), and the map layer panel can draw them as lines ("Neighbour links", off by default). OverMesh only listens for these reports and sends nothing.
+- **MT radio details.** Settings > Meshtastic shows each radio's firmware version, hardware and role, and whether its own Neighbor Info module is on.
+
 ## 2026.12.15.6
 
 ### Added

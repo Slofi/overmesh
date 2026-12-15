@@ -2528,6 +2528,38 @@ def _mc_message_path_fields(msg, rx=None):
     }
 
 
+def _rx_packet_identity(rx):
+    """Stable identity of a received packet's PAYLOAD (never its path).
+
+    Copies of one packet heard over different paths carry identical payload
+    bytes; only the path header differs. The meshcore RX-log parser stores
+    pkt_payload (bytes after header/path) and pkt_hash (4-byte hash of it);
+    GRP_TXT also exposes chan_hash/cipher_mac/crypted. Any of these proves two
+    RX entries are copies of the same packet. None = no payload evidence.
+    """
+    if not rx:
+        return None
+    payload = rx.get("pkt_payload")
+    if payload:
+        if isinstance(payload, (bytes, bytearray, memoryview)):
+            raw = bytes(payload)
+            if raw:
+                return "payload:" + hashlib.sha256(raw).hexdigest()
+        else:
+            text = str(payload).strip().lower()
+            if text and len(text) % 2 == 0 and re.fullmatch(r"[0-9a-f]+", text):
+                return "payload:" + hashlib.sha256(bytes.fromhex(text)).hexdigest()
+    pkt_hash = rx.get("pkt_hash")
+    if pkt_hash not in (None, "", 0, "0"):
+        return "pkthash:" + str(pkt_hash)
+    crypted = str(rx.get("crypted") or "").strip().lower()
+    if crypted:
+        mac = str(rx.get("cipher_mac") or "").strip().lower()
+        chan = str(rx.get("chan_hash") or "").strip().lower()
+        return f"grp:{chan}:{mac}:{crypted}"
+    return None
+
+
 def _rx_copy_from_entry(msg, rx):
     if not rx:
         return None
@@ -2542,6 +2574,7 @@ def _rx_copy_from_entry(msg, rx):
         "rx_snr": rx.get("snr"),
         "payload_type": rx.get("payload_typename"),
         "first_seen": rx.get("stored_at", time.time()),
+        "pkt_identity": _rx_packet_identity(rx),
     }
 
 
@@ -2828,11 +2861,76 @@ def _copy_first_seen_rank(copy):
         return 0.0
 
 
+def _copy_confidence_rank(copy):
+    """Confidence first (OM-P): high < medium < low/none."""
+    value = str((copy or {}).get("confidence") or "").strip().lower()
+    if value == "high":
+        return 0
+    if value == "medium":
+        return 1
+    return 2
+
+
+def _is_flood_route(route):
+    return "FLOOD" in str(route or "").upper()
+
+
+def _flood_paths_consistent(hops_a, hops_b):
+    """Two copies of one flooded packet share the sender-side prefix.
+
+    Copies of one flood packet either start at the same first hop or one path
+    is a prefix of the other (an empty path is the direct copy). A 1-hop path
+    through a local repeater while a high copy ran through 4 hops is not that.
+    """
+    a = list(hops_a or [])
+    b = list(hops_b or [])
+    if not a or not b:
+        return True
+    if a[0] == b[0]:
+        return True
+    short, long_path = (a, b) if len(a) <= len(b) else (b, a)
+    return long_path[:len(short)] == short
+
+
+def _rx_copy_attachment_check(candidate, existing_copies):
+    """Should `candidate` be attached to the message's existing RX copies?
+
+    Returns (attach_ok, payload_proven).
+    * Payload/hash data on both sides: equal -> proven same packet (high);
+      unequal -> provably another packet, refused.
+    * Without payload data, a FLOOD copy must be path-consistent with a
+      high-confidence copy of the same message. Genuine alternate routes (same
+      first hop, different later hops) stay attached.
+    """
+    existing = [c for c in (existing_copies or []) if c]
+    if not candidate:
+        return False, False
+    cand_id = candidate.get("pkt_identity")
+    other_ids = [c.get("pkt_identity") for c in existing if c.get("pkt_identity")]
+    if cand_id and other_ids:
+        if any(other_id != cand_id for other_id in other_ids):
+            return False, False
+        return True, True
+    if _is_flood_route(candidate.get("route_type")):
+        high = [c for c in existing
+                if str(c.get("confidence") or "").strip().lower() == "high"]
+        if high:
+            cand_hops = _rx_obs_hops(candidate)
+            if not any(_flood_paths_consistent(cand_hops, _rx_obs_hops(h)) for h in high):
+                return False, False
+    return True, False
+
+
 def _best_rx_copy(copies):
     copies = list(copies or [])
     if not copies:
         return None
-    return sorted(copies, key=lambda c: (_copy_path_len_rank(c), -_copy_rssi_rank(c), _copy_first_seen_rank(c)))[0]
+    return sorted(copies, key=lambda c: (
+        _copy_confidence_rank(c),
+        _copy_path_len_rank(c),
+        -_copy_rssi_rank(c),
+        _copy_first_seen_rank(c),
+    ))[0]
 
 
 def _apply_rx_copies_to_message(msg, copies):
@@ -2895,13 +2993,26 @@ def _enrich_recent_message_from_rx(config_id, rx, name):
     copy = _rx_copy_from_entry(msg, rx)
     if not copy:
         return
+    existing_copies = list(msg.get("rx_copies") or [])
+    attach_ok, payload_proven = _rx_copy_attachment_check(copy, existing_copies)
+    if not attach_ok:
+        log.info(
+            "[MC:%s] Ignored RX copy for message %s: payload/path belongs to another packet (path_len=%s)",
+            name, msg.get("id"), copy.get("path_len"),
+        )
+        return
     chan_idx = msg.get("channel_idx")
     if chan_idx is None:
         chan_idx = msg.get("channel")  # stored sse_msg uses "channel" for the idx
     chan_hash = _mc_channel_hash_for(config_id, chan_idx)
-    copy["confidence"] = _rx_correlation_confidence(
-        {**msg, "channel_hash": chan_hash}, rx, late=True, now_ts=now_ts
-    )
+    if payload_proven:
+        # Identical payload bytes/hash on both copies: this IS the same packet
+        # over another path, so the correlation is proven, not a timing guess.
+        copy["confidence"] = "high"
+    else:
+        copy["confidence"] = _rx_correlation_confidence(
+            {**msg, "channel_hash": chan_hash}, rx, late=True, now_ts=now_ts
+        )
     old_key = (
         msg.get("path"), msg.get("path_len"), msg.get("path_hash_size"),
         msg.get("rx_rssi"), msg.get("rx_snr"), msg.get("rx_confidence"), len(msg.get("rx_copies") or []),

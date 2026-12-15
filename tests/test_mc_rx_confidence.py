@@ -153,29 +153,32 @@ class McMessageBadgeTests(unittest.TestCase):
         self.assertEqual(msg["path"], "aa")
         self.assertEqual(msg["rx_confidence"], "high")
 
-    def test_badge_follows_shown_path_even_when_another_copy_is_higher(self):
+    def test_high_copy_beats_shorter_low_copy(self):
+        # OM-P (Filip, 2026-12-15): confidence first. A shorter low/medium copy
+        # may no longer beat the high copy whose packet was actually confirmed.
         msg = {"subtype": "channel"}
         copies = [
             self._copy(1, "low", "aa", rssi=-95),
             self._copy(4, "high", "bb", rssi=-50),
         ]
         mesh_mc._apply_rx_copies_to_message(msg, copies)
-        self.assertEqual(msg["path"], "aa")
-        self.assertEqual(msg["rx_confidence"], "low")
+        self.assertEqual(msg["path"], "bb")
+        self.assertEqual(msg["rx_confidence"], "high")
 
     def test_unparseable_first_seen_does_not_break_the_message(self):
         # EST-85 sweep: the copy sort key cast first_seen with a bare float(),
         # while the sibling path_len/rssi ranks guarded. One malformed timestamp
         # raised ValueError out of the live message path. It must be treated like
-        # a missing one (0.0) and the copy ordering must still hold.
+        # a missing one (0.0) and the copy ordering must still hold. With equal
+        # confidence, path_len still decides first (OM-P).
         msg = {"subtype": "channel"}
         copies = [
-            self._copy(2, "high", "aa"),
-            {**self._copy(1, "low", "bb"), "first_seen": "not-a-number"},
+            self._copy(2, "medium", "aa"),
+            {**self._copy(1, "medium", "bb"), "first_seen": "not-a-number"},
         ]
         mesh_mc._apply_rx_copies_to_message(msg, copies)
         self.assertEqual(msg["path"], "bb")   # path_len still decides first
-        self.assertEqual(msg["rx_confidence"], "low")
+        self.assertEqual(msg["rx_confidence"], "medium")
 
 
 class McChannelHashCacheTests(unittest.TestCase):

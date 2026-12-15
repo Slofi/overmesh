@@ -20,6 +20,7 @@ from flask import Blueprint, jsonify, request
 from config import CONFIG, CONFIG_LOCK, save_config
 from helpers import _as_bool, push_to_sse
 from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
+                     _apply_rx_copies_to_message,
                      _mc_register_sent_channel_watch,
                      send_chan_msg, send_dm, send_advert, refresh_contacts,
                      refresh_contacts_authoritative,
@@ -912,7 +913,14 @@ def api_mc_messages(radio_id):
     except (TypeError, ValueError):
         limit = 500
     limit = max(1, min(limit, 2000))
-    return jsonify({"messages": load_mc_messages(radio_id, limit=limit)})
+    messages = load_mc_messages(radio_id, limit=limit)
+    for row in messages:
+        # OM-P: re-pick the primary copy on read for rows stored under the old
+        # path-length-first rule, so an old 1-hop medium copy can no longer
+        # hide the 4-hop high copy. The DB row itself is not rewritten.
+        if row.get("rx_copies"):
+            _apply_rx_copies_to_message(row, row["rx_copies"])
+    return jsonify({"messages": messages})
 
 
 @bp.route("/api/mc/<radio_id>/messages/channel/<int:idx>", methods=["DELETE"])

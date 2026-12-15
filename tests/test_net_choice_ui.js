@@ -82,6 +82,9 @@ const STUBS = [
   // EST-325: the real setChatNetwork closes the hop pop-over when the network
   // changes. This harness has no chat DOM, so the close is a no-op here.
   'function _closeHopPopover(){}',
+  // S543 OM-Y: setChatNetwork now kicks off the MT channel fetch. This harness
+  // tests the network choice only, so the loader is a no-op here.
+  'function _loadMtChatChannels(){}',
   'function _updateMcChatRadioLabel(){}',
   'function renderMcMessages(){}',
   // S529: setChatNetwork now lands the shown chat at the bottom. This harness

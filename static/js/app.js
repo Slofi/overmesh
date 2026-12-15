@@ -1411,6 +1411,7 @@
   // ── Chat ───────────────────────────────────────────────────────────────────
   let chatChannel    = 0;
   let chatChannels   = [];
+  let _mtChannelsFetch = null;   // { radioId } while an MT channel fetch is in flight (S543 OM-Y)
   let chatSSE        = null;
   let chatMsgs       = [];
   let closedDmTabs        = (() => { try { return new Set(JSON.parse(localStorage.getItem('closedDmTabs') || '[]')); } catch(e) { return new Set(); } })();
@@ -1868,6 +1869,9 @@
     else {
       _updateMtInput();
       _chatScrollApply(document.getElementById('chat-messages'), `mt|${activeRadioId || ''}|${chatChannel}`, { force: true });
+      // Switching to MT is also an opening of its channel list (S543 OM-Y):
+      // fetch it here so the tabs are ready whichever pill or path made the choice.
+      _loadMtChatChannels();
     }
     // Keep the paired Sense pill in step — WITHOUT the map-focus part, because the ordinary Map filter must keep its
     // own independent MT/MC state (his 2026-10-16 note: both networks can stay selected there).
@@ -2081,31 +2085,7 @@
     // (found by Filip's browser test, 2026-10-16: "after the refresh it went to MT").
     _setNetChoice(_netChoice, { remember: false, syncChat: false });
     if (chatNetwork === 'mt') {
-      const chRadioParam = activeRadioId ? `?radio_id=${encodeURIComponent(activeRadioId)}` : '';
-      const tabAtFetchTime = currentTab;
-      const radioAtFetchTime = activeRadioId;
-      fetch(BASE_PATH + `/api/chat/channels${chRadioParam}`).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(chs => {
-        // Discard if user switched away from chat tab or switched radio while fetch was in flight
-        if (currentTab !== tabAtFetchTime || activeRadioId !== radioAtFetchTime) return;
-        chatChannels = chs;
-        // Only set default channel on first load; preserve DM tabs and valid channel selections
-        const validChannel = typeof chatChannel === 'string'
-          ? chatChannel.startsWith('dm:')   // DM tabs are always kept
-          : chs.some(ch => ch.index === chatChannel);
-        if (!validChannel) chatChannel = chs[0]?.index ?? 0;
-        renderChannelTabs();
-        // The visible channel's dot is NOT cleared here (S541): this runs on every
-        // page load, Chat-tab switch and Refresh, so it wiped the dot of a message
-        // that arrived unseen. A dot clears when its chat is clicked, as on MC.
-        if (currentTab === 'chat') {
-          renderMessages();  // always sync message area with active channel/tab
-          _updateMtInput();
-        }
-      }).catch(e => console.warn('Chat channel init failed:', e));
-      fetch(BASE_PATH + '/api/status').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(s => {
-        const activeName = activeRadioId && s[activeRadioId] ? s[activeRadioId].name : Object.values(s).map(x => x.name).join(', ');
-        document.getElementById('chat-radio').textContent = '📡 ' + activeName;
-      }).catch(() => {});
+      _loadMtChatChannels();
     } else {
       _updateMcChatRadioLabel();
       renderMcMessages();
@@ -2113,6 +2093,45 @@
     }
     if (chatSSE) return;
     _liveFeedOpen();
+  }
+
+  // MT channels and the chat radio label are needed as soon as MT is the active
+  // network, not only when the Chat tab was already showing MT during initChat
+  // (S543 OM-Y). setChatNetwork(), initChat() and a radio change all call here;
+  // one fetch per radio at a time keeps those paths from refetching the same list.
+  function _loadMtChatChannels() {
+    if (chatNetwork !== 'mt') return;
+    const radioAtFetchTime = activeRadioId || null;
+    if (_mtChannelsFetch && _mtChannelsFetch.radioId === radioAtFetchTime) return;
+    const token = { radioId: radioAtFetchTime };
+    _mtChannelsFetch = token;
+    const chRadioParam = radioAtFetchTime ? `?radio_id=${encodeURIComponent(radioAtFetchTime)}` : '';
+    fetch(BASE_PATH + `/api/chat/channels${chRadioParam}`).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(chs => {
+      // Discard a response for a radio that changed while the fetch was in flight.
+      // The tab is deliberately not part of this guard: switching to MT from the
+      // Map/Sense pill while Chat is hidden must still fill the list (S543 OM-Y).
+      if (activeRadioId !== radioAtFetchTime) return;
+      chatChannels = chs;
+      // Only set default channel on first load; preserve DM tabs and valid channel selections
+      const validChannel = typeof chatChannel === 'string'
+        ? chatChannel.startsWith('dm:')   // DM tabs are always kept
+        : chs.some(ch => ch.index === chatChannel);
+      if (!validChannel) chatChannel = chs[0]?.index ?? 0;
+      renderChannelTabs();
+      // The visible channel's dot is NOT cleared here (S541): this runs on every
+      // page load, Chat-tab switch and Refresh, so it wiped the dot of a message
+      // that arrived unseen. A dot clears when its chat is clicked, as on MC.
+      if (currentTab === 'chat' && chatNetwork === 'mt') {
+        renderMessages();  // always sync message area with active channel/tab
+        _updateMtInput();
+      }
+    }).catch(e => console.warn('Chat channel init failed:', e)).finally(() => {
+      if (_mtChannelsFetch === token) _mtChannelsFetch = null;
+    });
+    fetch(BASE_PATH + '/api/status').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(s => {
+      const activeName = activeRadioId && s[activeRadioId] ? s[activeRadioId].name : Object.values(s).map(x => x.name).join(', ');
+      document.getElementById('chat-radio').textContent = '📡 ' + activeName;
+    }).catch(() => {});
   }
 
   // Main live-feed handler. A named function, so the feed owner can attach it to

@@ -2627,3 +2627,29 @@
         padding-right: 10px;
       }
     }
+
+    /* S543 OM-T: "Trace there and back" result panel in the MC route editor. */
+    .mc-route-trace-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    .mc-route-trace-table th {
+      text-align: left;
+      color: var(--muted);
+      font-weight: 500;
+      padding: 3px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .mc-route-trace-table td {
+      padding: 3px 6px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .mc-route-trace-nodata {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 6px;
+    }
+    .mc-route-trace-busy { text-align: left; }

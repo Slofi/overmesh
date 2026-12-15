@@ -5054,6 +5054,9 @@
     _mcRemoteFlushQueuedAdvert();
     _editWpId    = null;
     _editNoteId  = null;
+    if (_mcRouteEditor && _mcRouteEditor.trace && _mcRouteEditor.trace.timer) {
+      try { clearTimeout(_mcRouteEditor.trace.timer); } catch(e) {}
+    }
     _mcRouteEditor = null;
     _mcRouteDropMap();
     if (_nodeInfoTimer) { clearInterval(_nodeInfoTimer); _nodeInfoTimer = null; }
@@ -14640,6 +14643,7 @@
       statusKind: '',
       picker: true,     // the map is the point of this screen, so it opens by default
       pickTarget: null, // repeater prefix currently shown in the picker info card
+      trace: null,      // out-and-back trace state (S543 OM-T)
     };
     _mcRouteDropMap();
     openModal(`MC Route: ${_mcRouteEditor.contactName}`, '');
@@ -14703,6 +14707,7 @@
       </div>
       <div id="mc-route-candidates-slot"></div>
       <div id="mc-route-status-slot"></div>
+      <div id="mc-route-trace-slot"></div>
       <div class="mc-route-actions" id="mc-route-actions-slot"></div>`;
     if (st.alwaysFlood) _mcRouteDropMap();
     _mcRouteRefresh();
@@ -14716,6 +14721,7 @@
     _mcRouteRenderCandidates();
     _mcRouteRenderStatus();
     _mcRouteRenderActions();
+    _mcRouteRenderTrace();
     _mcRouteRenderPickInfo();
     _mcRouteSyncMapMarkers();
   }
@@ -14805,10 +14811,16 @@
     const lastHeardBtn = hasLastHeard && !st.alwaysFlood
       ? `<button class="btn" ${locked ? 'disabled' : ''} title="Fill the editor with the reverse of the last path heard from this contact (sender → us becomes us → sender). Nothing is saved until you press Save." onclick="mcRouteUseLastHeardPath()">Use last heard path (reversed)</button>`
       : '';
+    const traceBlock = typeof _mcRouteTraceBlockReason === 'function' ? _mcRouteTraceBlockReason(st) : '';
+    const traceTitle = traceBlock
+      ? `${traceBlock} Sends a trace along this route and back.`
+      : 'Sends a trace along this route and back';
     el.innerHTML = `
       ${lastHeardBtn}
+      <button class="btn" id="mc-route-trace-btn" title="${escHtml(traceTitle)}" ${traceBlock ? 'disabled' : ''} onclick="mcRouteTracePath()">Trace there and back</button>
       <button class="btn" ${locked ? 'disabled' : ''} onclick="mcRouteClearPath()">Clear path</button>
-      <button class="btn btn-net-mc active" ${locked ? 'disabled' : ''} onclick="saveMcRouteEditor(false)">${saveLabel}</button>`;
+      <button class="btn btn-net-mc active" ${locked ? 'disabled' : ''} onclick="saveMcRouteEditor(false)">${saveLabel}</button>
+      <div class="mc-route-trace-caption" style="flex-basis:100%;font-size:11px;color:var(--muted);margin-top:2px">${escHtml((traceBlock ? `${traceBlock} ` : '') + 'Sends a trace along this route and back' + (Number(st.pathHashMode) === 2 ? ' (4-byte hop hashes for TRACE; firmware has no 3-byte TRACE)' : '') + '. Nothing is saved.')}</div>`;
   }
 
   function _mcRouteRenderPickInfo() {
@@ -15265,6 +15277,232 @@
         _mcRouteRefresh();
       }
     }
+  }
+
+  // ---- MC route trace: out and back (S543 OM-T) ----------------------------
+  // Sends a direct TRACE along the hops currently in the editor, out to the
+  // far repeater and back through the same route ([A,B,C] -> A B C B A).
+  // Nothing is saved. The result arrives as mc_trace_data for our tag.
+  function _mcRouteTraceBlockReason(st) {
+    if (!st) return '';
+    if (st.trace && st.trace.status === 'busy') return 'A trace is already waiting for its result.';
+    if (!Array.isArray(st.selected) || st.selected.length === 0) return 'Add at least one hop to trace.';
+    const radioConnected = (typeof mcLastStatus !== 'undefined')
+      && mcLastStatus[st.radioId]?.status === 'connected';
+    if (!radioConnected) return 'Radio not connected: connect the radio to send a trace.';
+    if (typeof _silentMode !== 'undefined' && _silentMode) return 'Silent Running is on: transmissions are blocked.';
+    return '';
+  }
+
+  function _mcRouteTraceHopLabel(prefix, radioId) {
+    const hop = findMcContactByKeyPrefix(prefix, radioId);
+    return hop?.long_name || hop?.name || hop?.id || prefix;
+  }
+
+  function _mcRouteTraceOutAndBackLabels(hopPrefixes, radioId) {
+    const out = (hopPrefixes || []).map(p => _mcRouteTraceHopLabel(p, radioId));
+    return out.concat(out.slice(0, -1).reverse());
+  }
+
+  function _mcRouteSnrText(snr) {
+    if (snr == null || snr === '' || !Number.isFinite(Number(snr))) return '-';
+    return `${Number(snr)} dB`;
+  }
+
+  function _mcRouteTraceSplitPath(hex, hashSize) {
+    const size = Math.max(1, Math.min(8, Number(hashSize) || 1));
+    const chars = size * 2;
+    const h = String(hex || '').toLowerCase();
+    const out = [];
+    for (let i = 0; i + chars <= h.length; i += chars) out.push(h.slice(i, i + chars));
+    return out;
+  }
+
+  function _mcRouteTraceRows(data, trace, radioId) {
+    const entries = Array.isArray(data?.path) ? data.path : [];
+    const nodes = entries.filter(e => e && e.hash);
+    let finalSnr = null;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (!e) continue;
+      if (e.hash) break;
+      if (e.snr != null) { finalSnr = Number(e.snr); break; }
+    }
+    const pathNames = Array.isArray(trace?.pathNames) ? trace.pathNames : [];
+    const names = nodes.map((node, idx) => {
+      const contact = findMcContactByKeyPrefix(node.hash, radioId);
+      const label = contact ? (contact.long_name || contact.name || contact.id || node.hash) : '';
+      return label || pathNames[idx] || node.hash;
+    });
+    const routeCount = Array.isArray(trace?.hops) ? trace.hops.length : 0;
+    const outCount = routeCount > 0 ? routeCount : Math.ceil(nodes.length / 2);
+    const rows = nodes.map((node, idx) => {
+      const from = idx === 0 ? 'us' : (names[idx - 1] || nodes[idx - 1].hash);
+      const to = names[idx] || node.hash;
+      return {
+        leg: idx < outCount ? 'out' : 'back',
+        link: `${from} -> ${to}`,
+        snr: node.snr != null ? Number(node.snr) : null,
+      };
+    });
+    if (finalSnr != null && nodes.length) {
+      rows.push({
+        leg: 'back',
+        link: `${names[nodes.length - 1] || nodes[nodes.length - 1].hash} -> us`,
+        snr: finalSnr,
+        final: true,
+      });
+    }
+    return { rows, finalSnr };
+  }
+
+  function _mcRouteTraceClearTimer(st) {
+    const tr = st && st.trace;
+    if (tr && tr.timer) {
+      try { clearTimeout(tr.timer); } catch(e) {}
+      tr.timer = null;
+    }
+  }
+
+  function _mcRouteRenderTrace() {
+    const el = document.getElementById('mc-route-trace-slot');
+    if (!el || !_mcRouteEditor) return;
+    const st = _mcRouteEditor;
+    const tr = st.trace;
+    const block = _mcRouteTraceBlockReason(st);
+    if (tr && tr.status === 'busy') {
+      el.innerHTML = `<div class="mc-route-trace-busy modal-loading" style="padding:8px 0">Tracing route and back... waiting for TRACE_DATA (up to ${escHtml(String(Math.round(tr.timeoutS || 0)))} s)</div>`;
+      return;
+    }
+    if (tr && tr.status === 'done' && Array.isArray(tr.rows) && tr.rows.length) {
+      const legLabel = row => row.final ? 'Back to us' : (row.leg === 'out' ? 'Out' : 'Back');
+      el.innerHTML = `<div class="mc-route-trace-result">
+        <div style="font-size:12px;color:var(--muted);margin:10px 0 4px">Trace result</div>
+        <table class="mc-route-trace-table">
+          <thead><tr><th>Leg</th><th>Link</th><th>SNR</th></tr></thead>
+          <tbody>
+            ${tr.rows.map(row => `<tr class="mc-route-trace-row mc-route-trace-${row.leg}">
+              <td>${escHtml(legLabel(row))}</td>
+              <td>${escHtml(row.link)}</td>
+              <td class="${snrClass(row.snr)}">${escHtml(_mcRouteSnrText(row.snr))}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+      return;
+    }
+    if (tr && tr.status === 'nodata') {
+      el.innerHTML = `<div class="mc-route-trace-nodata">
+        <div style="color:var(--red);font-weight:500">No trace came back: the route broke somewhere</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px">The firmware reports a trace only when it reaches the far repeater and returns; there is no partial result.</div>
+      </div>`;
+      return;
+    }
+    if (tr && tr.status === 'error') {
+      el.innerHTML = `<div class="modal-error" style="padding:8px 0;text-align:left">${escHtml(tr.message || 'Trace failed.')}</div>`;
+      return;
+    }
+    el.innerHTML = block
+      ? `<div class="mc-route-trace-hint" style="font-size:11px;color:var(--muted);margin-top:8px">${escHtml(block)}</div>`
+      : '';
+  }
+
+  async function mcRouteTracePath() {
+    const st = _mcRouteEditor;
+    if (!st) return;
+    const block = _mcRouteTraceBlockReason(st);
+    if (block) {
+      if (st.trace && st.trace.status === 'busy') return;
+      _mcRouteTraceClearTimer(st);
+      st.trace = {
+        status: 'error', tag: null, radioId: st.radioId,
+        hops: Array.isArray(st.selected) ? [...st.selected] : [],
+        pathNames: [], rows: [], timeoutS: 0, timer: null, message: block,
+      };
+      _mcRouteRefresh();
+      return;
+    }
+    const hops = [...st.selected];
+    const mode = st.pathHashMode;
+    const pathNames = _mcRouteTraceOutAndBackLabels(hops, st.radioId);
+    _mcRouteTraceClearTimer(st);
+    st.trace = {
+      status: 'busy', tag: null, radioId: st.radioId,
+      hops, pathNames, rows: [], timeoutS: 0, timer: null, message: '',
+    };
+    _mcRouteRefresh();
+    try {
+      const r = await fetch(BASE_PATH + `/api/mc/${encodeURIComponent(st.radioId)}/trace_path`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({hops, path_hash_mode: mode}),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.error) throw new Error(data.error || `HTTP ${r.status}`);
+      if (_mcRouteEditor !== st) return;
+      const hashSize = Number(data.hash_size) || 1;
+      const pathHashes = Array.isArray(data.path_hashes)
+        ? data.path_hashes.slice()
+        : _mcRouteTraceSplitPath(data.path, hashSize);
+      const timeoutS = Number(data.timeout_s) > 0
+        ? Number(data.timeout_s)
+        : (10 + 2 * pathHashes.length);
+      // Prefer the server's resolved hop names (it resolved each hop to one
+      // contact); fall back to the client's labels when route_hops is absent.
+      const serverNames = Array.isArray(data.route_hops) && data.route_hops.length === hops.length
+        ? data.route_hops.map(h => h?.name || h?.hash || '')
+        : [];
+      const outNames = serverNames.length === hops.length && serverNames.every(Boolean)
+        ? serverNames
+        : hops.map(p => _mcRouteTraceHopLabel(p, st.radioId));
+      const resolvedPathNames = outNames.concat(outNames.slice(0, -1).reverse());
+      const trace = {
+        status: 'busy', tag: data.tag, radioId: st.radioId,
+        hops, pathNames: resolvedPathNames, pathHashes, hashSize,
+        rows: [], timeoutS, timer: null, message: '',
+      };
+      st.trace = trace;
+      trace.timer = setTimeout(() => {
+        if (_mcRouteEditor !== st || st.trace !== trace) return;
+        if (trace.status !== 'busy') return;
+        trace.timer = null;
+        trace.status = 'nodata';
+        trace.message = 'No trace came back: the route broke somewhere';
+        _mcRouteRefresh();
+      }, Math.max(1000, timeoutS * 1000));
+      _mcRouteRefresh();
+    } catch(e) {
+      if (_mcRouteEditor !== st) return;
+      st.trace = {
+        status: 'error', tag: null, radioId: st.radioId,
+        hops, pathNames, rows: [], timeoutS: 0, timer: null,
+        message: e?.message || 'Trace request failed.',
+      };
+      _mcRouteRefresh();
+    }
+  }
+
+  function _mcRouteTraceOnData(data) {
+    const st = _mcRouteEditor;
+    if (!st || !st.trace) return false;
+    const tr = st.trace;
+    if (!data || tr.status !== 'busy' || tr.tag == null) return false;
+    if (data.radio_id !== st.radioId) return false;
+    if (String(data.tag) !== String(tr.tag)) return false;
+    _mcRouteTraceClearTimer(st);
+    const { rows, finalSnr } = _mcRouteTraceRows(data, tr, st.radioId);
+    tr.rows = rows;
+    tr.finalSnr = finalSnr;
+    if (rows.length) {
+      tr.status = 'done';
+    } else {
+      // A TRACE_DATA carrying no path hashes is not "no trace came back":
+      // say what actually happened instead of guessing at the route.
+      tr.status = 'error';
+      tr.message = 'Trace data came back but carried no hops.';
+    }
+    _mcRouteRefresh();
+    return true;
   }
 
   function _mcClusterIcon(count, hasRadio) {
@@ -22769,6 +23007,9 @@
   }
 
   function _mcHandleTraceData(data) {
+    // Route editor "Trace there and back": only a TRACE_DATA matching the
+    // open editor's own tag updates its panel; a foreign tag is ignored.
+    _mcRouteTraceOnData(data);
     // The mesh-wide broadcast trace was removed (it never drew a response — the
     // firmware/repeaters do not answer it). TRACE_DATA still arrives for the
     // per-contact Trace Probe, which shares the same transport.

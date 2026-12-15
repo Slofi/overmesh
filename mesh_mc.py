@@ -1504,6 +1504,55 @@ _mc_dm_ack_waits: dict[str, list[dict]] = {}
 _mc_dm_ack_lock = threading.Lock()
 _mc_dm_ack_reaper = None
 _mc_dm_ack_reaper_wake = threading.Event()
+
+# --- TRACE there-and-back (S543 OM-T) ------------------------------------
+# Firmware 1.18 facts (Projects/pocket-mesh/firmware):
+#  * Mesh.cpp:42-66 handles a direct PAYLOAD_TYPE_TRACE. Each repeater appends
+#    its measured SNR to pkt->path and increments pkt->path_len; the trace is
+#    delivered only while pkt->path_len < MAX_PATH_SIZE (64, MeshCore.h:28).
+#    That caps the returned list at 63 entries. An out-and-back path has
+#    2 * len(hops) - 1 entries (the far repeater appears once).
+#  * The hop hashes travel in the payload after a 9-byte header (tag 4 +
+#    auth 4 + flags 1, Mesh.cpp:604-616). Packet payload capacity is
+#    MAX_PACKET_PAYLOAD = 184 bytes (MeshCore.h:27), and sendDirect appends
+#    the path straight onto the payload (Mesh.cpp:698-701), so at most
+#    175 path bytes fit. The companion's CMD_SEND_TRACE_PATH check
+#    (MyMesh.cpp:1813-1817) is looser: path bytes < MAX_PACKET_PAYLOAD - 5
+#    (179) and hop count <= MAX_PATH_SIZE (64). We enforce the tighter pair:
+#    entries <= 63 and path bytes <= 175.
+#  * The companion's serial frames are capped at MAX_FRAME_SIZE = 176 bytes
+#    (BaseSerialInterface.h:5; ArduinoSerialInterface.cpp:24-27 refuses
+#    writeFrame > 176 and :59-66 truncates an incoming frame > 176).
+#    CMD_SEND_TRACE_PATH has a 10-byte header (command 1 + tag 4 + auth 4 +
+#    flags 1, MyMesh.cpp:1813), so the command can carry at most 166 path
+#    bytes. The TRACE_DATA push adds 12 bytes + the final SNR byte
+#    (MyMesh.cpp:858-877): 13 + path_bytes + entries <= 176, so
+#    path_bytes + entries <= 163. Those serial limits are what bite first
+#    for 2-byte (54 entries) and 4-byte (32 entries) hashes.
+#  * flags & 0x03 is log2 of the hash size: hash_size = 1 << s
+#    (Mesh.cpp:50-58; reader.py:742-743). Valid TRACE hop sizes are 1, 2, 4
+#    and 8 bytes. Firmware 1.18 has no 3-byte TRACE form: flags=2 means
+#    4-byte hashes. Sending 3-byte hashes with flags=2 is the known upstream
+#    failure (meshcore-dev/MeshCore#3781, ALLFATHER-BV/wadamesh#818). OM's
+#    route-editor mode 2 is 3B/hop, so a TRACE in mode 2 uses 4-byte pubkey
+#    prefixes; modes 0/1 use 1B/2B.
+MC_TRACE_MAX_PATH_ENTRIES = 63          # Mesh.cpp:43 (path_len < MAX_PATH_SIZE=64)
+MC_TRACE_MAX_PATH_BYTES = 175           # 184 (MAX_PACKET_PAYLOAD) - 9 (TRACE header)
+MC_TRACE_SERIAL_FRAME_MAX = 176         # BaseSerialInterface.h:5 MAX_FRAME_SIZE
+MC_TRACE_MAX_CMD_PATH_BYTES = 166       # 176 - 10-byte CMD_SEND_TRACE_PATH header
+MC_TRACE_MAX_PUSH_MIXED = 163           # 176 - 13-byte TRACE_DATA push header/SNR
+MC_TRACE_MIN_TIMEOUT_S = 10.0
+MC_TRACE_PER_HOP_TIMEOUT_S = 2.0
+# mode -> (hash_size bytes, flags low 2 bits = log2(hash_size))
+MC_TRACE_HASH_SPEC = {
+    0: (1, 0),
+    1: (2, 1),
+    2: (4, 2),
+}
+# radio id -> {"tag": int, "deadline": float, "timeout_s": float}
+_mc_trace_path_inflight: dict[str, dict] = {}
+_mc_trace_path_inflight_lock = threading.Lock()
+
 _mc_recent_messages: dict[str, list[dict]] = {}  # radio id -> recent inbound mc_message dicts
 _mc_drain_active: set[str] = set()
 _mc_drain_pending: set[str] = set()   # fired MESSAGES_WAITING while drain was active — re-drain on finish
@@ -4581,6 +4630,7 @@ def _subscribe_mc_events(mc, config_id, name):
         try:
             log.warning(f"[MC:{name}] Disconnected event received")
             _mark_mc_disconnected(config_id)
+            release_trace_path_inflight(config_id)
             push_to_sse({"type": "mc_status", "radio_id": config_id,
                          "status": "disconnected", "status_ts": time.time(), "name": name})
         except Exception as e:
@@ -4693,7 +4743,15 @@ def _subscribe_mc_events(mc, config_id, name):
         try:
             p = event.payload
             path = p.get("path", [])
+            flags = p.get("flags", 0) or 0
             path_hash_size = p.get("path_hash_size")
+            if path_hash_size is None:
+                # reader.py does not include path_hash_size in res; the low
+                # two flag bits are log2 of the hop hash size (Mesh.cpp:50).
+                path_hash_size = 1 << (int(flags) & 3)
+            # Route-editor "Trace there and back": only the trace's own tag
+            # frees the in-flight slot, a foreign TRACE_DATA is ignored.
+            _mc_trace_path_data_arrived(config_id, p.get("tag"))
             log.info(f"[MC:{name}] TRACE_DATA tag={p.get('tag')} hops={p.get('path_len',0)} "
                      f"path={[{'hash':n.get('hash','?'),'snr':n.get('snr')} for n in path]}")
             push_to_sse({
@@ -4703,7 +4761,7 @@ def _subscribe_mc_events(mc, config_id, name):
                 "path_len": p.get("path_len", 0),
                 "path_hash_size": path_hash_size,
                 "path":     path,   # [{hash, snr}, ...], last entry has only snr (our radio)
-                "flags":    p.get("flags", 0),
+                "flags":    flags,
                 "auth_hex": p.get("auth", 0).to_bytes(4, 'little').hex(),  # responding node's 4-byte hash (wire byte order)
             })
             if _mc_passive_collection_enabled(config_id):
@@ -5869,6 +5927,162 @@ async def _send_trace_async(config_id, tag=None):
 def send_trace_broadcast(config_id, tag=None, timeout=10):
     _ensure_mc_tx_allowed("MC trace")
     return run_mc(_send_trace_async(config_id, tag=tag), timeout=timeout)
+
+
+def mc_trace_hash_spec(path_hash_mode):
+    """Resolve the route editor's path_hash_mode to (hash_size_bytes, flags).
+
+    Modes 0/1/2 are the editor's 1B/2B/3B modes. TRACE flags encode the hop
+    size as 1 << (flags & 3) (Mesh.cpp:50-58), so mode 2 (3B in a stored
+    path) has no 3-byte TRACE form and uses 4-byte pubkey prefixes.
+    """
+    mode = _valid_path_hash_mode(path_hash_mode)
+    if mode is None:
+        raise ValueError("path_hash_mode is required")
+    return MC_TRACE_HASH_SPEC[mode]
+
+
+def build_mc_trace_path(contacts, hop_prefixes, path_hash_mode):
+    """Resolve the hop list and build the OUT-AND-BACK trace path.
+
+    [A, B, C] -> A B C B A (the far repeater appears once). Unknown or
+    ambiguous hops raise ValueError; the route API turns that into a 400.
+    """
+    if not isinstance(hop_prefixes, list) or not hop_prefixes:
+        raise ValueError("hops must be a non-empty list")
+    hash_size, flags = mc_trace_hash_spec(path_hash_mode)
+    resolved = []
+    for hop in hop_prefixes:
+        if not isinstance(hop, str) or not hop.strip():
+            raise ValueError("Each hop must be a contact key or prefix")
+        full_key, contact = _resolve_mc_contact(contacts or {}, hop)
+        resolved.append({
+            "full_key": full_key,
+            "hash": full_key[:hash_size * 2].lower(),
+            "name": (contact or {}).get("adv_name") or (contact or {}).get("long_name") or full_key[:8],
+        })
+    out_hashes = [h["hash"] for h in resolved]
+    path_hashes = out_hashes + list(reversed(out_hashes[:-1]))
+    entries = len(path_hashes)
+    if entries > MC_TRACE_MAX_PATH_ENTRIES:
+        raise ValueError(
+            f"Trace path is too long: {entries} entries (out and back), "
+            f"firmware limit is {MC_TRACE_MAX_PATH_ENTRIES} "
+            f"(Mesh.cpp:43 path_len < MAX_PATH_SIZE=64)"
+        )
+    path_bytes = entries * hash_size
+    if path_bytes > MC_TRACE_MAX_PATH_BYTES:
+        raise ValueError(
+            f"Trace path is too long for {hash_size}-byte hashes: {path_bytes} bytes, "
+            f"firmware limit is {MC_TRACE_MAX_PATH_BYTES} "
+            f"(MAX_PACKET_PAYLOAD 184 - 9-byte TRACE header)"
+        )
+    if path_bytes > MC_TRACE_MAX_CMD_PATH_BYTES:
+        raise ValueError(
+            f"Trace path is too long for the companion command frame: {path_bytes} path bytes, "
+            f"limit is {MC_TRACE_MAX_CMD_PATH_BYTES} "
+            f"(MAX_FRAME_SIZE {MC_TRACE_SERIAL_FRAME_MAX} - 10-byte CMD_SEND_TRACE_PATH header)"
+        )
+    if path_bytes + entries > MC_TRACE_MAX_PUSH_MIXED:
+        raise ValueError(
+            f"Trace path is too long for the TRACE_DATA return frame: {path_bytes} hash bytes "
+            f"+ {entries} SNR bytes, limit is {MC_TRACE_MAX_PUSH_MIXED} "
+            f"(MAX_FRAME_SIZE {MC_TRACE_SERIAL_FRAME_MAX} - 13-byte push header, MyMesh.cpp:858-877)"
+        )
+    timeout_s = MC_TRACE_MIN_TIMEOUT_S + MC_TRACE_PER_HOP_TIMEOUT_S * entries
+    return {
+        "route_hops": resolved,
+        "path_hashes": path_hashes,
+        "path": "".join(path_hashes),
+        "path_bytes": path_bytes,
+        "path_len": entries,
+        "hash_size": hash_size,
+        "flags": flags,
+        "timeout_s": timeout_s,
+    }
+
+
+def claim_trace_path_inflight(config_id, tag, timeout_s):
+    """Reserve the one trace slot for this radio. False when one is waiting."""
+    now = time.time()
+    with _mc_trace_path_inflight_lock:
+        cur = _mc_trace_path_inflight.get(config_id)
+        if cur and cur.get("deadline", 0) > now:
+            return False
+        _mc_trace_path_inflight[config_id] = {
+            "tag": tag,
+            "timeout_s": float(timeout_s),
+            "deadline": now + float(timeout_s),
+        }
+
+    def _expire():
+        time.sleep(float(timeout_s))
+        with _mc_trace_path_inflight_lock:
+            cur = _mc_trace_path_inflight.get(config_id)
+            if cur and cur.get("tag") == tag:
+                _mc_trace_path_inflight.pop(config_id, None)
+
+    threading.Thread(
+        target=_expire, daemon=True, name=f"mc-trace-path-{config_id}",
+    ).start()
+    return True
+
+
+def release_trace_path_inflight(config_id, tag=None):
+    """Clear the slot (when tag is given, only if it still holds that tag)."""
+    with _mc_trace_path_inflight_lock:
+        cur = _mc_trace_path_inflight.get(config_id)
+        if not cur:
+            return False
+        if tag is not None and cur.get("tag") != tag:
+            return False
+        _mc_trace_path_inflight.pop(config_id, None)
+        return True
+
+
+def _mc_trace_path_data_arrived(config_id, tag):
+    """TRACE_DATA hook: clear the slot only for the trace's own tag."""
+    if tag is None:
+        return False
+    return release_trace_path_inflight(config_id, tag=tag)
+
+
+async def _send_trace_path_async(config_id, tag, flags, path_bytes):
+    """Direct TRACE along a given path (CMD_SEND_TRACE_PATH).
+
+    flags carries the hop hash-size exponent in its low two bits; the path
+    bytes are the expanded out-and-back hashes (see build_mc_trace_path).
+    """
+    mc, _ = _get_mc(config_id)
+    result = await mc.commands.send_trace(
+        auth_code=0, tag=tag, flags=flags, path=bytes(path_bytes),
+    )
+    rtype = getattr(result, "type", None)
+    if rtype == EventType.MSG_SENT:
+        log.info(
+            f"[MC:{config_id}] trace path sent (tag={tag}, flags={flags}, "
+            f"path_bytes={len(path_bytes)}), awaiting TRACE_DATA push"
+        )
+        return tag
+    payload = getattr(result, "payload", None)
+    detail = f" {payload}" if payload else ""
+    raise RuntimeError(
+        f"trace path send failed: {getattr(rtype, 'name', rtype)}{detail}"
+    )
+
+
+def send_trace_path(config_id, built, tag=None, timeout=15):
+    """Send the out-and-back trace built by build_mc_trace_path.
+
+    Silent Running blocks at the same entry gate as every other MC TX.
+    """
+    _ensure_mc_tx_allowed("MC trace path")
+    sent_tag = tag if tag is not None else random.randint(1, 0xFFFFFFFF)
+    path_bytes = bytes.fromhex(built["path"])
+    return run_mc(
+        _send_trace_path_async(config_id, sent_tag, built["flags"], path_bytes),
+        timeout=timeout,
+    )
 
 
 async def _send_discover_async(config_id, tag=None):

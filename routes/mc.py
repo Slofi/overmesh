@@ -5,6 +5,7 @@ import io
 import hashlib
 import math
 import os
+import random
 import re
 import threading
 import time
@@ -33,6 +34,8 @@ from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
                      req_node_status, get_stats, remove_mc_contact,
                      remove_mc_contact_scoped,
                      send_trace_broadcast, send_discover_req, import_mc_contact, enable_mc_debug,
+                     build_mc_trace_path, send_trace_path,
+                     claim_trace_path_inflight, release_trace_path_inflight,
                      get_mc_contact_archive,
                      set_contact_path, set_contact_always_flood,
                      reset_all_paths, remote_repeater_read,
@@ -1869,6 +1872,80 @@ def api_mc_trace(radio_id):
         log.warning(f"[MC] trace failed: {e}")
         return jsonify({"error": str(e)}), 500
     return jsonify({"ok": True, "tag": sent_tag})
+
+
+# ---------------------------------------------------------------------------
+# Trace there and back along the route editor's hops (S543 OM-T)
+# ---------------------------------------------------------------------------
+
+@bp.route("/api/mc/<radio_id>/trace_path", methods=["POST"])
+def api_mc_trace_path(radio_id):
+    """Send a direct TRACE out along {hops} and back through the same route.
+
+    Body: {"hops": [contact keys/prefixes in order], "path_hash_mode": 0|1|2}
+    Path: hops + reversed(hops[:-1]) (the far repeater appears once). The
+    result arrives as mc_trace_data SSE for the returned tag. One trace may
+    be in flight per radio.
+    """
+    if CONFIG.get("silent_mode"):
+        return jsonify({"error": "Silent Running active: transmissions are blocked"}), 409
+    with mc_connections_lock:
+        state = mc_connections.get(radio_id, {}) or {}
+        contacts = dict(state.get("contacts", {}) or {})
+        node_info = dict(state.get("node_info", {}) or {})
+    if state.get("status") != "connected":
+        return jsonify({"error": "MC radio not connected"}), 503
+
+    data = request.get_json(silent=True) or {}
+    hop_prefixes = data.get("hops")
+    if not isinstance(hop_prefixes, list) or not hop_prefixes:
+        return jsonify({"error": "hops must be a non-empty list"}), 400
+
+    raw_mode = data.get("path_hash_mode")
+    if raw_mode in ("", None):
+        raw_mode = node_info.get("path_hash_mode")
+    if raw_mode in ("", None):
+        raw_mode = 0
+    try:
+        path_hash_mode = int(raw_mode)
+    except (TypeError, ValueError):
+        return jsonify({"error": "path_hash_mode must be an integer"}), 400
+    if path_hash_mode < 0 or path_hash_mode > 2:
+        return jsonify({"error": "path_hash_mode must be between 0 and 2"}), 400
+
+    try:
+        built = build_mc_trace_path(contacts, hop_prefixes, path_hash_mode)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    tag = random.randint(1, 0xFFFFFFFF)
+    if not claim_trace_path_inflight(radio_id, tag, built["timeout_s"]):
+        return jsonify({"error": "A trace is already in flight on this radio"}), 409
+
+    try:
+        sent_tag = send_trace_path(radio_id, built, tag=tag)
+    except RuntimeError as e:
+        release_trace_path_inflight(radio_id, tag=tag)
+        if "Silent Running" in str(e):
+            return jsonify({"error": "Silent Running active: transmissions are blocked"}), 409
+        log.warning(f"[MC] trace_path failed on {radio_id}: {e}")
+        return jsonify({"error": str(e)}), 503
+    except Exception as e:
+        release_trace_path_inflight(radio_id, tag=tag)
+        log.warning(f"[MC] trace_path failed on {radio_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+    return jsonify({
+        "ok": True,
+        "tag": sent_tag,
+        "path": built["path"],
+        "path_hashes": built["path_hashes"],
+        "hash_size": built["hash_size"],
+        "flags": built["flags"],
+        "path_len": built["path_len"],
+        "timeout_s": built["timeout_s"],
+        "route_hops": built["route_hops"],
+    })
 
 
 # ---------------------------------------------------------------------------

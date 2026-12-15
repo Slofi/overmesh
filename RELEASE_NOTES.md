@@ -1,5 +1,23 @@
 # OverMesh Release Notes
 
+## 2026.12.15.3
+
+### Added
+
+- **Share my node.** Settings > MeshCore has a "Share my node" button for each radio: a meshcore:// link and a QR code that others can use to add your node. It works while the radio is connected.
+- **Your own MC node is listed.** While connected, your MeshCore radio shows in Nodes, History and on the map, marked YOU, the same way the Meshtastic radio already did. It cannot be deleted, messaged or pinged by mistake.
+- **Add a contact from <key:type:name>.** The Import contact field also accepts this form, for example when someone posts it in a channel.
+- **Ticks on your channel messages.** A channel message you send shows ✓ once the radio has sent it, and "heard N×" when OverMesh hears repeaters pass it on. Channel messages have no delivery receipt, so this is how you can tell it went out. Older messages keep their dot.
+
+### Changed
+
+- **Bot replies:** the byte size and region read "2B, si" in both ack and test replies.
+
+### Fixed
+
+- **Bot replies and other sent messages show at once.** With a full message list (500 messages), a new sent message only appeared when the next message arrived.
+- **MT chat history is there after an update or restart.** The page could load before the MT radio was ready and stay empty until you reloaded it.
+
 ## 2026.12.15.2
 
 ### Changed

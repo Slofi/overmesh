@@ -926,9 +926,8 @@
   // Called from both contact loads (page start, and a radio that connects later);
   // only the first non-empty list per radio per page is compared.
   function _mcKnownFirstList(radioId, contacts) {
-    _knownNodesFirstList('mc:' + radioId, (contacts || []).map(c => c && c.id)).forEach(cid => {
-      const c = (mcContacts[radioId] || {})[cid] || {};
-      const label = _mcNotificationContactLabel(radioId, cid, c.long_name || c.name || cid);
+    _knownNodesFirstList('mc:' + radioId, (contacts || []).filter(c => c && !c.is_local).map(c => c.id)).forEach(cid => {
+      const c = (mcContacts[radioId] || {})[cid] || {}, label = _mcNotificationContactLabel(radioId, cid, c.long_name || c.name || cid);
       _logAlert('node-new', 'MC contact seen', escHtml(label), {nodeType:'mc', contactId: cid, radioId, nodeName: label});
     });
   }
@@ -3789,6 +3788,10 @@
   let _mcDeleteTarget = null;
 
   function deleteMcContact(id, name, radioId) {
+    if (_mcIsOwnContact(radioId, id)) {
+      showAlert("This is the radio's own node and cannot be removed.");
+      return;
+    }
     // MC stars are browser-side only; "Remove everywhere" would take the star with it.
     const fav = !!mcFavs[id];
     _mcDeleteTarget = {id, name, radioId, fav};
@@ -3825,6 +3828,10 @@
   }
 
   function _mcDeleteConfirmed(t, scope) {
+    if (_mcIsOwnContact(t.radioId, t.id)) {
+      showAlert("This is the radio's own node and cannot be removed.");
+      return;
+    }
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(t.radioId)}/contacts/${encodeURIComponent(t.id)}?scope=${encodeURIComponent(scope)}`, {method: 'DELETE'})
       .then(r => r.json()).then(d => {
         if (d.error) { showAlert(d.error); return; }
@@ -4240,6 +4247,7 @@
     const allMcContacts = mcEnabled ? _mcDedupeContacts({ onlyConnected: false }) : [];
     const mcFiltered = allMcContacts.filter(c => {
       const radioStatus = mcLastStatus[c._rid]?.status || 'disconnected';
+      if (c.is_local && radioStatus !== 'connected') return false;
       if (radioStatus !== 'connected' && !c.archived_only) return false;
       if (mcIgnored.has(c.id)) return false;
       if (!query) return true;
@@ -4272,6 +4280,7 @@
         if (col === '_dist') return c._dist;
         return null;
       };
+      const _pinMcLocal = (arr) => [...arr.filter(c => c.is_local), ...arr.filter(c => !c.is_local)];
       const _sortMc = (arr) => {
         arr.sort((a, b) => {
           const av = mcSortVal(a, liveSort.col), bv = mcSortVal(b, liveSort.col);
@@ -4280,8 +4289,8 @@
           if (bv == null) return -1;
           return (typeof av === 'string' ? av.localeCompare(bv) : av - bv) * liveSort.dir;
         });
-        if (!favFirst) return arr;
-        return [...arr.filter(c => mcFavs[c.id || c.full_key]), ...arr.filter(c => !mcFavs[c.id || c.full_key])];
+        if (!favFirst) return _pinMcLocal(arr);
+        return _pinMcLocal([...arr.filter(c => mcFavs[c.id || c.full_key]), ...arr.filter(c => !mcFavs[c.id || c.full_key])]);
       };
       if (liveSort.col === '_dist') {
         const withDist = mcFiltered.map(c => ({...c, _dist: _mcDistanceFromLocal(c, c._rid)}));
@@ -4289,15 +4298,17 @@
       } else if (['long_name', 'last_heard_ts', 'hops_away'].includes(liveSort.col)) {
         mcSorted = _sortMc([...mcFiltered]);
       } else {
-        mcSorted = favFirst
+        mcSorted = _pinMcLocal(favFirst
           ? [...mcFiltered.filter(c => mcFavs[c.id || c.full_key]), ...mcFiltered.filter(c => !mcFavs[c.id || c.full_key])]
-          : mcFiltered;
+          : mcFiltered);
       }
       tbody.innerHTML += `<tr><td colspan="13" style="padding:3px 8px;font-size:11px;font-weight:600;color:var(--mc-color);background:rgba(56,189,248,0.07);border-top:1px solid rgba(56,189,248,0.25)"><span style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>MeshCore</span><button class="act-btn" style="font-weight:500" onclick="refreshMcContactsFromRadio()" title="Re-read the radio's own contact list. Contacts the radio no longer holds stop being listed as radio; nothing is deleted here.">Refresh from radio</button></span></td></tr>`;
       tbody.innerHTML += mcSorted.map(c => {
         const cid    = c.id || c.full_key || '';
         const isFav  = !!mcFavs[cid];
-        const name   = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
+        const isLocal = !!c.is_local;
+        const name   = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid)
+          + (isLocal ? ' <span class="mc-own-badge" title="This radio\'s own node">YOU</span>' : '');
         const sname  = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
         const path   = c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-';
         const last   = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
@@ -4307,7 +4318,7 @@
         const onRadio  = c.source_state ? c.source_state !== 'archive' : true;
         const storedText = _mcStoredText(c);
         const meta   = escHtml([shortKey, metaRadio].filter(Boolean).join(' · '));
-        const passiveBadge = _mcPassiveBadgeHtml(c._rid, shortKey);
+        const passiveBadge = isLocal ? '' : _mcPassiveBadgeHtml(c._rid, shortKey);
         const pk      = jsSafe(c.full_key || c.id || '');
         const noteKey = c.full_key || c.id || '';
         const rid    = jsSafe(c._rid);
@@ -4316,36 +4327,40 @@
         const hasCoords = lat != null && lon != null;
         const isIgnored = mcIgnored.has(cid);
         const radioConnected = mcLastStatus[c._rid]?.status === 'connected';
-        const dmButton = c.type !== 2
+        // Actions that make no sense on yourself are not offered on the own node.
+        const dmButton = !isLocal && c.type !== 2
           ? (radioConnected
             ? `<button class="act-btn" title="Direct message" onclick="doMcDm('${pk}','${rid}','${jsSafe(c.long_name||'')}')">DM</button>`
             : `<button class="act-btn" title="MC radio disconnected" disabled>DM</button>`)
           : '';
-        const routeButton = radioConnected
+        const routeButton = isLocal ? '' : (radioConnected
           ? `<button class="act-btn" title="Edit stored route path" onclick="openMcRouteEditor('${jsSafe(cid)}','${rid}')">Route</button>`
-          : `<button class="act-btn" title="MC radio disconnected" disabled>Route</button>`;
-        const pingButton = radioConnected
+          : `<button class="act-btn" title="MC radio disconnected" disabled>Route</button>`);
+        const pingButton = isLocal ? '' : (radioConnected
           ? `<button class="act-btn" title="Ping this node (request status)" onclick="doMcPing('${pk}','${rid}','${jsSafe(c.long_name||'')}')">Ping</button>`
-          : `<button class="act-btn" title="MC radio disconnected" disabled>Ping</button>`;
-        const manageButton = mcCanRemoteManage(c)
+          : `<button class="act-btn" title="MC radio disconnected" disabled>Ping</button>`);
+        const manageButton = !isLocal && mcCanRemoteManage(c)
           ? (radioConnected
             ? `<button class="act-btn" title="Remote repeater/room management" onclick="openMcRemoteManage('${pk}','${rid}','${jsSafe(c.long_name||c.name||cid||'')}')">Manage</button>`
             : `<button class="act-btn" title="MC radio disconnected" disabled>Manage</button>`)
           : '';
-        const storeButton = (!onRadio && radioConnected)
+        const storeButton = !isLocal && (!onRadio && radioConnected)
           ? `<button class="act-btn" title="Store this contact on the radio (manual approval). Required before this radio can DM it" onclick="storeMcContact('${pk}','${rid}')">Add to radio</button>`
           : '';
-        return `<tr data-id="${jsSafe(cid)}" class="${isFav ? 'is-favorite' : ''}${isIgnored ? ' is-ignored' : ''}">
+        const infoShareButton = isLocal
+          ? `<button class="act-btn" title="Share this radio's own node (link + QR)" onclick="openMcSelfShare('${rid}')">Share</button>`
+          : `<button class="act-btn" title="Contact details and share data" onclick="openMcContactShare('${jsSafe(cid)}','${rid}')">Info/Share</button>`;
+        return `<tr data-id="${jsSafe(cid)}" class="${isFav ? 'is-favorite' : ''}${isIgnored ? ' is-ignored' : ''}${isLocal ? ' is-local' : ''}">
           <td><span class="star ${isFav ? 'starred' : ''}" role="button" tabindex="0" aria-label="${isFav ? 'Remove from favourites' : 'Add to favourites'}" onclick="toggleMcFav('${jsSafe(cid)}')" title="${isFav ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
           <td>
             <div class="name-cell-main">
-              <span class="name-cell-title">${name}</span>${mcTypeBadge(c.type ?? 0)}${mcRouteIndicator(c, c._rid)}
+              <span class="name-cell-title">${name}</span>${mcTypeBadge(c.type ?? 0)}${isLocal ? '' : mcRouteIndicator(c, c._rid)}
             </div>
             <div class="name-cell-meta">${meta}${passiveBadge}</div>
           </td>
           <td><span class="short-name">${sname}</span></td>
           <td>-</td><td>-</td>
-          <td>${path}</td>
+          <td>${isLocal ? '-' : path}</td>
           <td>${escHtml(_mcNodeDistanceLabel(c, c._rid))}</td>
           <td>${last}</td>
           <td>${escHtml(storedText)}</td>
@@ -4358,7 +4373,7 @@
               : `<button class="act-btn" title="No coordinates available" disabled>Map</button>`}
             ${pingButton}
             ${manageButton}
-            <button class="act-btn" title="Contact details and share data" onclick="openMcContactShare('${jsSafe(cid)}','${rid}')">Info/Share</button>
+            ${infoShareButton}
           </td>
           <td class="notes-cell" role="button" tabindex="0" aria-label="Edit note" onclick="openMcNoteModal('${pk}','${rid}','${jsSafe(c.long_name||c.name||'')}')" title="Personal notes" style="cursor:pointer">
             ${(() => { const s = _notesSummary(_parseNotes(mcNotesCache[noteKey] || '{}')); return s ? `<span class="note-text" title="${escHtml(s)}">${escHtml(s)}</span>` : `<span class="note-placeholder">+ note</span>`; })()}
@@ -4368,7 +4383,7 @@
             ${isIgnored
               ? `<span class="unignore-btn" role="button" tabindex="0" aria-label="Unignore" onclick="ignoreMcContact('${jsSafe(cid)}',true)" title="Unignore">&#128683;</span>`
               : `<span class="ignore-btn" role="button" tabindex="0" aria-label="Ignore" onclick="ignoreMcContact('${jsSafe(cid)}',false)" title="Ignore">&#128683;</span>`}
-            <span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Remove from OverMesh">&#10005;</span>
+            ${isLocal ? '' : `<span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Remove from OverMesh">&#10005;</span>`}
           </td>
         </tr>`;
       }).join('');
@@ -4518,8 +4533,10 @@
       tbody.innerHTML += mcSorted.map(c => {
         const cid       = c.id || c.full_key || '';
         const isFav     = !!mcFavs[cid];
+        const isLocal   = !!c.is_local;
         const isIgnored = mcIgnored.has(cid);
-        const name      = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
+        const name      = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid)
+          + (isLocal ? ' <span class="mc-own-badge" title="This radio\'s own node">YOU</span>' : '');
         const sname     = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
         const path      = c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-';
         const last      = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
@@ -4529,17 +4546,17 @@
         const pk        = jsSafe(c.full_key || c.id || '');
         const noteKey   = c.full_key || c.id || '';
         const rid       = jsSafe(c._rid);
-        const passiveBadge = _mcPassiveBadgeHtml(c._rid, shortKey);
-        return `<tr class="${isFav ? 'is-favorite' : ''}${isIgnored ? ' is-ignored' : ''}">
+        const passiveBadge = isLocal ? '' : _mcPassiveBadgeHtml(c._rid, shortKey);
+        return `<tr class="${isFav ? 'is-favorite' : ''}${isIgnored ? ' is-ignored' : ''}${isLocal ? ' is-local' : ''}">
           <td><span class="star ${isFav ? 'starred' : ''}" role="button" tabindex="0" aria-label="${isFav ? 'Remove from favourites' : 'Add to favourites'}" onclick="toggleMcFav('${jsSafe(cid)}')" title="${isFav ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
           <td>
             <div class="name-cell-main">
-              <span class="name-cell-title">${name}</span>${mcTypeBadge(c.type ?? 0)}${mcRouteIndicator(c, c._rid)}
+              <span class="name-cell-title">${name}</span>${mcTypeBadge(c.type ?? 0)}${isLocal ? '' : mcRouteIndicator(c, c._rid)}
             </div>
             <div class="name-cell-meta">${meta}${passiveBadge}</div>
           </td>
           <td><span class="short-name">${sname}</span></td>
-          <td>-</td><td>${last}</td><td>-</td><td>-</td><td>${path}</td><td>${escHtml(_mcNodeDistanceLabel(c, c._rid))}</td>
+          <td>-</td><td>${last}</td><td>-</td><td>-</td><td>${isLocal ? '-' : path}</td><td>${escHtml(_mcNodeDistanceLabel(c, c._rid))}</td>
           <td class="notes-cell" role="button" tabindex="0" aria-label="Edit note" onclick="openMcNoteModal('${pk}','${rid}','${jsSafe(c.long_name||c.name||'')}')" title="Personal notes" style="cursor:pointer">
             ${(() => { const s = _notesSummary(_parseNotes(mcNotesCache[noteKey] || '{}')); return s ? `<span class="note-text" title="${escHtml(s)}">${escHtml(s)}</span>` : `<span class="note-placeholder">+ note</span>`; })()}
           </td>
@@ -4547,7 +4564,7 @@
             ${isIgnored
               ? `<span class="unignore-btn" role="button" tabindex="0" aria-label="Unignore" onclick="ignoreMcContact('${jsSafe(cid)}',true)" title="Unignore">&#128683;</span>`
               : `<span class="ignore-btn" role="button" tabindex="0" aria-label="Ignore" onclick="ignoreMcContact('${jsSafe(cid)}',false)" title="Ignore">&#128683;</span>`}
-            <span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Delete from device">&#10005;</span>
+            ${isLocal ? '' : `<span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Delete from device">&#10005;</span>`}
           </td>
         </tr>`;
       }).join('');
@@ -4770,7 +4787,9 @@
     const anyConnected = Object.values(mcLastStatus).some(s => s.status === 'connected')
                          && localStorage.getItem('mcHide') !== '1';
     if (!anyConnected) { el.style.display = 'none'; return; }
-    const total = _mcDedupeContacts({ onlyConnected: true }).length;
+    // The radio's own node is shown in the Nodes list like MT's local node,
+    // but it is not a contact on the radio — the Contacts count stays contacts.
+    const total = _mcDedupeContacts({ onlyConnected: true }).filter(c => !c.is_local).length;
     el.style.display = '';
     // Device-NVS fill warning: a connected radio whose contact store is near its
     // firmware cap can silently lose the ability to (re)add contacts — a deleted
@@ -5228,6 +5247,7 @@
   }
 
   function openMcContactShare(contactId, radioId) {
+    if (_mcIsOwnContact(radioId, contactId)) { openMcSelfShare(radioId); return; }
     const c = findMcContactByKeyPrefix(contactId, radioId) || {};
     const fullKey = c.full_key || c.public_key || c.id || contactId;
     const rid = radioId || c._rid || '';
@@ -12482,8 +12502,10 @@
     const chosen = (mode === 'all' ? cbs : cbs.filter(cb => cb.checked))
       .map(cb => ({id: cb.dataset.id, radio_id: cb.dataset.radio, network: cb.dataset.network}))
       // Defensive second gate (favourites are browser-only state): a favourite must
-      // never be deleted even if it somehow made it into the list.
-      .filter(c => !(c.network === 'mc' && mcFavs[c.id]));
+      // never be deleted even if it somehow made it into the list. The radio's
+      // own node is never deleted either.
+      .filter(c => !(c.network === 'mc' && mcFavs[c.id]))
+      .filter(c => !(c.network === 'mc' && typeof _mcIsOwnContact === 'function' && _mcIsOwnContact(c.radio_id, c.id)));
     if (!chosen.length) {
       showAlert(mode === 'all' ? 'There is nothing to delete.' : 'Nothing is selected.', { title: 'Notice' });
       return;
@@ -12500,7 +12522,8 @@
     const cbs = [...document.querySelectorAll('.node-cleanup-cb')];
     const chosen = (mode === 'all' ? cbs : cbs.filter(cb => cb.checked))
       .map(cb => ({id: cb.dataset.id, radio_id: cb.dataset.radio, network: cb.dataset.network}))
-      .filter(c => !(c.network === 'mc' && mcFavs[c.id]));
+      .filter(c => !(c.network === 'mc' && mcFavs[c.id]))
+      .filter(c => !(c.network === 'mc' && typeof _mcIsOwnContact === 'function' && _mcIsOwnContact(c.radio_id, c.id)));
     if (!chosen.length) return;
     const mt = chosen.filter(c => c.network === 'mt').map(c => ({id: c.id, radio_id: c.radio_id}));
     const mc = chosen.filter(c => c.network === 'mc').map(c => ({id: c.id, radio_id: c.radio_id}));
@@ -14023,7 +14046,8 @@
       const curSeenTs = _mcContactSeenTs(_merged);
       const nowTs = Math.floor(Date.now() / 1000);
       const contactLabel = _merged.long_name || _merged.name || data.id || '?';
-      if (notifReady) {
+      const isOwnEvent = !!_merged.is_local || _mcIsOwnContact(data.radio_id, data.id);
+      if (notifReady && !isOwnEvent) {
         if (isNew && _knownNodesIsNew('mc:' + data.radio_id, data.id)) {
           _knownNodesNote('mc:' + data.radio_id, [data.id], { live: true });
           _scheduleMcNodeSeenNotification(data.radio_id, data.id, contactLabel);
@@ -14073,6 +14097,7 @@
       mcLastStatus[data.radio_id].lat = data.lat;
       mcLastStatus[data.radio_id].lon = data.lon;
       renderMcMapMarkers();
+      if (currentTab === 'nodes') renderLive();
       return;
     }
     if (data.type === 'mc_loc_policy_updated') {
@@ -14552,6 +14577,10 @@
   }
 
   function openMcRouteEditor(contactId, radioId) {
+    if (_mcIsOwnContact(radioId, contactId)) {
+      showAlert("This is the radio's own node: it has no route to itself.");
+      return;
+    }
     const contact = mcContacts[radioId]?.[contactId];
     if (!contact) {
       showAlert('Contact not found.');
@@ -15122,6 +15151,7 @@
           </div>
         </div>`;
     }
+    const isLocal = !!item.is_local;
     const label = item.long_name || item.name || item.id || '?';
     const labelHtml = mcContactNameHtml(item, label, item._rid || item.radio_id || null);
     const safePk = jsSafe(item.full_key || item.id || '');
@@ -15130,9 +15160,12 @@
     const safeName = jsSafe(label);
     const hops = item.out_path_len ?? null;
     const radioConnected = mcLastStatus[item._rid]?.status === 'connected';
-    const pathButton = radioConnected
+    const pathButton = !isLocal ? (radioConnected
       ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
-      : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`;
+      : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`) : '';
+    const shareButton = isLocal
+      ? `<button class="map-popup-btn" title="Share this radio's own node (link + QR)" onclick="leafletMap.closePopup();openMcSelfShare('${safeRid}')">Share</button>`
+      : '';
     const bat = item.battery ?? item.bat_pct ?? item.bat;
     const batStr = bat != null ? `${bat}%` : '-';
     const snrText = item.snr != null ? `${item.snr} dB` : '-';
@@ -15141,7 +15174,7 @@
     const distanceText = _mcNodeDistanceLabel(item, item._rid || item.radio_id || '');
     return `
       <div style="border-top:1px solid var(--border);padding-top:8px;margin-top:6px">
-        <div class="map-popup-name" style="margin-bottom:2px">${labelHtml}<span class="map-popup-local" style="background:rgba(59,130,246,0.15);color:#3b82f6">MC</span>${mcTypeBadge(item.type ?? 0)}</div>
+        <div class="map-popup-name" style="margin-bottom:2px">${labelHtml}${isLocal ? '<span class="map-popup-local" style="background:rgba(59,130,246,0.15);color:#3b82f6">YOU</span>' : ''}<span class="map-popup-local" style="background:rgba(59,130,246,0.15);color:#3b82f6">MC</span>${mcTypeBadge(item.type ?? 0)}</div>
         ${keyStr ? `<div style="font-size:10px;color:var(--muted)">${escHtml(keyStr)}</div>` : ''}
         <div style="font-size:10px;color:var(--muted);margin-top:2px">${escHtml(mcContactMetaLabel(item, item._rid))}</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:4px">
@@ -15149,22 +15182,25 @@
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
           <button class="map-popup-btn" title="Show in Nodes list" onclick="leafletMap.closePopup();showMcNodeInList('${jsSafe(item.id || '')}')">List</button>
-          ${item.type !== 2 ? `<button class="map-popup-btn" title="Send direct message" onclick="leafletMap.closePopup();doMcDm('${safePk}','${safeRid}','${safeName}')">DM</button>` : ''}
-          <button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>
+          ${!isLocal && item.type !== 2 ? `<button class="map-popup-btn" title="Send direct message" onclick="leafletMap.closePopup();doMcDm('${safePk}','${safeRid}','${safeName}')">DM</button>` : ''}
+          ${!isLocal ? `<button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>` : ''}
           ${pathButton}
-          ${mcCanRemoteManage(item) ? `<button class="map-popup-btn" title="Remote repeater/room management" onclick="leafletMap.closePopup();openMcRemoteManage('${safePk}','${safeRid}','${safeName}')">Manage</button>` : ''}
-          <button class="map-popup-btn" title="Select in Sense panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(item.id || '')}','${safeRid}')">Sense</button>
+          ${!isLocal && mcCanRemoteManage(item) ? `<button class="map-popup-btn" title="Remote repeater/room management" onclick="leafletMap.closePopup();openMcRemoteManage('${safePk}','${safeRid}','${safeName}')">Manage</button>` : ''}
+          ${!isLocal ? `<button class="map-popup-btn" title="Select in Sense panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(item.id || '')}','${safeRid}')">Sense</button>` : ''}
+          ${shareButton}
           <button class="map-popup-btn" title="Prefill TOC Log from this contact" onclick="leafletMap.closePopup();tocFromMcNode('${safePk}','${safeRid}')">Log</button>
           ${item.latitude != null ? `<button class="map-popup-btn" title="GPS movement trail" onclick="openGpsTrail('${jsSafe(item.id || '')}','${safeName}')">Trail</button>` : ''}
-          <button class="map-popup-btn danger" title="Delete from device" onclick="deleteMcContact('${safePk}','${safeName}','${safeRid}')">Delete</button>
+          ${!isLocal ? `<button class="map-popup-btn danger" title="Delete from device" onclick="deleteMcContact('${safePk}','${safeName}','${safeRid}')">Delete</button>` : ''}
         </div>
       </div>`;
   }
 
   function _mcClusterPopupHtml(items, lat, lon) {
-    const contactCount = items.filter(item => item._kind !== 'radio').length;
+    const ownCount = items.filter(item => item._kind !== 'radio' && item.is_local).length;
+    const contactCount = items.filter(item => item._kind !== 'radio' && !item.is_local).length;
     const radioCount = items.filter(item => item._kind === 'radio').length;
     const titleParts = [];
+    if (ownCount) titleParts.push(`own node`);
     if (contactCount) titleParts.push(`${contactCount} contact${contactCount !== 1 ? 's' : ''}`);
     if (radioCount) titleParts.push(`${radioCount} radio${radioCount !== 1 ? 's' : ''}`);
     const distanceText = _distanceLabel(_mcDistanceFromLocal({latitude: lat, longitude: lon}, items[0]?._rid || ''));
@@ -15222,17 +15258,24 @@
     if (!_effectiveMapShowMc()) { _lastMcMapCount = 0; _updateMapNodeCount(); return; }
 
     const items = [];
+    const ownMarkerRids = new Set();
     _mcDedupeContacts({ onlyConnected: false }).forEach(c => {
       if (mcLastStatus[c._rid]?.status !== 'connected' && !c.archived_only) return;
       const lat = c.latitude ?? c.lat;
       const lon = c.longitude ?? c.lon;
       if (lat == null || lon == null) return;
-      items.push({...c, latitude: lat, longitude: lon, _kind: 'contact'});
+      if (c.is_local) ownMarkerRids.add(c._rid);
+      items.push({...c, latitude: lat, longitude: lon, _kind: c.is_local ? 'own' : 'contact'});
     });
     Object.entries(mcLastStatus).forEach(([rid, st]) => {
       if (st?.status !== 'connected') return;
+      // When the own-node marker is drawn it already marks the radio's own
+      // position (and covers any fallback lat/lon); never draw a second marker.
+      if (ownMarkerRids.has(rid)) return;
       if (st.lat == null || st.lon == null) return;
-      items.push({...st, id: rid, latitude: st.lat, longitude: st.lon, _rid: rid, _kind: 'radio'});
+      const rlat = Number(st.lat), rlon = Number(st.lon);
+      if (!Number.isFinite(rlat) || !Number.isFinite(rlon) || rlat === 0 || rlon === 0) return;
+      items.push({...st, id: rid, latitude: rlat, longitude: rlon, _rid: rid, _kind: 'radio'});
     });
 
     // True-distance grouping (same model as MT, within groupMeters).
@@ -15289,6 +15332,7 @@
       }
 
       const c = item;
+      const isLocal = !!c.is_local || c._kind === 'own';
       const label = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid || c.radio_id || null);
       const labelRaw = c.long_name || c.name || c.id || '?';
       const safePk = jsSafe(c.full_key || c.id || '');
@@ -15297,23 +15341,38 @@
       const safeName = jsSafe(labelRaw);
       const hops = c.out_path_len ?? null;
       const radioConnected = mcLastStatus[c._rid]?.status === 'connected';
-      const popupDmButton = c.type !== 2
+      const popupDmButton = !isLocal && c.type !== 2
         ? (radioConnected
           ? `<button class="map-popup-btn" title="Send direct message" onclick="leafletMap.closePopup();doMcDm('${safePk}','${safeRid}','${safeName}')">DM</button>`
           : `<button class="map-popup-btn" title="MC radio disconnected" disabled>DM</button>`)
         : '';
-      const popupPingButton = radioConnected
-        ? `<button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>`
-        : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Ping</button>`;
-      const popupPathButton = radioConnected
-        ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
-        : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`;
-      const popupManageButton = mcCanRemoteManage(c)
+      const popupPingButton = !isLocal
+        ? (radioConnected
+          ? `<button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>`
+          : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Ping</button>`)
+        : '';
+      const popupPathButton = !isLocal
+        ? (radioConnected
+          ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
+          : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`)
+        : '';
+      const popupManageButton = !isLocal && mcCanRemoteManage(c)
         ? (radioConnected
           ? `<button class="map-popup-btn" title="Remote repeater/room management" onclick="leafletMap.closePopup();openMcRemoteManage('${safePk}','${safeRid}','${safeName}')">Manage</button>`
           : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Manage</button>`)
         : '';
-      const marker = L.marker([c.latitude, c.longitude], { icon: makeMcIcon(false, c.type ?? 0) });
+      const popupShareButton = isLocal
+        ? `<button class="map-popup-btn" title="Share this radio's own node (link + QR)" onclick="leafletMap.closePopup();openMcSelfShare('${safeRid}')">Share</button>`
+        : '';
+      const popupSenseButton = !isLocal
+        ? `<button class="map-popup-btn" title="Select in Sense panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(c.id || '')}','${safeRid}')">Sense</button>`
+        : '';
+      const popupDeleteButton = !isLocal
+        ? `<button class="map-popup-btn danger" title="Delete from device" onclick="deleteMcContact('${safePk}','${safeName}','${safeRid}')">Delete</button>`
+        : '';
+      const marker = L.marker([c.latitude, c.longitude], {
+        icon: isLocal ? makeIcon('#3b82f6', true) : makeMcIcon(false, c.type ?? 0)
+      });
       const bat = c.battery ?? c.bat_pct ?? c.bat;
       const batStr = bat != null ? `${bat}%` : '-';
       const snrText = c.snr != null ? `${c.snr} dB` : '-';
@@ -15322,7 +15381,7 @@
       const distanceText = _mcNodeDistanceLabel(c, c._rid);
       marker._omMcMapData = c;
       marker.bindPopup(
-        `<div class="map-popup-name">${label}<span class="map-popup-local" style="background:rgba(59,130,246,0.15);color:#3b82f6">MC</span>${mcTypeBadge(c.type ?? 0)}</div>`
+        `<div class="map-popup-name">${label}${isLocal ? '<span class="map-popup-local" style="background:rgba(59,130,246,0.15);color:#3b82f6">YOU</span>' : ''}<span class="map-popup-local" style="background:rgba(59,130,246,0.15);color:#3b82f6">MC</span>${mcTypeBadge(c.type ?? 0)}</div>`
         + (keyStr ? `<div style="font-size:10px;color:var(--muted)">${escHtml(keyStr)}</div>` : '')
         + `<div style="font-size:10px;color:var(--muted);margin-top:2px">${escHtml(mcContactMetaLabel(c, c._rid))}</div>`
         + `<div><b>SNR:</b> ${snrText} &nbsp; <b>Battery:</b> ${batStr}</div>`
@@ -15335,10 +15394,11 @@
         + popupPingButton
         + popupPathButton
         + popupManageButton
-        + `<button class="map-popup-btn" title="Select in Sense panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(c.id || '')}','${safeRid}')">Sense</button>`
+        + popupShareButton
+        + popupSenseButton
         + `<button class="map-popup-btn" title="Prefill TOC Log from this contact" onclick="leafletMap.closePopup();tocFromMcNode('${safePk}','${safeRid}')">Log</button>`
         + `<button class="map-popup-btn" title="GPS movement trail" onclick="openGpsTrail('${jsSafe(c.id || '')}','${safeName}')">Trail</button>`
-        + `<button class="map-popup-btn danger" title="Delete from device" onclick="deleteMcContact('${safePk}','${safeName}','${safeRid}')">Delete</button>`
+        + popupDeleteButton
         + `</div>`,
         { className: 'om-popup', maxWidth: 240 }
       );
@@ -15507,6 +15567,15 @@
       const hit = _searchDict(dict, name);
       if (hit) return hit;
     }
+    // 3. The radio's own node (built from SELF_INFO; not a contact)
+    const ownRids = radioId ? [radioId] : Object.keys(mcLastStatus || {});
+    for (const rid of ownRids) {
+      const own = _mcOwnContact(rid);
+      if (!own) continue;
+      const f = String(fromId || '').toLowerCase();
+      if (f && f !== '?' && (own.id.startsWith(f) || own.full_key.startsWith(f) || f.startsWith(own.id))) return own;
+      if (name && own.long_name.toLowerCase() === name.toLowerCase()) return own;
+    }
     return null;
   }
 
@@ -15547,32 +15616,128 @@
     return contact.last_heard_ts || contact.last_seen_ts || contact.last_advert || 0;
   }
 
+  // The MC radio's OWN node (S543 OM-E). A MeshCore companion does not list
+  // itself among its contacts, so this is built from what the radio reports
+  // about itself (SELF_INFO: name, full public key, its own lat/lon). It is a
+  // view row like the MT local node (is_local) and is never written to the
+  // radio or the contact archive. last heard = now while connected.
+  function _mcOwnContact(rid) {
+    const st = mcLastStatus[rid];
+    if (!st || st.status !== 'connected') return null;
+    const key = String(st.public_key || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(key)) return null;
+    const rawName = String(st.node_name || '').replace(/\u0000/g, '').trim();
+    const name = rawName || key.slice(0, 8);
+    const latRaw = st.lat, lonRaw = st.lon;
+    let lat = (latRaw == null || latRaw === '') ? NaN : Number(latRaw);
+    let lon = (lonRaw == null || lonRaw === '') ? NaN : Number(lonRaw);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat === 0 || lon === 0
+        || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      lat = null; lon = null;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      id: key.slice(0, 12),
+      full_key: key,
+      long_name: name,
+      short_name: name.slice(0, 4).toUpperCase() || '?',
+      latitude: lat,
+      longitude: lon,
+      last_advert: 0,
+      last_seen_ts: now,
+      last_heard_ts: now,
+      last_seen: 'just now',
+      out_path_len: -1,
+      out_path: '',
+      out_path_hash_mode: null,
+      out_path_hash_size: null,
+      path_manual: false,
+      type: 1,
+      network: 'mc',
+      is_local: true,
+      radio_id: rid,
+      _rid: rid,
+      source_state: 'live',
+    };
+  }
+
+  function _mcIsOwnContact(rid, idOrKey) {
+    const own = _mcOwnContact(rid);
+    let ownKey = own ? own.full_key : '';
+    if (!ownKey) {
+      const c = Object.values(mcContacts[rid] || {}).find(x => x && x.is_local);
+      ownKey = String(c?.full_key || '').toLowerCase();
+    }
+    const cand = String(idOrKey || '').trim().toLowerCase();
+    if (!ownKey || !cand) return false;
+    return cand === ownKey || (cand.length >= 6 && ownKey.startsWith(cand)) || (ownKey.length >= 6 && cand.startsWith(ownKey));
+  }
+
   // Deduplicate contacts across radios: same contact ID seen on multiple radios → keep one entry.
   // Preference: currently selected MC radio wins for _rid; remaining contacts filled by most recently heard.
+  // The radio's own node is merged by full key (never doubled) and stays local.
   function _mcDedupeContacts({ onlyConnected = true } = {}) {
     const selectedMcRid = activeMcRadioId || null;
+    const now = Math.floor(Date.now() / 1000);
     const best = {};
+    const keyOf = c => String(c?.full_key || c?.id || '').toLowerCase();
+    const findExistingKey = c => Object.keys(best).find(k => {
+      const e = best[k];
+      if (!e) return false;
+      if (e.id === c.id) return true;
+      const kc = keyOf(c);
+      return !!(kc && kc === keyOf(e));
+    });
+    const mergeContact = (c, rid, fromSelected = false) => {
+      if (!c || !c.id) return;
+      const radioConnected = mcLastStatus[rid]?.status === 'connected';
+      if (c.is_local && !radioConnected) return;
+      const incoming = { ...c, _rid: rid };
+      if (incoming.is_local) {
+        incoming.is_local = true;
+        incoming.last_heard_ts = now;
+        incoming.last_seen_ts = now;
+        incoming.last_seen = 'just now';
+      }
+      const existingKey = findExistingKey(incoming);
+      if (!existingKey) { best[incoming.id] = incoming; return; }
+      const existing = best[existingKey];
+      if (incoming.is_local && !existing.is_local) {
+        best[incoming.id] = { ...existing, ...incoming, _rid: rid, is_local: true };
+        if (existingKey !== incoming.id) delete best[existingKey];
+        return;
+      }
+      if (existing.is_local) return;
+      if (!selectedMcRid && !fromSelected && _mcContactSeenTs(incoming) > _mcContactSeenTs(existing)) {
+        delete best[existingKey];
+        best[incoming.id] = incoming;
+      }
+    };
     // First pass: contacts from the currently selected MC radio always win
     if (selectedMcRid && mcContacts[selectedMcRid]) {
       if (!onlyConnected || mcLastStatus[selectedMcRid]?.status === 'connected') {
-        Object.values(mcContacts[selectedMcRid]).forEach(c => {
-          if (c.id) best[c.id] = {...c, _rid: selectedMcRid};
-        });
+        Object.values(mcContacts[selectedMcRid]).forEach(c => mergeContact(c, selectedMcRid, true));
       }
     }
     // Second pass: fill in contacts missing from selected radio; never overwrite first-pass entries
     Object.entries(mcContacts).forEach(([rid, radioContacts]) => {
       if (rid === selectedMcRid) return;
       if (onlyConnected && mcLastStatus[rid]?.status !== 'connected') return;
-      Object.values(radioContacts).forEach(c => {
-        if (!c.id) return;
-        const existing = best[c.id];
-        if (!existing) { best[c.id] = {...c, _rid: rid}; return; }
-        // Only apply recency tiebreak when no selected radio seeded the entry
-        if (!selectedMcRid && _mcContactSeenTs(c) > _mcContactSeenTs(existing)) {
-          best[c.id] = {...c, _rid: rid};
-        }
-      });
+      Object.values(radioContacts || {}).forEach(c => mergeContact(c, rid, false));
+    });
+    // Own node: always built from the live SELF_INFO/status (fresh last heard,
+    // name/coords updates), deduped by full key against any contact record.
+    const ownOrder = [];
+    if (selectedMcRid && mcLastStatus[selectedMcRid]?.status === 'connected') ownOrder.push(selectedMcRid);
+    Object.keys(mcLastStatus || {}).forEach(rid => { if (!ownOrder.includes(rid)) ownOrder.push(rid); });
+    ownOrder.forEach(rid => {
+      const own = _mcOwnContact(rid);
+      if (!own) return;
+      const existingKey = findExistingKey(own);
+      if (!existingKey) { best[own.id] = own; return; }
+      const existing = best[existingKey];
+      best[own.id] = { ...existing, ...own, _rid: rid, is_local: true };
+      if (existingKey !== own.id) delete best[existingKey];
     });
     return Object.values(best);
   }
@@ -15660,17 +15825,18 @@
   function showMcContactPopup(evt, fromId, radioId, overrideName) {
     evt.stopPropagation();
     const c      = _mcFindContact(radioId, fromId, overrideName);
+    const isLocal = !!c?.is_local || (!!radioId && _mcIsOwnContact(radioId, fromId));
     const name   = c?.long_name || overrideName || fromId?.slice(0, 10) || '?';
     const hops   = c?.out_path_len ?? -1;
-    const path   = c?.out_path || '';
+    const path   = isLocal ? '' : (c?.out_path || '');
     const seen   = _mcContactSeenLabel(c);
-    const hopStr = c ? (hops >= 0 ? mcPathHopLabel(hops) : 'Path unknown') : 'Not in contacts';
+    const hopStr = isLocal ? "This radio's own node" : (c ? (hops >= 0 ? mcPathHopLabel(hops) : 'Path unknown') : 'Not in contacts');
     const meta   = c ? mcContactMetaLabel(c, radioId) : '';
     const markerId  = c?.id || (fromId !== '?' ? fromId.slice(0, 12) : '');
     const hasMarker = !!mcMapMarkerById[markerId];
 
     // Backfill contact data from cached messages when contact info is stale/incomplete
-    if (c) {
+    if (c && !isLocal) {
       const nameLow = name.toLowerCase();
       let bestMsg = null;
       for (const m of mcMessages) {
@@ -15697,14 +15863,20 @@
     }
     // Use the resolved contact's id for actions (fromId may be "?" for pubkey-less messages)
     const actionId  = c?.id || c?.full_key || (fromId !== '?' ? fromId : null);
-    const actionRid = radioId;
+    const actionRid = radioId || c?._rid || '';
     const hide = `document.getElementById('mc-contact-popup').style.display='none'`;
     const btns = [];
     if (c && actionId) {
       if (c.id) btns.push(`<button class="map-popup-btn" onclick="showMcNodeInList('${jsSafe(c.id)}');${hide}">List</button>`);
-      btns.push(`<button class="map-popup-btn" onclick="doMcDm('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">DM</button>`);
-      if (c.type !== 2) btns.push(`<button class="map-popup-btn" onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">Ping</button>`);
-      if (mcCanRemoteManage(c)) btns.push(`<button class="map-popup-btn" onclick="openMcRemoteManage('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">Manage</button>`);
+      if (isLocal) {
+        btns.push(`<button class="map-popup-btn" onclick="openMcSelfShare('${jsSafe(actionRid)}');${hide}" title="Share this radio's own node (link + QR)">Share</button>`);
+      } else {
+        btns.push(`<button class="map-popup-btn" onclick="doMcDm('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">DM</button>`);
+        if (c.type !== 2) btns.push(`<button class="map-popup-btn" onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">Ping</button>`);
+        if (mcCanRemoteManage(c)) btns.push(`<button class="map-popup-btn" onclick="openMcRemoteManage('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">Manage</button>`);
+      }
+    } else if (isLocal && actionId) {
+      btns.push(`<button class="map-popup-btn" onclick="openMcSelfShare('${jsSafe(actionRid)}');${hide}" title="Share this radio's own node (link + QR)">Share</button>`);
     } else if (!c && actionId) {
       btns.push(`<button class="map-popup-btn" onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}" title="Request status from this node. May trigger it to send an advert">Ping</button>`);
     } else if (!c && !actionId) {
@@ -15726,7 +15898,7 @@
     const btnsHtml = btns.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btns.join('')}</div>` : '';
     panel.innerHTML = `
       <button class="surface-close" type="button" onclick="_closeFloatingById('mc-contact-popup')" title="Close" aria-label="Close" style="position:absolute;top:2px;right:2px">&times;</button>
-      <div style="font-weight:600;color:var(--mc-color);margin-bottom:2px">${escHtml(name)}</div>
+      <div style="font-weight:600;color:var(--mc-color);margin-bottom:2px">${escHtml(name)}${isLocal ? ' <span class="mc-own-badge">YOU</span>' : ''}</div>
       ${c?.id ? `<div style="color:var(--muted);font-size:10px;margin-bottom:6px">${escHtml(c.id)}</div>` : ''}
       ${meta ? `<div style="color:var(--muted);font-size:10px;margin-bottom:6px">${escHtml(meta)}</div>` : ''}
       <div style="color:var(--muted)">${escHtml(hopStr)}</div>
@@ -15949,7 +16121,9 @@
     const filter = (document.getElementById('sense-mc-nodes-search')?.value || '').toLowerCase().trim();
     const now = Math.floor(Date.now() / 1000);
 
-    const allContacts = _mcDedupeContacts({ onlyConnected: true });
+    // Sense lists remote contacts heard on the mesh; the radio's own node is
+    // not one of them (same as MT, whose Sense list never shows its local node).
+    const allContacts = _mcDedupeContacts({ onlyConnected: true }).filter(c => !c.is_local);
     let totalGps = 0, totalRecent = 0;
     allContacts.forEach(c => {
       const lat = c.latitude ?? c.lat;
@@ -16021,7 +16195,8 @@
   function highlightMcContact(id, on) {
     const marker = mcMapMarkerById[id];
     if (!marker) return;
-    marker.setIcon(makeMcIcon(on, marker._omMcMapData?.type ?? 0));
+    const data = marker._omMcMapData || {};
+    marker.setIcon(data.is_local ? makeIcon('#3b82f6', true) : makeMcIcon(on, data.type ?? 0));
     marker.setZIndexOffset(on ? 1000 : 0);
   }
 
@@ -16044,7 +16219,7 @@
     const content = document.getElementById('mc-sense-detail-content');
     if (!detail || !content) return;
     const c = (mcContacts[rid] || {})[id];
-    if (!c) { detail.style.display = 'none'; return; }
+    if (!c || c.is_local) { detail.style.display = 'none'; return; }
 
     const name      = c.long_name || c.name || id || '?';
     const nameHtml  = mcContactNameHtml(c, name, rid);
@@ -23589,6 +23764,9 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
         if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
         mcLastStatus[radioId].node_name = name;
+        renderMcMapMarkers();
+        if (currentTab === 'nodes') renderLive();
+        if (currentView === 'history') loadHistory();
         setStatus(statusEl, 'ok', 'Renamed.');
       }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not rename.'));
   }
@@ -25772,7 +25950,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   // fetch brought it (S541): every 30 s and when the page goes away.
   function _knownNodesNoteAll() {
     _knownNodesNote('mt', allNodes.filter(n => n.id && !n.is_local).map(n => n.id));
-    Object.keys(mcContacts).forEach(rid => _knownNodesNote('mc:' + rid, Object.keys(mcContacts[rid] || {})));
+    Object.keys(mcContacts).forEach(rid => _knownNodesNote('mc:' + rid,
+      Object.values(mcContacts[rid] || {}).filter(c => c && !c.is_local && c.id).map(c => c.id)));
   }
   setInterval(_knownNodesNoteAll, 30000);
   window.addEventListener('pagehide', _knownNodesNoteAll);

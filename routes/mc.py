@@ -3,6 +3,7 @@ MeshCore API routes.
 """
 import io
 import hashlib
+import math
 import os
 import re
 import threading
@@ -294,6 +295,102 @@ def _serialize_mc_contact(pubkey, contact, now=None, source_state=None):
     return out
 
 
+_FULL_MC_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _mc_normalize_full_key(raw):
+    """Return a full 64-hex MC public key (lowercase), or '' when not full."""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.hex()
+    key = str(raw or "").strip().lower()
+    return key if _FULL_MC_KEY_RE.fullmatch(key) else ""
+
+
+def _mc_self_full_key(state_or_info):
+    """The radio's own full public key from SELF_INFO, or '' when unavailable."""
+    if not isinstance(state_or_info, dict):
+        return ""
+    if "node_info" in state_or_info:
+        info = state_or_info.get("node_info") or {}
+    else:
+        info = state_or_info
+    return _mc_normalize_full_key(info.get("public_key") or info.get("pubkey") or "")
+
+
+def _mc_key_matches_own(candidate, own_key):
+    """True when a contact id/key names this radio's own node (full key or prefix)."""
+    cand = str(candidate or "").strip().lower()
+    own = str(own_key or "").strip().lower()
+    if not cand or not own:
+        return False
+    return cand == own or (len(cand) >= 6 and own.startswith(cand)) or (len(own) >= 6 and cand.startswith(own))
+
+
+def _mc_self_name(info, key):
+    name = str((info or {}).get("name") or "").replace("\x00", "").strip()
+    return name or key[:8]
+
+
+def _mc_self_coords(info):
+    """Own lat/lon from SELF_INFO, or (None, None) when unset/zero/invalid."""
+    info = info or {}
+    lat, lon = info.get("adv_lat"), info.get("adv_lon")
+    if lat in (None, "", 0, 0.0) or lon in (None, "", 0, 0.0):
+        return None, None
+    try:
+        la, lo = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None, None
+    if not (math.isfinite(la) and math.isfinite(lo)):
+        return None, None
+    if not (-90 <= la <= 90 and -180 <= lo <= 180):
+        return None, None
+    return la, lo
+
+
+def _mc_self_contact(radio_id, state, now=None):
+    """The MC radio's own node as a contact-shaped row.
+
+    A MeshCore companion does not list itself among its contacts, so OM builds
+    this row from the SELF_INFO captured at connect (same idea as the MT own
+    node, which comes from the radio's node DB and is marked is_local). It is
+    only a response/view row: it is never stored in the radio, in the contact
+    archive, or in mc_connections[radio_id]['contacts'].
+    """
+    state = state or {}
+    if state.get("status") != "connected":
+        return None
+    info = dict(state.get("node_info") or {})
+    key = _mc_normalize_full_key(info.get("public_key") or info.get("pubkey") or "")
+    if not key:
+        return None
+    name = _mc_self_name(info, key)
+    lat, lon = _mc_self_coords(info)
+    now = int(time.time()) if now is None else int(now)
+    return {
+        "id": key[:12],
+        "full_key": key,
+        "long_name": name,
+        "short_name": name[:4].upper() if name else "?",
+        "latitude": lat,
+        "longitude": lon,
+        "last_advert": 0,
+        "last_seen_ts": now,
+        "last_heard_ts": now,
+        "last_seen": "0s ago",
+        "out_path_len": -1,
+        "out_path": "",
+        "out_path_hash_mode": None,
+        "out_path_hash_size": None,
+        "path_manual": False,
+        "type": 1,
+        "network": "mc",
+        "is_local": True,
+        "radio_id": radio_id,
+        "source_state": "live",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Status + node info
 # ---------------------------------------------------------------------------
@@ -335,7 +432,8 @@ def api_mc_status():
             "status":     v.get("status", "disconnected"),
             "status_ts":  v.get("status_ts"),
             "node_id":    v.get("node_id", ""),
-            "node_name":  info.get("name", ""),
+            "node_name":  str(info.get("name", "") or "").replace("\x00", "").strip(),
+            "public_key": _mc_self_full_key(info),
             "freq":       info.get("radio_freq"),
             "sf":         info.get("radio_sf"),
             "bw":         info.get("radio_bw"),
@@ -381,10 +479,14 @@ def api_mc_contacts(radio_id):
         except Exception as e:
             return jsonify({"error": str(e)}), 500
 
+    now = int(time.time())
     with mc_connections_lock:
         state = mc_connections.get(radio_id)
         contacts_raw = dict(state.get("contacts", {})) if state else None
         live_contacts = dict(state.get("live_contacts", {})) if state else None
+        # The radio's own node (from SELF_INFO, captured at connect). It is a
+        # view row only: never written to the radio, the archive or state.
+        own_contact = _mc_self_contact(radio_id, state, now=now) if state else None
     archive_contacts = get_mc_contact_archive(radio_id)
     if contacts_raw is None:
         if not archive_contacts:
@@ -396,10 +498,30 @@ def api_mc_contacts(radio_id):
     elif not contacts_raw and archive_contacts and not live_contacts:
         contacts_raw = dict(archive_contacts)
     contacts = []
-    now = int(time.time())
+    own_key = own_contact["full_key"] if own_contact else ""
+    own_present = False
     for pubkey, c in contacts_raw.items():
         source_state = _mc_contact_source_state(pubkey, live_contacts, archive_contacts)
-        contacts.append(_serialize_mc_contact(pubkey, c, now=now, source_state=source_state))
+        row = _serialize_mc_contact(pubkey, c, now=now, source_state=source_state)
+        if own_key and _mc_key_matches_own(pubkey, own_key):
+            # Future firmware may list the radio itself among its contacts:
+            # it is the same node, so show ONE row marked local, built from the
+            # radio's own self-info rather than adding a twin.
+            row["is_local"] = True
+            row["id"] = own_key[:12]
+            row["full_key"] = own_key
+            row["long_name"] = own_contact["long_name"]
+            row["short_name"] = own_contact["short_name"]
+            row["latitude"] = own_contact["latitude"]
+            row["longitude"] = own_contact["longitude"]
+            row["last_seen_ts"] = own_contact["last_seen_ts"]
+            row["last_heard_ts"] = own_contact["last_heard_ts"]
+            row["last_seen"] = own_contact["last_seen"]
+            row["type"] = own_contact["type"]
+            own_present = True
+        contacts.append(row)
+    if own_contact and not own_present:
+        contacts.append(dict(own_contact))
 
     contacts.sort(key=lambda x: x["last_seen_ts"], reverse=True)
     return jsonify({"contacts": contacts, "radio_id": radio_id})
@@ -435,6 +557,10 @@ def api_mc_delete_contact(radio_id, contact_id):
     scope = (request.args.get("scope") or "all").lower()
     if scope not in ("all", "app", "radio"):
         return jsonify({"error": f"invalid scope: {scope} (use all|app|radio)"}), 400
+    with mc_connections_lock:
+        own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+    if own_key and _mc_key_matches_own(contact_id, own_key):
+        return jsonify({"error": "This is the radio's own node and cannot be removed."}), 400
     try:
         result = remove_mc_contact_scoped(radio_id, contact_id, scope=scope)
         payload = {"ok": True, "scope": scope}
@@ -461,11 +587,29 @@ def api_mc_share_contact(radio_id, contact_id):
         state = mc_connections.get(radio_id, {})
         contacts = dict(state.get("contacts", {}) or {})
         live_contacts = dict(state.get("live_contacts", {}) or {})
+        own_contact = _mc_self_contact(radio_id, state) if state else None
     archive_contacts = get_mc_contact_archive(radio_id)
     lookup_contacts = {}
     lookup_contacts.update(archive_contacts)
     lookup_contacts.update(contacts)
     try:
+        if own_contact and _mc_key_matches_own(contact_id, own_contact["full_key"]):
+            # The radio's own node has no contact record (or a future firmware
+            # may list it): sharing it uses the same self-info payload as OM-D.
+            uri = _mc_contact_share_uri(
+                own_contact["full_key"],
+                {"adv_name": own_contact["long_name"], "type": own_contact["type"]},
+            )
+            return jsonify({
+                "ok": True,
+                "radio_id": radio_id,
+                "contact_id": own_contact["id"],
+                "uri": uri,
+                "qr_svg": _qr_svg(uri),
+                "official": True,
+                "export_error": None,
+                "details": own_contact,
+            })
         full_key = next((k for k in lookup_contacts.keys() if str(k).startswith(contact_id)), contact_id)
         contact = lookup_contacts.get(full_key, {})
         if not contact:
@@ -510,6 +654,11 @@ def api_mc_set_contact_route(radio_id, contact_id):
             return jsonify({"error": "path_hash_mode must be an integer"}), 400
         if path_hash_mode < 0 or path_hash_mode > 2:
             return jsonify({"error": "path_hash_mode must be between 0 and 2"}), 400
+
+    with mc_connections_lock:
+        own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+    if own_key and _mc_key_matches_own(contact_id, own_key):
+        return jsonify({"error": "Cannot set a route to this radio's own node."}), 400
 
     try:
         updated_contact, _result = set_contact_path(
@@ -782,6 +931,7 @@ def _collect_stale_mc_contacts(cutoff):
             contacts_raw = dict(state.get("contacts", {}) or {}) if state else {}
             live_contacts = dict(state.get("live_contacts", {}) or {}) if state else {}
             radio_name = ((state.get("config") or {}).get("name") if state else None) or radio_id
+            own_key = _mc_self_full_key(state or {})
         archive_contacts = get_mc_contact_archive(radio_id)
         if not contacts_raw:
             contacts_raw = dict(live_contacts or archive_contacts or {})
@@ -789,6 +939,8 @@ def _collect_stale_mc_contacts(cutoff):
             last_seen_ts = _mc_contact_last_seen_ts(c, now=now)
             if not last_seen_ts:
                 continue  # unknown last-seen -> leave it, don't delete blindly
+            if _mc_key_matches_own(pubkey, own_key):
+                continue  # never the radio's own node
             if last_seen_ts < cutoff:
                 ser = _serialize_mc_contact(
                     pubkey, c, now=now,
@@ -842,6 +994,10 @@ def api_mc_contacts_cleanup():
         radio_id = item.get("radio_id")
         if not cid or not radio_id:
             continue
+        with mc_connections_lock:
+            own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+        if own_key and _mc_key_matches_own(cid, own_key):
+            continue  # the radio's own node is never removed by cleanup
         try:
             if cid in ignored:
                 # Ignored/muted MC contact: clear it from the RADIO only. The OM copy and
@@ -922,6 +1078,10 @@ def api_mc_send_dm(radio_id):
         return jsonify({"error": "text is required"}), 400
     if not target or len(target) < 6:
         return jsonify({"error": "target pubkey prefix required (≥6 chars)"}), 400
+    with mc_connections_lock:
+        own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+    if own_key and _mc_key_matches_own(target, own_key):
+        return jsonify({"error": "Cannot send a direct message to this radio's own node."}), 400
     byte_len = _mc_text_bytes(text)
     if byte_len > MC_MAX_DM_MSG_BYTES:
         return jsonify({"error": f"Message too long ({byte_len} bytes, max {MC_MAX_DM_MSG_BYTES})"}), 400
@@ -973,6 +1133,10 @@ def api_mc_statusreq(radio_id, node_id):
         return jsonify({"error": "Silent Running active: transmissions are blocked"}), 409
     if not node_id or len(node_id) < 6:
         return jsonify({"error": "node_id (pubkey prefix) required"}), 400
+    with mc_connections_lock:
+        own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+    if own_key and _mc_key_matches_own(node_id, own_key):
+        return jsonify({"error": "Cannot ping this radio's own node."}), 400
     data = request.get_json(silent=True) or {}
     prime_trace = _as_bool(data.get("trace_probe"))
     try:

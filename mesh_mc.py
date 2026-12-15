@@ -4364,6 +4364,7 @@ async def _send_chan_msg_async(config_id, chan_idx, text):
 
 async def _send_dm_async(config_id, pubkey_prefix, text):
     mc, _ = _get_mc(config_id)
+    _mc_refuse_self_key(config_id, pubkey_prefix, "send a direct message to")
     with mc_connections_lock:
         contacts = dict(mc_connections.get(config_id, {}).get("contacts", {}))
     full_key, contact = _resolve_mc_contact(contacts, pubkey_prefix)
@@ -4384,6 +4385,31 @@ def _resolve_mc_contact(contacts, pubkey_prefix):
     contact = dict(contacts[full_key] or {})
     contact["public_key"] = full_key
     return full_key, contact
+
+
+def _mc_self_own_key(config_id):
+    """The radio's own full public key from SELF_INFO, or '' when unknown."""
+    with mc_connections_lock:
+        info = (mc_connections.get(config_id, {}) or {}).get("node_info") or {}
+    raw = info.get("public_key") or info.get("pubkey") or ""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.hex()
+    key = str(raw or "").strip().lower()
+    return key if _mc_valid_pubkey(key) else ""
+
+
+def _mc_key_is_self(candidate, own_key):
+    """True when a contact id/key names the radio's own node (full key or prefix)."""
+    cand = str(candidate or "").strip().lower()
+    own = str(own_key or "").strip().lower()
+    if not cand or not own:
+        return False
+    return cand == own or (len(cand) >= 6 and own.startswith(cand)) or (len(own) >= 6 and cand.startswith(own))
+
+
+def _mc_refuse_self_key(config_id, candidate, action="use"):
+    if _mc_key_is_self(candidate, _mc_self_own_key(config_id)):
+        raise ValueError(f"Cannot {action} the radio's own node.")
 
 
 def _remote_dst_type(contact):
@@ -4413,6 +4439,7 @@ def _remote_dst_type(contact):
 
 async def _set_contact_path_async(config_id, pubkey_prefix, hop_prefixes=None, clear=False, path_hash_mode=None):
     mc, _ = _get_mc(config_id)
+    _mc_refuse_self_key(config_id, pubkey_prefix, "set a route to")
     with mc_connections_lock:
         contacts = dict(mc_connections.get(config_id, {}).get("contacts", {}))
 
@@ -4534,6 +4561,7 @@ async def _send_advert_async(config_id, flood=False):
 
 async def _remove_contact_async(config_id, pubkey_prefix):
     mc, _ = _get_mc(config_id)
+    _mc_refuse_self_key(config_id, pubkey_prefix, "remove")
     with mc_connections_lock:
         contacts = dict(mc_connections.get(config_id, {}).get("contacts", {}))
         live_contacts = dict(mc_connections.get(config_id, {}).get("live_contacts", {}))
@@ -4548,6 +4576,7 @@ async def _remove_contact_async(config_id, pubkey_prefix):
 
 
 def remove_mc_contact(config_id, pubkey_prefix, timeout=10):
+    _mc_refuse_self_key(config_id, pubkey_prefix, "remove")
     with mc_connections_lock:
         state = mc_connections.get(config_id, {})
         contacts = dict(state.get("contacts", {}) or {})
@@ -4573,6 +4602,7 @@ async def _remove_mc_radio_only_async(config_id, full_key):
     than showing Filip a device error he cannot act on (S504).
     """
     mc, _ = _get_mc(config_id)
+    _mc_refuse_self_key(config_id, full_key, "remove")
     result = await mc.commands.remove_contact(full_key)
     rtype = getattr(getattr(result, "type", None), "name", None)
     payload = getattr(result, "payload", {}) or {}
@@ -4606,6 +4636,7 @@ def remove_mc_contact_scoped(config_id, pubkey_prefix, scope="all", timeout=10):
     scope = (scope or "all").lower()
     if scope not in ("all", "app", "radio"):
         raise ValueError(f"invalid scope: {scope}")
+    _mc_refuse_self_key(config_id, pubkey_prefix, "remove")
     with mc_connections_lock:
         state = mc_connections.get(config_id, {})
         contacts = dict(state.get("contacts", {}) or {})
@@ -4629,11 +4660,14 @@ def remove_mc_contact_scoped(config_id, pubkey_prefix, scope="all", timeout=10):
 
 async def _clear_mc_all_contacts_async(config_id):
     mc, _ = _get_mc(config_id)
+    own_key = _mc_self_own_key(config_id)
     with mc_connections_lock:
         live_contacts = dict(mc_connections.get(config_id, {}).get("live_contacts", {}) or {})
     removed = 0
     errors = 0
     for full_key in list(live_contacts.keys()):
+        if _mc_key_is_self(full_key, own_key):
+            continue  # never remove the radio's own node
         try:
             result = await mc.commands.remove_contact(full_key)
             if result and result.type.name == "OK":
@@ -4643,14 +4677,21 @@ async def _clear_mc_all_contacts_async(config_id):
                 errors += 1
         except Exception:
             errors += 1
-    # Clear remaining local state and archive even if some removes failed
+    # Clear remaining local state and archive even if some removes failed,
+    # but never drop the radio's own node (mirrors MT reset keeping is_local=0).
+    keep_self = lambda k: bool(own_key) and _mc_key_is_self(k, own_key)
     with mc_connections_lock:
         state = mc_connections.get(config_id, {})
-        state["contacts"] = {}
-        state["live_contacts"] = {}
+        state["contacts"] = {k: v for k, v in (state.get("contacts") or {}).items() if keep_self(k)}
+        state["live_contacts"] = {k: v for k, v in (state.get("live_contacts") or {}).items() if keep_self(k)}
     with _mc_contact_archive_lock:
         archive = _mc_archive_load_locked()
-        archive.pop(str(config_id), None)
+        old = archive.get(str(config_id)) or {}
+        kept = {k: v for k, v in old.items() if keep_self(k)}
+        if kept:
+            archive[str(config_id)] = kept
+        else:
+            archive.pop(str(config_id), None)
         _mc_archive_save_locked()
     log.info(f"[MC:{config_id}] clear_all_contacts: removed={removed} errors={errors}")
     return {"removed": removed, "errors": errors}
@@ -4750,6 +4791,8 @@ def import_mc_contact(config_id, share_link_or_hex, timeout=15):
             raise ValueError("public_key must be exactly 64 hex characters (32 bytes)")
         if not name:
             raise ValueError("Share link missing name parameter")
+        if _mc_key_is_self(pubkey_hex, _mc_self_own_key(config_id)):
+            raise ValueError("That's this radio's own key: nothing to import.")
         try:
             type_byte = int(type_val) & 0xFF
         except ValueError:
@@ -4804,6 +4847,7 @@ async def _send_statusreq_async(config_id, pubkey_prefix):
     The STATUS_RESPONSE still arrives via the normal SSE subscription.
     """
     mc, _ = _get_mc(config_id)
+    _mc_refuse_self_key(config_id, pubkey_prefix, "ping")
     with mc_connections_lock:
         contacts = dict(mc_connections.get(config_id, {}).get("contacts", {}))
     full_key, contact = _resolve_mc_contact(contacts, pubkey_prefix)

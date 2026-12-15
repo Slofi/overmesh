@@ -1,5 +1,18 @@
 # OverMesh Release Notes
 
+## 2026.12.15.2
+
+### Changed
+
+- **Closing a DM tab asks first** ("Close DM"), in gold. Its messages are kept, and the tab comes back when that contact writes again.
+- **The bell's Clear all clears at once**, with no question.
+- **The bell follows what you read in Chat.** Opening a chat marks its message alerts as read. A message that arrives in the chat you are looking at no longer lights the bell; it is kept in the bell's history, already read.
+- **The MT and MC switches on the Map, Nodes and History are "MT | MC" again**, in their network colours like on Sense. Both can be on.
+
+### Fixed
+
+- **An MC DM shows all its messages.** Sent messages stored with the contact's full key were missing from the DM tab.
+
 ## 2026.12.15.1
 
 ### Security

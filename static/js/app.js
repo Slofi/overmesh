@@ -10000,6 +10000,12 @@
         nbOpt.textContent = 'Neighbour links';
         if (mapShowNeighborLinks) nbOpt.classList.add('active');
         L.DomEvent.on(nbOpt, 'click', (e) => { L.DomEvent.stopPropagation(e); toggleNeighborLinks(); });
+        // One honest note under the toggle when there is nothing to draw
+        // (S543 OM-MT3): no reports yet, or reports whose nodes lack positions.
+        const nbNote = L.DomUtil.create('div', 'map-neighbor-note', panel);
+        nbNote.id = 'map-neighbor-note';
+        nbNote.style.cssText = 'display:none;font-size:11px;color:var(--muted);line-height:1.35;padding:2px 10px 4px 12px;max-width:240px';
+        _updateMtNeighborNote();
 
         // ── Node grouping distance (GH #23) ──
         const groupSep = L.DomUtil.create('div', 'map-layer-sep', panel);
@@ -11672,14 +11678,7 @@
     mtNeighborLines = [];
   }
 
-  function renderMtNeighborLinks() {
-    if (!leafletMap) { mtNeighborLines = []; return; }
-    // Off by default: nothing is drawn unless the map layer toggle is on AND
-    // MT is the visible network (MT/MC visibility pills / Sense focus).
-    if (!mapShowNeighborLinks || !_effectiveMapShowMt()) { _clearMtNeighborLines(); return; }
-    _clearMtNeighborLines();
-    if (typeof L === 'undefined' || !L.polyline) return;
-    const nowSec = Math.floor(Date.now() / 1000);
+  function _mtNeighborLinkPairs() {
     const links = new Map();   // reporter|neighbour -> newest report pair
     _mtFreshNeighborReports().forEach(rep => {
       (rep.neighbors || []).forEach(nb => {
@@ -11691,14 +11690,69 @@
         }
       });
     });
+    return links;
+  }
+
+  function _mtNeighborPairDrawable(a, b) {
+    if (!_mtNeighborHasPos(a) || !_mtNeighborHasPos(b)) return false;
+    if (a.is_ignored || b.is_ignored) return false;
+    // Respect the same MQTT filter the Nodes list and map markers use.
+    if (!mqttFilterPass(a) || !mqttFilterPass(b)) return false;
+    return true;
+  }
+
+  function _mtNeighborNoteState() {
+    const reports = _mtFreshNeighborReports();
+    if (!reports.length) return { reports: 0, pairs: 0, drawable: 0, noPos: 0 };
+    const links = _mtNeighborLinkPairs();
+    let drawable = 0;
+    let noPos = 0;
     links.forEach(({ report, neighbor }) => {
       const a = _mtNeighborNodeFor(report.reporter_id, report.radio_id);
       const b = _mtNeighborNodeFor(neighbor.node_id, report.radio_id);
+      if (!_mtNeighborHasPos(a) || !_mtNeighborHasPos(b)) { noPos++; return; }
+      if (_mtNeighborPairDrawable(a, b)) drawable++;
+    });
+    return { reports: reports.length, pairs: links.size, drawable, noPos };
+  }
+
+  function _mtNeighborNoteText(st) {
+    if (!mapShowNeighborLinks) return '';
+    if (!st.reports) {
+      return 'No neighbour reports yet. Nodes only report when their Neighbor Info module is on (every 4 h or more).';
+    }
+    if (st.drawable > 0) return '';
+    const n = st.reports;
+    if (!st.pairs) return `${n} report${n === 1 ? '' : 's'}, but they list no neighbours`;
+    if (st.noPos > 0) return `${n} report${n === 1 ? '' : 's'}, but the nodes have no position`;
+    return `${n} report${n === 1 ? '' : 's'}, but no link can be drawn (nodes are ignored or filtered out)`;
+  }
+
+  function _updateMtNeighborNote(state) {
+    const el = document.getElementById('map-neighbor-note');
+    if (!el) return;
+    const st = state || _mtNeighborNoteState();
+    const text = _mtNeighborNoteText(st);
+    el.textContent = text;
+    el.style.display = text ? '' : 'none';
+  }
+
+  function renderMtNeighborLinks() {
+    // The panel note follows the data/toggle even when the map is hidden or the
+    // MT pill is off; it explains why there are no lines, in ONE place (X2).
+    _updateMtNeighborNote();
+    if (!leafletMap) { mtNeighborLines = []; return; }
+    // Off by default: nothing is drawn unless the map layer toggle is on AND
+    // MT is the visible network (MT/MC visibility pills / Sense focus).
+    if (!mapShowNeighborLinks || !_effectiveMapShowMt()) { _clearMtNeighborLines(); return; }
+    _clearMtNeighborLines();
+    if (typeof L === 'undefined' || !L.polyline) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    _mtNeighborLinkPairs().forEach(({ report, neighbor }) => {
+      const a = _mtNeighborNodeFor(report.reporter_id, report.radio_id);
+      const b = _mtNeighborNodeFor(neighbor.node_id, report.radio_id);
       // Both endpoints must have a position; otherwise no line.
-      if (!_mtNeighborHasPos(a) || !_mtNeighborHasPos(b)) return;
-      if (a.is_ignored || b.is_ignored) return;
-      // Respect the same MQTT filter the Nodes list and map markers use.
-      if (!mqttFilterPass(a) || !mqttFilterPass(b)) return;
+      if (!_mtNeighborPairDrawable(a, b)) return;
       const style = _mtNeighborLinkSnrStyle(neighbor.snr);
       const nameA = _mtNeighborName(report.reporter_id, report.reporter_name);
       const nameB = _mtNeighborName(neighbor.node_id, neighbor.name);
@@ -25851,7 +25905,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         // (it used to vanish after visiting another settings tab until the next config load).
         const importEl = document.getElementById('st-mt-import');
         if (importEl) importEl.style.display = '';
-        ['owner','device','lora','channels','position','power','display','telemetry','mqtt','bluetooth','network'].forEach(k => {
+        ['owner','device','lora','channels','position','power','display','telemetry','mqtt','neighbor','bluetooth','network'].forEach(k => {
           const el = document.getElementById(`node-cfg-${k}-status`);
           if (el) el.textContent = '';
         });
@@ -25899,6 +25953,9 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         // 0 = unset on the device -> leave the field blank ("firmware default")
         document.getElementById('node-cfg-mqtt-map-interval').value  = d.mqtt_map_interval  || '';
         document.getElementById('node-cfg-mqtt-map-precision').value = d.mqtt_map_precision || '';
+
+        // Neighbor Info module (own radio; editable since S543 OM-MT3)
+        _renderNeighborInfoForm(d);
 
         // Bluetooth
         document.getElementById('node-cfg-bt-enabled').checked = !!d.bt_enabled;
@@ -26672,6 +26729,136 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         document.getElementById('node-cfg-mqtt-password').placeholder = '(set, leave blank to keep)';
       }
     }).catch(e => nodeCfgStatus('mqtt', 'Error: ' + ((e && e.message) || e), false));
+  }
+
+  // ── Neighbor Info module (own radio, S543 OM-MT3) ─────────────────────────
+  // Draft + Save like the other radio-config sections (X2 one feedback): the
+  // firmware minimum is 14400 s (4 h), the default 21600 s (6 h), enforced in
+  // src/modules/AdminModule.cpp handleSetModuleConfig (below the minimum it
+  // replaces the value with the 21600 s default). A module-config write
+  // saves the config and restarts the radio (shouldReboot stays true).
+  const _MT_NEIGHBOR_MIN_INTERVAL = 14400;
+  const _MT_NEIGHBOR_DEFAULT_INTERVAL = 21600;
+
+  function _mtNeighborIntervalText(secs) {
+    const n = Number(secs);
+    if (!Number.isFinite(n) || n <= 0) return 'firmware default (6 h)';
+    const h = Math.round((n / 3600) * 10) / 10;
+    return `${h} h (${n} s)`;
+  }
+
+  function _mtNeighborInfoSummary(d) {
+    if (!d || !d.neighbor_info_readable) return 'unknown (radio did not report its module config)';
+    const enabled = d.neighbor_info_enabled ? 'enabled' : 'disabled';
+    const tx = d.neighbor_info_transmit_lora ? 'send over LoRa on' : 'send over LoRa off';
+    return `${enabled}, every ${_mtNeighborIntervalText(d.neighbor_info_interval)}, ${tx}`;
+  }
+
+  function _renderNeighborInfoForm(d) {
+    const enabledEl = document.getElementById('node-cfg-neighbor-enabled');
+    const txEl      = document.getElementById('node-cfg-neighbor-transmit');
+    const intEl     = document.getElementById('node-cfg-neighbor-interval');
+    const noteEl    = document.getElementById('node-cfg-neighbor-readonly');
+    const saveBtn   = document.getElementById('node-cfg-neighbor-save');
+    const readable  = !!(d && d.neighbor_info_readable);
+    if (enabledEl) { enabledEl.checked = readable && !!d.neighbor_info_enabled; enabledEl.disabled = !readable; }
+    if (txEl)      { txEl.checked      = readable && !!d.neighbor_info_transmit_lora; txEl.disabled = !readable; }
+    if (intEl) {
+      const secs = Number(d && d.neighbor_info_interval);
+      const h = readable && Number.isFinite(secs) && secs > 0
+        ? secs / 3600
+        : (readable ? _MT_NEIGHBOR_DEFAULT_INTERVAL / 3600 : '');
+      intEl.value = h === '' ? '' : String(Math.round(h * 10) / 10);
+      intEl.disabled = !readable;
+    }
+    if (noteEl)  noteEl.style.display = readable ? 'none' : '';
+    if (saveBtn) saveBtn.disabled = !readable;
+  }
+
+  function saveNodeNeighborInfo(btn) {
+    const radioId = _selectedNodeId;
+    if (!radioId) return;
+    const enabled  = !!document.getElementById('node-cfg-neighbor-enabled')?.checked;
+    const transmit = !!document.getElementById('node-cfg-neighbor-transmit')?.checked;
+    const hours    = Number(document.getElementById('node-cfg-neighbor-interval')?.value);
+    if (!Number.isFinite(hours) || hours <= 0) {
+      nodeCfgStatus('neighbor', 'Enter an update interval in hours (minimum 4 h).', false);
+      return;
+    }
+    const interval = Math.round(hours * 3600);
+    if (interval < _MT_NEIGHBOR_MIN_INTERVAL) {
+      nodeCfgStatus('neighbor',
+        'Update interval minimum is 4 hours (14400 s): the firmware does not allow less.', false);
+      return;
+    }
+    const payload = {
+      neighbor_info_enabled: enabled,
+      neighbor_info_transmit_lora: transmit,
+      neighbor_info_interval: interval,
+    };
+    const apply = () => {
+      nodeCfgStatus('neighbor', 'Saving…', true);
+      fetch(BASE_PATH + `/api/radio/${encodeURIComponent(radioId)}/config/neighbor_info`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      }).then(r => { if (!r.ok) return _cfgFail(r); return r.json(); })
+        .then(d => {
+          if (d.error) { nodeCfgStatus('neighbor', d.error, false); return null; }
+          if (d.neighbor_info_readable) {
+            _nodeCfgData = Object.assign({}, _nodeCfgData || {}, d);
+          }
+          // Re-read the radio's actual state after the write: the draft is
+          // never what the section shows once the save has landed.
+          return fetch(BASE_PATH + `/api/radio/${encodeURIComponent(radioId)}/config`)
+            .then(rr => { if (!rr.ok) throw new Error('HTTP ' + rr.status); return rr.json(); })
+            .then(fresh => {
+              if (!fresh || fresh.error) throw new Error((fresh && fresh.error) || 'no config');
+              _nodeCfgData = Object.assign({}, _nodeCfgData || {}, fresh);
+              _renderNeighborInfoForm(fresh);
+              nodeCfgStatus('neighbor',
+                `Saved. Radio reports: ${_mtNeighborInfoSummary(fresh)}. It restarts to apply.`, true);
+            })
+            .catch(() => {
+              nodeCfgStatus('neighbor', 'Saved, but could not re-read the radio\'s state.', false);
+            });
+        })
+        .catch(e => nodeCfgStatus('neighbor', 'Error: ' + ((e && e.message) || e), false));
+    };
+    const loaded = _nodeCfgData || {};
+    const loadedReadable = !!loaded.neighbor_info_readable;
+    const loadedEnabled = !!loaded.neighbor_info_enabled;
+    const loadedTx = !!loaded.neighbor_info_transmit_lora;
+    const loadedSecs = Number(loaded.neighbor_info_interval);
+    const loadedInterval = Number.isFinite(loadedSecs) && loadedSecs > 0
+      ? loadedSecs : _MT_NEIGHBOR_DEFAULT_INTERVAL;
+    // The form renders hours to one decimal; compare against what that same
+    // value would submit for the radio's current state.
+    const loadedIntervalDraft = Math.round(Math.round((loadedInterval / 3600) * 10) / 10 * 3600);
+    // No change from the radio's current state: nothing to write, no reboot.
+    if (loadedReadable && enabled === loadedEnabled && transmit === loadedTx &&
+        interval === loadedIntervalDraft) {
+      nodeCfgStatus('neighbor', 'Nothing changed.', true);
+      return;
+    }
+    const wasTransmitting = loadedEnabled && loadedTx;
+    const willTransmit = enabled && transmit;
+    const turningLoraOn = (transmit && !loadedTx) || (willTransmit && !wasTransmitting);
+    if (turningLoraOn) {
+      showConfirm(
+        'Turn on sending neighbour reports? Your radio then sends the list of nodes it hears directly over LoRa. Other nodes see it; it costs a little airtime. Saving restarts the radio.',
+        apply,
+        { title: 'Turn on sending neighbour reports', verb: 'Turn on', danger: true }
+      );
+      return;
+    }
+    // Every other save still reboots the radio (AdminModule handleSetModuleConfig
+    // keeps shouldReboot = true), so it asks too, neutral (not red).
+    showConfirm(
+      'Save Neighbor Info settings? The radio restarts to apply this (OverMesh reconnects by itself).',
+      apply,
+      { title: 'Save Neighbor Info settings?', verb: 'Save', danger: false }
+    );
   }
 
   function togglePwdVis(inputId, btnId) {

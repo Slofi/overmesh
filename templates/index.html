@@ -1402,6 +1402,27 @@
           </div>
         </details>
 
+        <details class="st-group" data-key="mt-neighbor-info">
+          <summary><span class="st-group-title">Neighbor Info</span><span class="st-group-hint">who your radio hears directly</span></summary>
+          <div class="st-group-body">
+            <div class="st-checks">
+              <label class="st-check"><input type="checkbox" class="st-switch" id="node-cfg-neighbor-enabled"> Enabled</label>
+              <label class="st-check" title="Send the list of nodes this radio hears directly over LoRa. Other nodes see it; it costs a little airtime."><input type="checkbox" class="st-switch" id="node-cfg-neighbor-transmit"> Send over LoRa</label>
+            </div>
+            <div class="st-row" style="margin-top:10px">
+              <div>
+                <label class="settings-label">Update interval <span class="st-unit">hours, minimum 4 h (14400 s)</span></label>
+                <input id="node-cfg-neighbor-interval" type="number" class="settings-input" min="4" step="1" style="width:100px">
+              </div>
+              <button class="btn" id="node-cfg-neighbor-save" onclick="saveNodeNeighborInfo(this)" title="Save the Neighbor Info module config to the node. The radio restarts after the write.">Save Neighbor Info</button>
+            </div>
+            <p class="st-hint">Your radio then sends the list of nodes it hears directly. Other nodes see it; it costs a little airtime.</p>
+            <p class="st-hint" id="node-cfg-neighbor-readonly" style="display:none">The radio did not report its Neighbor Info module config, so changes cannot be saved here.</p>
+            <p class="st-hint">Saving writes the module config and restarts the radio.</p>
+            <div id="node-cfg-neighbor-status" class="st-status"></div>
+          </div>
+        </details>
+
         <details class="st-group" data-key="mt-connectivity">
           <summary><span class="st-group-title">Bluetooth &amp; WiFi</span><span class="st-group-hint">pairing PIN, network</span></summary>
           <div class="st-group-body">

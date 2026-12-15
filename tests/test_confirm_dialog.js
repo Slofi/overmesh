@@ -232,6 +232,8 @@ const CALLER_TABLE = [
   { title: 'Delete MT channel history', verb: 'Delete', danger: true, count: 1 },
   { title: 'Clear fixed position', verb: 'Clear', danger: true, count: 1 },
   { title: 'Apply WiFi changes', verb: 'Apply', danger: true, count: 1 },
+  { title: 'Turn on sending neighbour reports', verb: 'Turn on', danger: true, count: 1 },
+  { title: 'Save Neighbor Info settings?', verb: 'Save', danger: false, count: 1 },
   { title: 'Delete log entry', verb: 'Delete', danger: true, count: 1 },
 ];
 

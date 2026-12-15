@@ -25,6 +25,15 @@ log = logging.getLogger(__name__)
 
 bp = Blueprint('radio', __name__)
 
+# Neighbor Info firmware limits (meshtastic/firmware src/mesh/Default.h):
+#   min_neighbor_info_broadcast_secs     4 * 60 * 60 = 14400 s (4 h)
+#   default_neighbor_info_broadcast_secs 6 * 60 * 60 = 21600 s (6 h)
+# Enforced by the firmware in AdminModule::handleSetModuleConfig (below the
+# minimum it replaces the value with the 21600 s default); OM refuses it
+# explicitly instead of silently letting the radio change the number.
+NEIGHBOR_INFO_MIN_INTERVAL = 14400
+NEIGHBOR_INFO_DEFAULT_INTERVAL = 21600
+
 
 @bp.route("/api/radio/<radio_id>/config")
 def api_radio_config_get(radio_id):
@@ -183,12 +192,14 @@ def api_radio_config_get(radio_id):
             "firmware_version": radio_info["firmware_version"],
             "hardware_model":   radio_info["hardware_model"],
             "radio_role":       radio_info["role"],
-            # own Neighbor Info module state (read-only)
+            # own Neighbor Info module state + firmware interval limits
             "neighbor_info":               neighbor_info,
             "neighbor_info_readable":      neighbor_info["readable"],
             "neighbor_info_enabled":       neighbor_info["enabled"],
             "neighbor_info_interval":      neighbor_info["update_interval"],
             "neighbor_info_transmit_lora": neighbor_info["transmit_over_lora"],
+            "neighbor_info_min_interval":     NEIGHBOR_INFO_MIN_INTERVAL,
+            "neighbor_info_default_interval": NEIGHBOR_INFO_DEFAULT_INTERVAL,
             # device
             "role":                  role,
             "led_heartbeat_disabled": led_heartbeat_disabled,
@@ -312,7 +323,7 @@ def api_radio_config_lora(radio_id):
 _CONFIG_SECTIONS_LOCAL = ("device", "position", "lora", "power", "display", "network", "bluetooth")
 _CONFIG_SECTIONS_MODULE = ("mqtt", "telemetry", "ambientLighting", "cannedMessage", "detectionSensor",
                            "externalNotification", "rangeTest", "serial", "storeForward", "audio",
-                           "remoteHardware", "neighborInfo", "paxcounter")
+                           "remoteHardware", "neighbor_info", "paxcounter")
 
 
 @bp.route("/api/radio/<radio_id>/config/reload", methods=["POST"])
@@ -660,6 +671,81 @@ def api_radio_config_mqtt(radio_id):
         return jsonify({"ok": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@bp.route("/api/radio/<radio_id>/config/neighbor_info", methods=["POST"])
+def api_radio_config_neighbor_info(radio_id):
+    """Save the radio's own Neighbor Info module config.
+
+    Verified against the installed meshtastic 2.7.8 library:
+      * moduleConfig.neighbor_info is ModuleConfig.NeighborInfoConfig with
+        enabled, update_interval (seconds, minimum 14400), transmit_over_lora;
+      * Node.writeConfig("neighbor_info") copies it into
+        AdminMessage.set_module_config.neighbor_info and sends one admin
+        message (node.py:239-240, 257). It is fire-and-forget (onResponse=None
+        for the local node), so the response below reads the in-memory state
+        back and the UI re-reads /config.
+      * firmware AdminModule.cpp:913/915/991-993/1018/1364-1374 saves the module
+        config and schedules a reboot (shouldReboot stays true); below the
+        14400 s minimum it silently replaces update_interval with the 21600 s
+        default. OM refuses the too-low value instead.
+    """
+    iface = get_iface_by_radio(radio_id)
+    if not iface:
+        return jsonify({"error": "Radio not connected"}), 503
+    data = request.get_json(silent=True) or {}
+    try:
+        ni = iface.localNode.moduleConfig.neighbor_info
+    except Exception:
+        return jsonify({"error": "Radio did not report its Neighbor Info module config."}), 400
+
+    interval = None
+    if "neighbor_info_interval" in data and data.get("neighbor_info_interval") is not None:
+        try:
+            interval = int(data["neighbor_info_interval"])
+        except (TypeError, ValueError):
+            return jsonify({"error": "neighbor_info_interval must be a number of seconds"}), 400
+        if interval < NEIGHBOR_INFO_MIN_INTERVAL:
+            return jsonify({
+                "error": "Neighbor Info interval minimum is 14400 s (4 hours): the firmware's minimum."
+            }), 400
+
+    # Snapshot so a failed write does not leave OM's in-memory copy ahead of
+    # the radio (a later read would then show a value the radio never saved).
+    old_enabled = bool(ni.enabled)
+    old_transmit = bool(ni.transmit_over_lora)
+    old_interval = int(ni.update_interval)
+    try:
+        if "neighbor_info_enabled" in data:
+            ni.enabled = _as_bool(data["neighbor_info_enabled"])
+        if "neighbor_info_transmit_lora" in data:
+            ni.transmit_over_lora = _as_bool(data["neighbor_info_transmit_lora"])
+        if interval is not None:
+            ni.update_interval = interval
+        iface.localNode.writeConfig("neighbor_info")
+    except Exception as e:
+        try:
+            ni.enabled = old_enabled
+            ni.transmit_over_lora = old_transmit
+            ni.update_interval = old_interval
+        except Exception:
+            pass
+        return jsonify({"error": str(e)}), 500
+
+    state = get_mt_neighbor_info_config(iface)
+    with connections_lock:
+        if connections.get(radio_id):
+            connections[radio_id]["neighbor_info"] = state
+    return jsonify({
+        "ok": True,
+        "neighbor_info": state,
+        "neighbor_info_readable": state["readable"],
+        "neighbor_info_enabled": state["enabled"],
+        "neighbor_info_interval": state["update_interval"],
+        "neighbor_info_transmit_lora": state["transmit_over_lora"],
+        "neighbor_info_min_interval": NEIGHBOR_INFO_MIN_INTERVAL,
+        "neighbor_info_default_interval": NEIGHBOR_INFO_DEFAULT_INTERVAL,
+    })
 
 
 @bp.route("/api/radio/<radio_id>/config/bluetooth", methods=["POST"])

@@ -1,5 +1,21 @@
 # OverMesh Release Notes
 
+## 2026.12.15.5
+
+### Added
+
+- **"Always flood" per contact.** The path editor has a switch that makes every DM and ping to that contact flood, with no stored route used.
+- **"Use last heard path (reversed)"** in the path editor fills the editor with the path a contact's message last came by, turned around for sending. Nothing is saved until you press Save.
+
+### Changed
+
+- **DM ticks mean what they say.** ✓ means your radio sent the DM. ✓✓ means the recipient's radio confirmed it. "not confirmed" means no confirmation came in time; the message may still have arrived. Older DMs keep a single ✓, because until now that mark only meant "sent".
+- **The main path of a message is the one OverMesh is surest about.** Packets that only arrived at the same moment are no longer shown as the message's path.
+
+### Fixed
+
+- **The path editor shows the route your radio really has.** It could show the path of a received message instead, in reverse order, and saving it would have stored that reversed route in the radio.
+
 ## 2026.12.15.4
 
 ### Changed

@@ -2274,6 +2274,16 @@
         if (currentTab === 'chat') initChat();
         return;
       }
+      if (data.type === 'mt_history_ready') {
+        // S543 OM-G: the server pushes node_status "connected" BEFORE it loads
+        // the radio's stored rows (mesh.py), so a page whose feed opened at a
+        // restart fetched an empty list and never asked again. This tiny event
+        // comes AFTER the rows are in chat_messages. Re-run only the MT fetch,
+        // bypassing the 2 s throttle (it can land right after onopen) and not
+        // as a catch-up: the rows are history, not new messages.
+        _resyncChatFromServer({ catchUp: false, mtOnly: true });
+        return;
+      }
       if (data.type && data.type.startsWith('mc_')) {
         handleMcSseEvent(data);
         return;
@@ -13604,13 +13614,16 @@
   // Catch the page up with both networks after it was asleep, offline or its
   // SSE connection was closed. MC comes first (Filip's primary network): initMc
   // reloads each radio's stored rows through _loadMcMessageArchive.
+  // mtOnly (S543 OM-G): the server has just loaded the MT rows after a radio
+  // connect; run only the MT fetch and bypass the 2 s throttle (the event can
+  // arrive right after onopen's own resync), without re-initing MC.
   let _lastChatResync = 0;
   function _resyncChatFromServer(opts = {}) {
     const now = Date.now();
-    if (now - _lastChatResync < 2000) return;
-    _lastChatResync = now;
+    if (!opts.mtOnly && now - _lastChatResync < 2000) return;
+    if (!opts.mtOnly) _lastChatResync = now;
     const catchUp = opts.catchUp === true;
-    initMc({ catchUp });
+    if (!opts.mtOnly) initMc({ catchUp });
     fetch(BASE_PATH + '/api/chat/messages?limit=500')
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (d) _mtMergeHistory(d.messages || [], { catchUp }); })

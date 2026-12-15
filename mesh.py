@@ -709,6 +709,12 @@ def connect_node(node_cfg):
                     if len(chat_messages) > 500:
                         chat_messages[:] = chat_messages[-500:]
                 log.info(f"[{node_id}] msgs_db={msgs_db}, loaded {len(loaded)} messages")
+                # S543 OM-G: node_status "connected" was pushed BEFORE this load,
+                # so a page whose SSE opened at a restart fetched an empty list.
+                # Tell pages the MT history is now in chat_messages so they fetch
+                # it again. A tiny wake-up only: the SSE queue holds 100 events,
+                # never push the 500 rows themselves.
+                push_to_sse(json.dumps({"type": "mt_history_ready", "radio_id": node_id}))
             except Exception as e:
                 log.warning(f"[{node_id}] Could not load messages: {e}")
     except Exception as e:

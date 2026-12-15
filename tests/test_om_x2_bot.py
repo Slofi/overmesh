@@ -38,7 +38,7 @@ class BotPrefixTests(unittest.TestCase):
 
     def test_mc_ack_info_hops_bytes_scope_uses_pipe_prefix(self):
         got = bot._build_mc_rf_info({"path_len": 3, "path_hash_size": 2, "route_type": "FLOOD"}, None)
-        self.assertEqual(got, " | 3 hops · 2B/hop no scope", f"got {got!r}")
+        self.assertEqual(got, " | 3 hops | 2B, no scope", f"got {got!r}")
         self.assertEqual(bot._build_mc_rf_info({"path_len": 2}, None), " | 2 hops",
                          f"got {bot._build_mc_rf_info({'path_len': 2}, None)!r}")
         self.assertEqual(bot._build_mc_rf_info({}, None), "",
@@ -64,7 +64,7 @@ class BotPrefixTests(unittest.TestCase):
             self.assertEqual(reply_format_errors(bot._build_mt_hop_info(packet)), [])
 
     def test_mc_test_reply_keeps_its_pipe_hop_list(self):
-        # The MC test reply already read " | Hops(N): ... | 2byte <scope>"; keep it.
+        # The MC test reply reads " | Hops(N): ... | <N>B, <scope>" (S543 OM-B unifies byte+scope).
         src_fn = bot._build_mc_test_hops_info
         self.assertTrue(callable(src_fn))
         self.assertNotIn("[RF]", SRC, "bot.py must have no [RF] prefix left")

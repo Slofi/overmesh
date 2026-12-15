@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -38,7 +39,7 @@ class McBotHopReplyTests(unittest.TestCase):
     def test_mc_test_hops_reports_direct_path_with_byte_suffix_when_known(self):
         self.assertEqual(
             bot._build_mc_test_hops_info({"path_len": 0, "path_hash_size": 2}, "mc1"),
-            " | Hops(0): direct | 2byte",
+            " | Hops(0): direct | 2B",
         )
 
     def test_mc_test_hops_direct_path_uses_configured_byte_suffix(self):
@@ -46,7 +47,7 @@ class McBotHopReplyTests(unittest.TestCase):
 
         self.assertEqual(
             bot._build_mc_test_hops_info({"path_len": 0}, "mc1"),
-            " | Hops(0): direct | 2byte",
+            " | Hops(0): direct | 2B",
         )
 
     def test_mc_test_hops_resolves_short_hop_ids(self):
@@ -60,7 +61,7 @@ class McBotHopReplyTests(unittest.TestCase):
 
         label = bot._build_mc_test_hops_info({"path": "aa00bb00", "path_len": 2, "path_hash_size": 2}, "mc1")
 
-        self.assertEqual(label, " | Hops(2): AA0, BB0 | 2byte")
+        self.assertEqual(label, " | Hops(2): AA0, BB0 | 2B")
 
     def test_mc_test_hops_prefers_repeater_on_hash_collision(self):
         with mc_connections_lock:
@@ -73,15 +74,33 @@ class McBotHopReplyTests(unittest.TestCase):
 
         label = bot._build_mc_test_hops_info({"path": "aa", "path_len": 1, "path_hash_size": 1}, "mc1")
 
-        self.assertEqual(label, " | Hops(1): AA2 | 1byte")
+        self.assertEqual(label, " | Hops(1): AA2 | 1B")
 
     def test_mc_test_hops_falls_back_to_count_without_path_hashes(self):
-        self.assertEqual(bot._build_mc_test_hops_info({"path_len": 2}, "mc1"), " | Hops(2): unknown | 3byte")
+        self.assertEqual(bot._build_mc_test_hops_info({"path_len": 2}, "mc1"), " | Hops(2): unknown | 3B")
 
     def test_mc_test_hops_uses_hash_prefix_when_contact_unresolved(self):
         label = bot._build_mc_test_hops_info({"path": "aabbccddeeff", "path_len": 2, "path_hash_size": 3}, "mc1")
 
-        self.assertEqual(label, " | Hops(2): AAB, DDE | 3byte")
+        self.assertEqual(label, " | Hops(2): AAB, DDE | 3B")
+
+
+MC_INFO_BANNED = ("/hop", "byte", " · ")
+
+
+def mc_info_format_errors(text):
+    """Messages (never throws) for MC ack/test info that breaks S543 OM-B."""
+    errs = []
+    for banned in MC_INFO_BANNED:
+        if banned in text:
+            errs.append(f"old wording {banned!r} still in MC info: {text!r}")
+    if "|" in text and not text.startswith(" | "):
+        errs.append(f"info with a pipe must start with ' | ': {text!r}")
+    if "||" in text or "| |" in text:
+        errs.append(f"doubled pipe in MC info: {text!r}")
+    if re.search(r",\s*(\||$)", text):
+        errs.append(f"trailing comma in MC info: {text!r}")
+    return errs
 
 
 def _rptr(prefix, name, lat, lon, seen=1_700_000_000, ctype=2):
@@ -142,7 +161,7 @@ class McBotWholePathTests(unittest.TestCase):
         label = bot._build_mc_test_hops_info(
             {"path": "".join(hashes), "path_len": 5, "path_hash_size": 2}, "mc1"
         )
-        self.assertEqual(label, " | Hops(5): CEB, EA6, C2A, 66D, 1CC | 2byte")
+        self.assertEqual(label, " | Hops(5): CEB, EA6, C2A, 66D, 1CC | 2B")
 
         resolutions = bot._mc_resolve_path_contacts("mc1", hashes, None, self.RADIO)
         names = [r["contact"]["adv_name"] for r in resolutions]
@@ -367,7 +386,7 @@ class McBotScopeInfoTests(unittest.TestCase):
 
     def test_mc_ack_info_hops_bytes_scope_no_rf_metrics(self):
         got = bot._build_mc_rf_info(self._msg(), self.RADIO)
-        want = " | 2 hops · 2B/hop si"
+        want = " | 2 hops | 2B, si"
         self.assertEqual(got, want, f"got {got!r}, want {want!r}")
         for banned in ("SNR", "RSSI", "dBm", " dB"):
             self.assertFalse(banned in got, f"ack info contains {banned!r}: {got!r}")
@@ -375,10 +394,10 @@ class McBotScopeInfoTests(unittest.TestCase):
     def test_mc_ack_info_scope_variants(self):
         cases = [
             (self._msg(transport_code=_firmware_transport_code("unlisted", 5, self.PAYLOAD) + "0000"),
-             " | 2 hops · 2B/hop scope ?"),
-            (self._msg(route_type="FLOOD"), " | 2 hops · 2B/hop no scope"),
-            (self._msg(route_type="DIRECT", path_len=0), " | direct · 2B/hop"),
-            (self._msg(route_type=None), " | 2 hops · 2B/hop"),
+             " | 2 hops | 2B, scope ?"),
+            (self._msg(route_type="FLOOD"), " | 2 hops | 2B, no scope"),
+            (self._msg(route_type="DIRECT", path_len=0), " | direct | 2B"),
+            (self._msg(route_type=None), " | 2 hops | 2B"),
         ]
         for msg, want in cases:
             got = bot._build_mc_rf_info(msg, self.RADIO)
@@ -387,11 +406,86 @@ class McBotScopeInfoTests(unittest.TestCase):
     def test_mc_test_info_keeps_hop_list_and_adds_scope(self):
         msg = self._msg(path="aa00bb00", path_len=2, path_hash_size=2)
         got = bot._build_mc_test_hops_info(msg, self.RADIO)
-        want = " | Hops(2): AA0, BB0 | 2byte si"
+        want = " | Hops(2): AA0, BB0 | 2B, si"
         self.assertEqual(got, want, f"got {got!r}, want {want!r}")
         flood = bot._build_mc_test_hops_info(
             self._msg(path="aa00bb00", path_len=2, path_hash_size=2, route_type="FLOOD"), self.RADIO)
-        self.assertEqual(flood, " | Hops(2): AA0, BB0 | 2byte no scope", f"got {flood!r}")
+        self.assertEqual(flood, " | Hops(2): AA0, BB0 | 2B, no scope", f"got {flood!r}")
+
+    def _region_fields(self, region_case):
+        if region_case == "name":
+            return {"route_type": "TC_FLOOD", "transport_code": self.code + "0000",
+                    "payload_type": 5, "pkt_payload": self.PAYLOAD}
+        if region_case == "scope ?":
+            unlisted = _firmware_transport_code("unlisted", 5, self.PAYLOAD)
+            return {"route_type": "TC_FLOOD", "transport_code": unlisted + "0000",
+                    "payload_type": 5, "pkt_payload": self.PAYLOAD}
+        if region_case == "no scope":
+            return {"route_type": "FLOOD"}
+        if region_case == "none":
+            return {}
+        if region_case == "direct":
+            return {"route_type": "DIRECT"}
+        raise AssertionError(region_case)
+
+    def test_mc_ack_and_test_info_table(self):
+        # S543 OM-B: (hops known/unknown) x (bytes known/unknown) x (region variant),
+        # exact string per case. Bytes unknown = a falsy config_id (no configured
+        # default); an empty-id catalog entry still resolves the region name.
+        self.assertEqual(bot._build_mc_rf_info(self._msg(path_len=1, route_type="DIRECT"), self.RADIO),
+                         " | 1 hop | 2B", "singular hop label")
+        self.assertEqual(bot._build_mc_test_hops_info(self._msg(path_len=0, route_type="DIRECT"), self.RADIO),
+                         " | Hops(0): direct | 2B", "direct hop list keeps byte part")
+        CONFIG["mc_nodes"] = [
+            {"id": self.RADIO, "regions": [self.REGION, "other"], "default_scope": self.REGION,
+             "channel_scopes": {"1": self.REGION, "2": "!none"}, "path_hash_mode": 1},
+            {"id": "", "regions": [self.REGION, "other"], "default_scope": self.REGION},
+        ]
+        rows = [
+            # hops, bytes, region, ack want, test want
+            (True, True, "name", " | 2 hops | 2B, si", " | Hops(2): unknown | 2B, si"),
+            (True, True, "scope ?", " | 2 hops | 2B, scope ?", " | Hops(2): unknown | 2B, scope ?"),
+            (True, True, "no scope", " | 2 hops | 2B, no scope", " | Hops(2): unknown | 2B, no scope"),
+            (True, True, "none", " | 2 hops | 2B", " | Hops(2): unknown | 2B"),
+            (True, True, "direct", " | 2 hops | 2B", " | Hops(2): unknown | 2B"),
+            (True, False, "name", " | 2 hops | si", " | Hops(2): unknown | si"),
+            (True, False, "scope ?", " | 2 hops | scope ?", " | Hops(2): unknown | scope ?"),
+            (True, False, "no scope", " | 2 hops | no scope", " | Hops(2): unknown | no scope"),
+            (True, False, "none", " | 2 hops", " | Hops(2): unknown"),
+            (True, False, "direct", " | 2 hops", " | Hops(2): unknown"),
+            (False, True, "name", " | 2B, si", " | Hops(?): unknown | 2B, si"),
+            (False, True, "scope ?", " | 2B, scope ?", " | Hops(?): unknown | 2B, scope ?"),
+            (False, True, "no scope", " | 2B, no scope", " | Hops(?): unknown | 2B, no scope"),
+            (False, True, "none", " | 2B", " | Hops(?): unknown | 2B"),
+            (False, True, "direct", " | 2B", " | Hops(?): unknown | 2B"),
+            (False, False, "name", " | si", " | Hops(?): unknown | si"),
+            (False, False, "scope ?", " | scope ?", " | Hops(?): unknown | scope ?"),
+            (False, False, "no scope", " | no scope", " | Hops(?): unknown | no scope"),
+            (False, False, "none", "", " | Hops(?): unknown"),
+            (False, False, "direct", "", " | Hops(?): unknown"),
+        ]
+        for hops_known, bytes_known, region_case, want_ack, want_test in rows:
+            msg = self._region_fields(region_case)
+            if hops_known:
+                msg["path_len"] = 2
+            if bytes_known:
+                msg["path_hash_size"] = 2
+            config_id = self.RADIO if bytes_known else ""
+            label = f"hops={'known' if hops_known else 'unknown'}, bytes={'known' if bytes_known else 'unknown'}, region={region_case}"
+            got_ack = bot._build_mc_rf_info(msg, config_id)
+            self.assertEqual(got_ack, want_ack, f"ack {label}: got {got_ack!r}, want {want_ack!r}")
+            got_test = bot._build_mc_test_hops_info(msg, config_id)
+            self.assertEqual(got_test, want_test, f"test {label}: got {got_test!r}, want {want_test!r}")
+            for got in (got_ack, got_test):
+                self.assertEqual(mc_info_format_errors(got), [], f"{label}: {got!r}")
+
+    def test_arm_old_wording_is_detected(self):
+        old_ack = " | 2 hops · 2B/hop si"
+        old_test = " | Hops(2): AA0, BB0 | 2byte si"
+        ack_errs = mc_info_format_errors(old_ack)
+        test_errs = mc_info_format_errors(old_test)
+        self.assertTrue(any("/hop" in e for e in ack_errs), f"ARM: '/hop' comeback must fail: {ack_errs}")
+        self.assertTrue(any("byte" in e for e in test_errs), f"ARM: '2byte' comeback must fail: {test_errs}")
 
     def _run_mc(self, msg):
         cfg = json.loads(json.dumps(bot.BOT_CONFIG_DEFAULTS))
@@ -413,11 +507,11 @@ class McBotScopeInfoTests(unittest.TestCase):
         ping = self._run_mc(self._msg(text="ping", pubkey_pre="aabbcc", channel_idx=0))
         self.assertEqual(ping, "[OM Bot] 🏓PONG | LINE | 2 hops", f"got {ping!r}")
         ack = self._run_mc(self._msg(text="ack", pubkey_pre="aabbcc", channel_idx=0))
-        self.assertEqual(ack, "[OM Bot] ✋LINE | 2 hops · 2B/hop si", f"got {ack!r}")
+        self.assertEqual(ack, "[OM Bot] ✋LINE | 2 hops | 2B, si", f"got {ack!r}")
         test = self._run_mc(self._msg(
             text="test", pubkey_pre="aabbcc", channel_idx=0,
             path="aa00bb00", path_len=2, path_hash_size=2))
-        self.assertEqual(test, "[OM Bot] 🎙LINE | Hops(2): AA0, BB0 | 2byte si", f"got {test!r}")
+        self.assertEqual(test, "[OM Bot] 🎙LINE | Hops(2): AA0, BB0 | 2B, si", f"got {test!r}")
         for reply in (ping, ack, test):
             for banned in ("SNR", "RSSI", "dBm", " dB"):
                 self.assertFalse(banned in reply, f"reply contains {banned!r}: {reply!r}")

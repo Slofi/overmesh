@@ -1232,9 +1232,20 @@ def _mc_scope_text(msg, config_id):
     return _mc_region_name_for_msg(msg, config_id) or "scope ?"
 
 
-def _mc_scope_suffix(msg, config_id):
-    text = _mc_scope_text(msg, config_id)
-    return f" {text}" if text else ""
+def _mc_byte_scope_text(size, scope):
+    """One part for byte width + region: '<N>B, <region>', either alone, or ''."""
+    parts = []
+    if size:
+        parts.append(f"{size}B")
+    if scope:
+        parts.append(scope)
+    return ", ".join(parts)
+
+
+def _mc_info_suffix(*parts):
+    """Join non-empty info parts with ' | ', prefixed by ' | ' when any exist."""
+    parts = [part for part in parts if part]
+    return f" | {' | '.join(parts)}" if parts else ""
 
 
 def _build_mc_ping_info(msg):
@@ -1244,16 +1255,11 @@ def _build_mc_ping_info(msg):
 
 
 def _build_mc_rf_info(msg, config_id=None):
-    """MC ack info: hop label + byte width (as before, no SNR/RSSI) + scope."""
+    """MC ack info: hop label, then ONE byte+region part ('2B, si')."""
     hop = _mc_hop_label(msg)
-    if hop:
-        size = _mc_path_byte_size(msg, config_id)
-        if size:
-            hop += f" · {size}B/hop"
-    scope_suffix = _mc_scope_suffix(msg, config_id)
-    if not hop and not scope_suffix:
-        return ""
-    return f" | {hop}{scope_suffix}" if hop else f" |{scope_suffix}"
+    size = _mc_path_byte_size(msg, config_id)
+    scope = _mc_scope_text(msg, config_id)
+    return _mc_info_suffix(hop, _mc_byte_scope_text(size, scope))
 
 
 def _mc_msg_path_hash_size(msg, path_hex="", hop_len=None, default=1):
@@ -1306,17 +1312,6 @@ def _mc_configured_path_hash_size(config_id):
             except (TypeError, ValueError):
                 pass
     return 3
-
-
-def _mc_msg_path_byte_suffix(msg, hashes=None, hop_len=None, config_id=None):
-    path = msg.get("path") if msg.get("path") is not None else msg.get("observed_path")
-    path_hex = "" if isinstance(path, list) else re.sub(r"[^0-9a-fA-F]", "", str(path or "")).lower()
-    size = _mc_msg_path_hash_size(msg, path_hex, hop_len, default=None)
-    if size is None and hashes:
-        size = max(1, min(3, (len(str(hashes[0])) + 1) // 2))
-    if size is None:
-        size = _mc_configured_path_hash_size(config_id)
-    return f" | {size}byte" if size else ""
 
 
 def _mc_msg_path_hashes(msg):
@@ -1614,9 +1609,8 @@ def _mc_resolve_hop_contact(config_id, hop_hash):
 def _build_mc_test_hops_info(msg, config_id):
     hashes, hop_len = _mc_msg_path_hashes(msg)
     display_hops = hop_len if hop_len is not None else len(hashes) if hashes else "?"
-    byte_suffix = _mc_msg_path_byte_suffix(msg, hashes, hop_len, config_id)
     if hop_len == 0:
-        info = f" | Hops(0): direct{byte_suffix}"
+        hops_part = "Hops(0): direct"
     elif hashes:
         start_pos = _mc_sender_position(config_id, msg)
         end_pos = _mc_own_position(config_id)
@@ -1625,13 +1619,14 @@ def _build_mc_test_hops_info(msg, config_id):
         for idx, hop_hash in enumerate(hashes):
             contact = resolutions[idx]["contact"] if resolutions else _mc_resolve_hop_contact(config_id, hop_hash)
             labels.append(_mc_hop_short_label(contact, hop_hash))
-        info = f" | Hops({display_hops}): {', '.join(labels)}{byte_suffix}"
+        hops_part = f"Hops({display_hops}): {', '.join(labels)}"
     elif hop_len and hop_len > 0:
-        info = f" | Hops({hop_len}): unknown{byte_suffix}"
+        hops_part = f"Hops({hop_len}): unknown"
     else:
-        info = f" | Hops(?): unknown{byte_suffix}"
-    # S542 round J: same scope part as MC ack (same helper, same wording).
-    return info + _mc_scope_suffix(msg, config_id)
+        hops_part = "Hops(?): unknown"
+    size = _mc_path_byte_size(msg, config_id)
+    scope = _mc_scope_text(msg, config_id)
+    return _mc_info_suffix(hops_part, _mc_byte_scope_text(size, scope))
 
 
 # A reply to an incoming flood message waits a random few seconds first. Fired

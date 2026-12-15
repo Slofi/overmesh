@@ -58,11 +58,12 @@ MC_MESSAGE_BYTES = 160
 LABEL = "[OM Bot Ljubljana] "          # the longest label in use today (gandalf)
 CHANNEL_SENDER = "X" * 32 + ": "       # MeshCore puts "<sender>: " in front of a channel text
 SCOPE_NAME_WORST = "x" * 30            # MeshCore RegionMap name[31]: 30 chars + NUL
-# S542 round J: no SNR/RSSI. Worst-case info suffixes (longest hop count 63, widest
-# hash 3B, longest region name, one resolved 1-hop entry in the MC test hop list).
+# S543 OM-B: one byte+region part '<N>B, <region>' in both ACK and TEST info.
+# Worst-case info suffixes (longest hop count 63, widest hash 3B, longest
+# region name, one resolved 1-hop entry in the MC test hop list).
 MC_PING_WORST = " | 63 hops"
-MC_ACK_WORST = " | 63 hops · 3B/hop " + SCOPE_NAME_WORST
-MC_TEST_WORST = " | Hops(1): AA0 | 3byte " + SCOPE_NAME_WORST
+MC_ACK_WORST = " | 63 hops | 3B, " + SCOPE_NAME_WORST
+MC_TEST_WORST = " | Hops(1): AA0 | 3B, " + SCOPE_NAME_WORST
 
 
 class BotTextTests(unittest.TestCase):

@@ -1,5 +1,28 @@
   const BASE_PATH = window.BASE_PATH || '';
 
+  // ── S542 OM-X4: one verb map, one icon map (R8) ─────────────────────────────
+  // Every dialog verb resolves through this single table, so the same action
+  // always reads the same word: Delete stored objects, Remove from a list/device,
+  // Clear a view/log, Restart a process, Reboot a radio, Close a tab.
+  const OM_VERBS = Object.freeze({
+    delete: 'Delete', remove: 'Remove', clear: 'Clear', clearPath: 'Clear path',
+    restart: 'Restart', reboot: 'Reboot', close: 'Close', resetAll: 'Reset all',
+    update: 'Update', shutdown: 'Shut down', turnOn: 'Turn on', turnOff: 'Turn off',
+    apply: 'Apply', setChannel: 'Set channel', discard: 'Discard', hideWarning: 'Hide warning',
+    save: 'Save',
+  });
+  // One glyph per action (R8): refresh, edit, delete, close.
+  const OM_ICONS = Object.freeze({ refresh: '↻', edit: '✎', delete: '✕', close: '×' });
+  // Mark a clickable non-button element as a keyboard-operable button. The
+  // global Enter/Space delegate (_handleRoleButtonKeys) activates it.
+  function _makeRoleButton(el, label) {
+    if (!el) return el;
+    el.setAttribute('role', 'button');
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    if (label) el.setAttribute('aria-label', label);
+    return el;
+  }
+
   // ── Helpers ────────────────────────────────────────────────────────────────
   function escHtml(s) {
     if (s == null) return '';
@@ -568,7 +591,7 @@
           const isNodeAlert = (a.type === 'node-new' || a.type === 'node-return') && a.meta;
           const isMsgAlert = a.type === 'message' && a.meta;
           const bodyHtml = isNodeAlert
-            ? `<span class="alert-node-link" onclick="_alertNodePopup(event,'${escHtml(a.id)}')">${a.body}</span>`
+            ? `<span class="alert-node-link" role="button" tabindex="0" onclick="_alertNodePopup(event,'${escHtml(a.id)}')">${a.body}</span>`
             : a.body;
           const msgClick = isMsgAlert
             ? (a.meta.network === 'mt'
@@ -576,14 +599,14 @@
                : `onclick="toggleAlertsPanel();jumpToMcChat(null,'${escHtml(a.meta.radioId)}',${a.meta.channel},'${escHtml(a.meta.fromId || '')}')"`)
             : '';
           return `
-          <div class="alert-entry alert-type-${escHtml(a.type)}${isMsgAlert ? ' alert-clickable' : ''}" ${msgClick}>
+          <div class="alert-entry alert-type-${escHtml(a.type)}${isMsgAlert ? ' alert-clickable' : ''}" ${isMsgAlert ? 'role="button" tabindex="0"' : ''} ${msgClick}>
             <div class="alert-entry-row">
               <div>
                 <div class="alert-entry-title">${escHtml(a.title)}</div>
                 <div class="alert-entry-body">${bodyHtml}</div>
                 <div class="alert-entry-ts">${_formatAppDateTime(a.ts)}${logBtn}</div>
               </div>
-              <button class="alert-dismiss-btn" onclick="event.stopPropagation();dismissAlert('${escHtml(a.id)}')" title="Dismiss">×</button>
+              <button class="alert-dismiss-btn" onclick="event.stopPropagation();dismissAlert('${escHtml(a.id)}')" title="Dismiss" aria-label="Dismiss">×</button>
             </div>
           </div>`;
         }).join('')}
@@ -2282,7 +2305,7 @@
         const remaining = Object.keys(_senseResponses).length;
         const _senseTs = Math.floor(Date.now() / 1000);
         document.getElementById('sense-status').innerHTML =
-          `Sense complete: ${data.count} node${data.count !== 1 ? 's' : ''} responded. <span id="sense-status-age" data-ts="${_senseTs}" style="color:var(--muted)">(just now)</span> <span onclick="document.getElementById('sense-status').innerHTML=''" style="cursor:pointer;color:var(--muted);margin-left:4px;font-size:13px" title="Dismiss">×</span>`;
+          `Sense complete: ${data.count} node${data.count !== 1 ? 's' : ''} responded. <span id="sense-status-age" data-ts="${_senseTs}" style="color:var(--muted)">(just now)</span> <span role="button" tabindex="0" aria-label="Dismiss" onclick="document.getElementById('sense-status').innerHTML=''" style="cursor:pointer;color:var(--muted);margin-left:4px;font-size:13px" title="Dismiss">×</span>`;
         senseSummaryUpdate();
         return;
       }
@@ -2455,7 +2478,7 @@
       `<button class="channel-tab ${chatChannel === 'dm:' + id ? 'active' : ''} ${unreadChannels.has('dm:' + id) ? 'has-unread' : ''}"
                data-dm-id="${id}" data-dm-name="${escHtml(name)}"
                onclick="switchChatChannel('dm:${jsSafe(id)}')">${escHtml(name)
-      }<span class="dm-tab-close" onclick="closeDmTab('${jsSafe(id)}',event)" title="Close DM tab">✕</span></button>`
+      }<span class="dm-tab-close" role="button" tabindex="0" aria-label="Close DM tab" onclick="closeDmTab('${jsSafe(id)}',event)" title="Close DM tab">×</span></button>`
     ).join('');
 
     document.getElementById('chat-channels').innerHTML = chTabs + dmTabs;
@@ -2513,7 +2536,16 @@
       if (!onOk && typeof options.onOk === 'function') onOk = options.onOk;
     }
     const title = options.title || '';
-    const verb = options.verb || 'Confirm';
+    // ONE verb map (S542 OM-X4, R8): every caller's verb is resolved through
+    // OM_VERBS, so wording cannot drift between call sites.
+    const _rawVerb = options.verb || 'Confirm';
+    let verb = _rawVerb;
+    if (typeof OM_VERBS !== 'undefined') {
+      const key = String(_rawVerb).toLowerCase();
+      const match = Object.entries(OM_VERBS).find(([k, v]) =>
+        k.toLowerCase() === key || String(v).toLowerCase() === key);
+      if (match) verb = match[1];
+    }
     const danger = !!options.danger;
     const warn = !!options.warn && !danger;
     _confirmCallback = typeof onOk === 'function' ? onOk : null;
@@ -3377,7 +3409,7 @@
     // Clickable sender name for received non-bot messages
     const senderSpan = (nodeId, name) =>
       nodeId && nodeId !== 'bot'
-        ? `<span class="msg-sender-link" onclick="openChatNodeActions('${jsSafe(nodeId)}','${jsSafe(name)}')">${escHtml(name)}</span>`
+        ? `<span class="msg-sender-link" role="button" tabindex="0" onclick="openChatNodeActions('${jsSafe(nodeId)}','${jsSafe(name)}')">${escHtml(name)}</span>`
         : escHtml(name);
     const radioLabel = mtRadioLabel(m);
     const radioPart = radioLabel ? `${escHtml(radioLabel)} · ` : '';
@@ -4107,7 +4139,7 @@
     real.forEach(n => { n._dist = _mtDistanceKm(n); });
     tbody.innerHTML = real.length ? sortedLive(real).map(n => `
       <tr data-id="${n.id}" class="${n.is_favorite ? 'is-favorite' : ''}${n.is_ignored ? ' is-ignored' : ''}">
-        <td><span class="star ${n.is_favorite ? 'starred' : ''}" onclick="toggleFav('${jsSafe(n.id)}', ${n.is_favorite}, '${jsSafe(n.radio_id || '')}')" title="${n.is_favorite ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
+        <td><span class="star ${n.is_favorite ? 'starred' : ''}" role="button" tabindex="0" aria-label="${n.is_favorite ? 'Remove from favourites' : 'Add to favourites'}" onclick="toggleFav('${jsSafe(n.id)}', ${n.is_favorite}, '${jsSafe(n.radio_id || '')}')" title="${n.is_favorite ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
         <td>
           <div class="name-cell-main">
             <span class="name-cell-title">${escHtml(n.long_name)}</span>${mqttTag(n.via_mqtt)}
@@ -4129,17 +4161,17 @@
           <button class="act-btn" title="Contact details and share data" onclick="openMtNodeDetails('${jsSafe(n.id)}')">Info/Share</button>
           ${n.latitude != null && n.longitude != null
             ? `<button class="act-btn" title="Show on map" onclick="centerNodeOnMap('${jsSafe(n.id)}')">Map</button>`
-            : `<button class="act-btn" title="No GPS position" style="opacity:0.35;cursor:default" disabled>Map</button>`}
+            : `<button class="act-btn" title="No GPS position" disabled>Map</button>`}
         </td>
-        <td class="notes-cell" onclick="openNoteEdit('${jsSafe(n.id)}','${jsSafe(n.long_name)}','${jsSafe(n.radio_id || '')}')" title="Personal notes" style="cursor:pointer">
+        <td class="notes-cell" role="button" tabindex="0" aria-label="Edit note" onclick="openNoteEdit('${jsSafe(n.id)}','${jsSafe(n.long_name)}','${jsSafe(n.radio_id || '')}')" title="Personal notes" style="cursor:pointer">
           ${(() => { const p = _parseNotes(n.notes || ''); const s = _notesSummary(p); return s ? `<span class="note-text" title="${escHtml(s)}">${escHtml(s)}</span>` : `<span class="note-placeholder">+ note</span>`; })()}
         </td>
         <td>${escHtml(n.radio_name)}</td>
         <td class="row-actions">
           ${n.is_ignored
-            ? `<span class="unignore-btn" onclick="ignoreNode('${jsSafe(n.id)}', true, '${jsSafe(n.radio_id || '')}')" title="Un-ignore node">&#128683;</span>`
-            : `<span class="ignore-btn" onclick="ignoreNode('${jsSafe(n.id)}', false, '${jsSafe(n.radio_id || '')}')" title="Ignore node">&#128683;</span>`}
-          <span class="delete-btn" onclick="deleteNode('${jsSafe(n.id)}', '${jsSafe(n.long_name)}', '${jsSafe(n.radio_id || '')}')" title="Delete from OverMesh">&#10005;</span>
+            ? `<span class="unignore-btn" role="button" tabindex="0" aria-label="Unignore" onclick="ignoreNode('${jsSafe(n.id)}', true, '${jsSafe(n.radio_id || '')}')" title="Un-ignore node">&#128683;</span>`
+            : `<span class="ignore-btn" role="button" tabindex="0" aria-label="Ignore" onclick="ignoreNode('${jsSafe(n.id)}', false, '${jsSafe(n.radio_id || '')}')" title="Ignore node">&#128683;</span>`}
+          <span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteNode('${jsSafe(n.id)}', '${jsSafe(n.long_name)}', '${jsSafe(n.radio_id || '')}')" title="Delete from OverMesh">&#10005;</span>
         </td>
       </tr>`).join('') : '';
     // Append MC contacts
@@ -4226,24 +4258,24 @@
         const dmButton = c.type !== 2
           ? (radioConnected
             ? `<button class="act-btn" title="Direct message" onclick="doMcDm('${pk}','${rid}','${jsSafe(c.long_name||'')}')">DM</button>`
-            : `<button class="act-btn" title="MC radio disconnected" style="opacity:0.35;cursor:default" disabled>DM</button>`)
+            : `<button class="act-btn" title="MC radio disconnected" disabled>DM</button>`)
           : '';
         const routeButton = radioConnected
           ? `<button class="act-btn" title="Edit stored route path" onclick="openMcRouteEditor('${jsSafe(cid)}','${rid}')">Route</button>`
-          : `<button class="act-btn" title="MC radio disconnected" style="opacity:0.35;cursor:default" disabled>Route</button>`;
+          : `<button class="act-btn" title="MC radio disconnected" disabled>Route</button>`;
         const pingButton = radioConnected
           ? `<button class="act-btn" title="Ping this node (request status)" onclick="doMcPing('${pk}','${rid}','${jsSafe(c.long_name||'')}')">Ping</button>`
-          : `<button class="act-btn" title="MC radio disconnected" style="opacity:0.35;cursor:default" disabled>Ping</button>`;
+          : `<button class="act-btn" title="MC radio disconnected" disabled>Ping</button>`;
         const manageButton = mcCanRemoteManage(c)
           ? (radioConnected
             ? `<button class="act-btn" title="Remote repeater/room management" onclick="openMcRemoteManage('${pk}','${rid}','${jsSafe(c.long_name||c.name||cid||'')}')">Manage</button>`
-            : `<button class="act-btn" title="MC radio disconnected" style="opacity:0.35;cursor:default" disabled>Manage</button>`)
+            : `<button class="act-btn" title="MC radio disconnected" disabled>Manage</button>`)
           : '';
         const storeButton = (!onRadio && radioConnected)
           ? `<button class="act-btn" title="Store this contact on the radio (manual approval). Required before this radio can DM it" onclick="storeMcContact('${pk}','${rid}')">Add to radio</button>`
           : '';
         return `<tr data-id="${jsSafe(cid)}" class="${isFav ? 'is-favorite' : ''}${isIgnored ? ' is-ignored' : ''}">
-          <td><span class="star ${isFav ? 'starred' : ''}" onclick="toggleMcFav('${jsSafe(cid)}')" title="${isFav ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
+          <td><span class="star ${isFav ? 'starred' : ''}" role="button" tabindex="0" aria-label="${isFav ? 'Remove from favourites' : 'Add to favourites'}" onclick="toggleMcFav('${jsSafe(cid)}')" title="${isFav ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
           <td>
             <div class="name-cell-main">
               <span class="name-cell-title">${name}</span>${mcTypeBadge(c.type ?? 0)}${mcRouteIndicator(c, c._rid)}
@@ -4262,20 +4294,20 @@
             ${routeButton}
             ${hasCoords
               ? `<button class="act-btn" title="Show on map" onclick="centerMcOnMap(${lat},${lon})">Map</button>`
-              : `<button class="act-btn" title="No coordinates available" style="opacity:0.35;cursor:default" disabled>Map</button>`}
+              : `<button class="act-btn" title="No coordinates available" disabled>Map</button>`}
             ${pingButton}
             ${manageButton}
             <button class="act-btn" title="Contact details and share data" onclick="openMcContactShare('${jsSafe(cid)}','${rid}')">Info/Share</button>
           </td>
-          <td class="notes-cell" onclick="openMcNoteModal('${pk}','${rid}','${jsSafe(c.long_name||c.name||'')}')" title="Personal notes" style="cursor:pointer">
+          <td class="notes-cell" role="button" tabindex="0" aria-label="Edit note" onclick="openMcNoteModal('${pk}','${rid}','${jsSafe(c.long_name||c.name||'')}')" title="Personal notes" style="cursor:pointer">
             ${(() => { const s = _notesSummary(_parseNotes(mcNotesCache[noteKey] || '{}')); return s ? `<span class="note-text" title="${escHtml(s)}">${escHtml(s)}</span>` : `<span class="note-placeholder">+ note</span>`; })()}
           </td>
           <td>${escHtml(mcLastStatus[c._rid]?.name || mcLastStatus[c._rid]?.node_name || '')}</td>
           <td class="row-actions">
             ${isIgnored
-              ? `<span class="unignore-btn" onclick="ignoreMcContact('${jsSafe(cid)}',true)" title="Unignore">&#128683;</span>`
-              : `<span class="ignore-btn" onclick="ignoreMcContact('${jsSafe(cid)}',false)" title="Ignore">&#128683;</span>`}
-            <span class="delete-btn" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Remove from OverMesh">&#10005;</span>
+              ? `<span class="unignore-btn" role="button" tabindex="0" aria-label="Unignore" onclick="ignoreMcContact('${jsSafe(cid)}',true)" title="Unignore">&#128683;</span>`
+              : `<span class="ignore-btn" role="button" tabindex="0" aria-label="Ignore" onclick="ignoreMcContact('${jsSafe(cid)}',false)" title="Ignore">&#128683;</span>`}
+            <span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Remove from OverMesh">&#10005;</span>
           </td>
         </tr>`;
       }).join('');
@@ -4395,7 +4427,7 @@
       const meta = [n.hw_model, radioLabel].filter(Boolean).join(' · ');
       return `
       <tr class="${n.is_favorite ? 'is-favorite' : ''} ${n.is_ignored ? 'is-ignored' : ''}">
-        <td><span class="star ${n.is_favorite ? 'starred' : ''}" onclick="toggleFav('${jsSafe(n.id)}', ${!!n.is_favorite}, '${jsSafe(n.radio_id || '')}')" title="${n.is_favorite ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
+        <td><span class="star ${n.is_favorite ? 'starred' : ''}" role="button" tabindex="0" aria-label="${n.is_favorite ? 'Remove from favourites' : 'Add to favourites'}" onclick="toggleFav('${jsSafe(n.id)}', ${!!n.is_favorite}, '${jsSafe(n.radio_id || '')}')" title="${n.is_favorite ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
         <td>
           <div class="name-cell-main"><span class="name-cell-title">${escHtml(n.long_name)}</span>${mqttTag(n.via_mqtt)}</div>
           ${meta ? `<div class="name-cell-meta">${escHtml(meta)}</div>` : ''}
@@ -4407,14 +4439,14 @@
         <td class="${battClass(n.last_battery)}">${battDisplay(n.last_battery)}</td>
         <td>${n.hops_away != null ? n.hops_away : '-'}</td>
         <td>${_distanceLabel(n.distance)}</td>
-        <td class="notes-cell" onclick="openNoteEdit('${jsSafe(n.id)}','${jsSafe(n.long_name)}','${jsSafe(n.radio_id || '')}')" title="Edit note" style="cursor:pointer">
+        <td class="notes-cell" role="button" tabindex="0" aria-label="Edit note" onclick="openNoteEdit('${jsSafe(n.id)}','${jsSafe(n.long_name)}','${jsSafe(n.radio_id || '')}')" title="Edit note" style="cursor:pointer">
           ${(() => { const p = _parseNotes(n.notes || ''); const s = _notesSummary(p); return s ? `<span class="note-text" title="${escHtml(s)}">${escHtml(s)}</span>` : `<span class="note-placeholder">+ note</span>`; })()}
         </td>
         <td class="row-actions">
           ${n.is_ignored
-            ? `<span class="unignore-btn" onclick="ignoreNode('${jsSafe(n.id)}', true, '${jsSafe(n.radio_id || '')}')" title="Unignore">&#128683;</span>`
-            : `<span class="ignore-btn"   onclick="ignoreNode('${jsSafe(n.id)}', false, '${jsSafe(n.radio_id || '')}')" title="Ignore">&#128683;</span>`}
-          <span class="delete-btn" onclick="deleteNode('${jsSafe(n.id)}', '${jsSafe(n.long_name)}', '${jsSafe(n.radio_id || '')}')" title="Delete from device">&#10005;</span>
+            ? `<span class="unignore-btn" role="button" tabindex="0" aria-label="Unignore" onclick="ignoreNode('${jsSafe(n.id)}', true, '${jsSafe(n.radio_id || '')}')" title="Unignore">&#128683;</span>`
+            : `<span class="ignore-btn" role="button" tabindex="0" aria-label="Ignore"   onclick="ignoreNode('${jsSafe(n.id)}', false, '${jsSafe(n.radio_id || '')}')" title="Ignore">&#128683;</span>`}
+          <span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteNode('${jsSafe(n.id)}', '${jsSafe(n.long_name)}', '${jsSafe(n.radio_id || '')}')" title="Delete from device">&#10005;</span>
         </td>
       </tr>`;
     }).join('');
@@ -4438,7 +4470,7 @@
         const rid       = jsSafe(c._rid);
         const passiveBadge = _mcPassiveBadgeHtml(c._rid, shortKey);
         return `<tr class="${isFav ? 'is-favorite' : ''}${isIgnored ? ' is-ignored' : ''}">
-          <td><span class="star ${isFav ? 'starred' : ''}" onclick="toggleMcFav('${jsSafe(cid)}')" title="${isFav ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
+          <td><span class="star ${isFav ? 'starred' : ''}" role="button" tabindex="0" aria-label="${isFav ? 'Remove from favourites' : 'Add to favourites'}" onclick="toggleMcFav('${jsSafe(cid)}')" title="${isFav ? 'Remove from favourites' : 'Add to favourites'}">&#9733;</span></td>
           <td>
             <div class="name-cell-main">
               <span class="name-cell-title">${name}</span>${mcTypeBadge(c.type ?? 0)}${mcRouteIndicator(c, c._rid)}
@@ -4447,14 +4479,14 @@
           </td>
           <td><span class="short-name">${sname}</span></td>
           <td>-</td><td>${last}</td><td>-</td><td>-</td><td>${path}</td><td>${escHtml(_mcNodeDistanceLabel(c, c._rid))}</td>
-          <td class="notes-cell" onclick="openMcNoteModal('${pk}','${rid}','${jsSafe(c.long_name||c.name||'')}')" title="Personal notes" style="cursor:pointer">
+          <td class="notes-cell" role="button" tabindex="0" aria-label="Edit note" onclick="openMcNoteModal('${pk}','${rid}','${jsSafe(c.long_name||c.name||'')}')" title="Personal notes" style="cursor:pointer">
             ${(() => { const s = _notesSummary(_parseNotes(mcNotesCache[noteKey] || '{}')); return s ? `<span class="note-text" title="${escHtml(s)}">${escHtml(s)}</span>` : `<span class="note-placeholder">+ note</span>`; })()}
           </td>
           <td class="row-actions">
             ${isIgnored
-              ? `<span class="unignore-btn" onclick="ignoreMcContact('${jsSafe(cid)}',true)" title="Unignore">&#128683;</span>`
-              : `<span class="ignore-btn" onclick="ignoreMcContact('${jsSafe(cid)}',false)" title="Ignore">&#128683;</span>`}
-            <span class="delete-btn" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Delete from device">&#10005;</span>
+              ? `<span class="unignore-btn" role="button" tabindex="0" aria-label="Unignore" onclick="ignoreMcContact('${jsSafe(cid)}',true)" title="Unignore">&#128683;</span>`
+              : `<span class="ignore-btn" role="button" tabindex="0" aria-label="Ignore" onclick="ignoreMcContact('${jsSafe(cid)}',false)" title="Ignore">&#128683;</span>`}
+            <span class="delete-btn" role="button" tabindex="0" aria-label="Delete" onclick="deleteMcContact('${jsSafe(cid)}','${jsSafe(c.long_name||cid)}','${rid}')" title="Delete from device">&#10005;</span>
           </td>
         </tr>`;
       }).join('');
@@ -4523,7 +4555,7 @@
       `<div class="note-custom-row" id="ncr-${i}">
         <input class="note-custom-label settings-input" style="width:110px;flex-shrink:0" placeholder="Field name" value="${escHtml(f.label || '')}">
         <input class="note-custom-value settings-input" style="flex:1" placeholder="Value" value="${escHtml(f.value || '')}">
-        <button class="btn-sm" style="padding:2px 7px" onclick="removeNoteCustomRow(this)">×</button>
+        <button class="btn-sm" style="padding:2px 7px" aria-label="Remove field" onclick="removeNoteCustomRow(this)">×</button>
       </div>`
     ).join('');
     return `
@@ -4559,7 +4591,7 @@
     div.innerHTML = `
       <input class="note-custom-label settings-input" style="width:110px;flex-shrink:0" placeholder="Field name" value="">
       <input class="note-custom-value settings-input" style="flex:1" placeholder="Value" value="">
-      <button class="btn-sm" style="padding:2px 7px" onclick="removeNoteCustomRow(this)">×</button>`;
+      <button class="btn-sm" style="padding:2px 7px" aria-label="Remove field" onclick="removeNoteCustomRow(this)">×</button>`;
     container.appendChild(div);
     div.querySelector('.note-custom-label').focus();
   }
@@ -4689,7 +4721,7 @@
       const worst = nearFull.reduce((a, b) => (b.contacts / b.max_contacts) > (a.contacts / a.max_contacts) ? b : a);
       const pct = Math.round(100 * worst.contacts / worst.max_contacts);
       const names = nearFull.map(s => s.name || s.node_name || s.id).join(', ');
-      el.innerHTML = `<span style="color:var(--red);cursor:pointer;text-decoration:underline dotted" onclick="runStaleNodeCleanup()" title="${escHtml(names)}: ${worst.contacts}/${worst.max_contacts} device contact slots used (${pct}%). Click to clean stale contacts (a full store silently blocks re-adding deleted contacts)">⚠ ${escHtml(worst.name || worst.node_name || 'Radio')} ${worst.contacts}/${worst.max_contacts} (${pct}%)</span>`;
+      el.innerHTML = `<span role="button" tabindex="0" style="color:var(--red);cursor:pointer;text-decoration:underline dotted" onclick="runStaleNodeCleanup()" title="${escHtml(names)}: ${worst.contacts}/${worst.max_contacts} device contact slots used (${pct}%). Click to clean stale contacts (a full store silently blocks re-adding deleted contacts)">⚠ ${escHtml(worst.name || worst.node_name || 'Radio')} ${worst.contacts}/${worst.max_contacts} (${pct}%)</span>`;
       return;
     }
     el.innerHTML = `Contacts: <span style="color:var(--mc-color)">${total}</span>`;
@@ -5631,7 +5663,7 @@
     }
     if (!hits.length) { resultsEl.style.display = 'none'; return; }
     resultsEl.innerHTML = hits.map(h => `
-      <div style="padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;opacity:${h.already ? 0.45 : 1}"
+      <div role="button" tabindex="0" style="padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;opacity:${h.already ? 0.45 : 1}"
            onclick="selectCollectorSearchResult('${jsSafe(h.key)}','${jsSafe(h.name)}')">
         <span style="font-size:12px;font-weight:600;color:var(--text)">${escHtml(h.name)}</span>
         <span style="font-family:monospace;font-size:11px;color:var(--muted)">${escHtml(h.key.slice(0,12))}</span>
@@ -6153,9 +6185,8 @@
     openModal('Direct Message: ' + nodeName, `
       <div class="modal-node">Send a DM to ${escHtml(nodeName)}</div>
       <div class="dm-row">
-        <input class="dm-input" id="dm-input" placeholder="Type a message..." maxlength="200"
-               onkeydown="if(event.key==='Enter')sendDM('${jsSafe(nodeId)}')">
-        <button class="dm-send" onclick="sendDM('${jsSafe(nodeId)}')">Send</button>
+        <input class="dm-input" id="dm-input" data-enter-submit="dm-send-btn" placeholder="Type a message..." maxlength="200">
+        <button id="dm-send-btn" class="dm-send" onclick="sendDM('${jsSafe(nodeId)}')">Send</button>
       </div>
       <div id="dm-status"></div>`);
     setTimeout(() => document.getElementById('dm-input')?.focus(), 50);
@@ -6312,7 +6343,7 @@
           ${isShutdown ? '' : `<div class="om-ss-mesh" aria-hidden="true"><svg viewBox="0 0 72 62"><path class="om-ss-edge" d="M36 7 8 55h56L36 7Z"/><path class="om-ss-edge" d="M8 55 36 36 64 55"/><circle class="om-ss-node" cx="36" cy="7" r="5"/><circle class="om-ss-node" cx="8" cy="55" r="5"/><circle class="om-ss-node" cx="64" cy="55" r="5"/></svg></div>`}
           <div class="om-ss-status">${isShutdown ? 'OverMesh stopped' : 'Restarting OverMesh'}</div>
           <div class="om-ss-dots" aria-hidden="true"><span class="om-ss-dot"></span><span class="om-ss-dot"></span><span class="om-ss-dot"></span><span class="om-ss-dot"></span></div>
-          <div class="om-ss-hint">${isShutdown ? 'Restart OverMesh using the same method you normally use on this machine.<br><span class="om-ss-cmd" onclick="navigator.clipboard.writeText(this.textContent)" title="Click to copy">systemctl --user start overmesh</span><br>Or launch from the Dashboard.' : 'This page will reconnect after the service comes back.'}</div>
+          <div class="om-ss-hint">${isShutdown ? 'Restart OverMesh using the same method you normally use on this machine.<br><span class="om-ss-cmd" role="button" tabindex="0" aria-label="Copy command" onclick="navigator.clipboard.writeText(this.textContent)" title="Click to copy">systemctl --user start overmesh</span><br>Or launch from the Dashboard.' : 'This page will reconnect after the service comes back.'}</div>
         </div>
       </div>`;
   }
@@ -6949,7 +6980,9 @@
     if (!grid) return;
     grid.innerHTML = '';
     PG_PALETTE.forEach(c => {
-      const d = document.createElement('div');
+      const d = document.createElement('button');
+      d.type = 'button';
+      d.setAttribute('aria-label', 'Colour ' + c);
       d.className = 'cpicker-sw' + (c === _polarGridColor ? ' selected' : '');
       d.style.background = c;
       d.dataset.color = c;
@@ -7975,8 +8008,8 @@
           </div>
           <div style="font-size:11px;color:var(--muted)">zoom ${r.minZ}–${r.maxZ} · ${r.tiles.toLocaleString()} tiles · ≈${Math.round(r.tiles * 12 / 1024)} MB · ${_formatAppDate(r.date)}</div>
         </div>
-        <button class="btn-sm" title="Re-download this region with current tile layer" style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;padding:0;flex-shrink:0" onclick="redownloadRegion('${jsSafe(r.id)}')">↻</button>
-        <button class="btn-sm" title="Remove this saved region" style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;padding:0;flex-shrink:0;color:var(--danger,#f87171)" onclick="deleteRegion('${jsSafe(r.id)}')">✕</button>
+        <button class="btn-sm" title="Re-download this region with current tile layer" aria-label="Refresh region" style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;padding:0;flex-shrink:0" onclick="redownloadRegion('${jsSafe(r.id)}')">↻</button>
+        <button class="btn-sm" title="Remove this saved region" aria-label="Delete region" style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;padding:0;flex-shrink:0;color:var(--danger,#f87171)" onclick="deleteRegion('${jsSafe(r.id)}')">✕</button>
       </div>`).join('');
   }
 
@@ -8001,7 +8034,7 @@
         return;
       }
       resultsEl.innerHTML = results.map((r, i) =>
-        `<div style="padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--border)"
+        `<div role="button" tabindex="0" style="padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--border)"
               onmouseover="this.style.background='var(--bg2)'" onmouseout="this.style.background=''"
               onclick="pickSearchResult(${i})" data-idx="${i}">${escHtml(r.display_name.split(',').slice(0,3).join(','))}</div>`
       ).join('');
@@ -8424,7 +8457,9 @@
       }
     };
     const addLayer = (key, def) => {
-      const opt = L.DomUtil.create('div', 'map-layer-opt', _baseLayerMenuPanel);
+      const opt = L.DomUtil.create('button', 'map-layer-opt', _baseLayerMenuPanel);
+      opt.type = 'button';
+      opt.setAttribute('aria-label', def.label);
       opt.textContent  = def.label;
       opt.dataset.layer = key;
       // Say so in the menu when a keyed layer has no key of its own: previously the only cue was the ★ in the
@@ -8493,7 +8528,9 @@
       return;
     }
     _mapLayerDefs.forEach(def => {
-      const opt = L.DomUtil.create('div', 'map-layer-opt', _mapLayerMenuPanel);
+      const opt = L.DomUtil.create('button', 'map-layer-opt', _mapLayerMenuPanel);
+      opt.type = 'button';
+      opt.setAttribute('aria-label', def.name);
       opt.dataset.overlayId = String(def.id);
       opt.classList.toggle('active', !!def.enabled);
       opt.innerHTML = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${escHtml(def.color || '#f59e0b')};margin-right:8px;vertical-align:middle"></span>${escHtml(def.name)}${def.enabled ? '<span style="color:#4ade80;margin-left:6px;font-size:13px;font-weight:700">✓</span>' : ''}`;
@@ -9202,7 +9239,7 @@
             <span style="font-size:11px;color:var(--muted);margin-left:6px">Follows visible MT/MC selector · MT rainbow, MC violet/orange</span>
           </div>
           <div style="display:flex;gap:5px;align-items:center">
-            <button id="signal-heatmap-refresh-btn" class="btn" style="font-size:11px;padding:2px 8px" onclick="_refreshSignalHeatmap()" title="Reload heatmap from latest observations" ${_signalHeatmapEnabled ? '' : 'disabled'}>↻</button>
+            <button id="signal-heatmap-refresh-btn" class="btn" style="font-size:11px;padding:2px 8px" onclick="_refreshSignalHeatmap()" title="Reload heatmap from latest observations" aria-label="Refresh heatmap" ${_signalHeatmapEnabled ? '' : 'disabled'}>↻</button>
             <button id="signal-heatmap-overlay-btn" class="overlay-tool-btn ${_signalHeatmapEnabled ? 'active' : ''}" onclick="toggleSignalHeatmap()" title="Toggle signal strength heatmap on the map">${_signalHeatmapEnabled ? 'On' : 'Off'}</button>
           </div>
         </div>
@@ -9270,22 +9307,22 @@
         const state = _mapLayerEditableState(def);
         const features = _mapLayerFeatureList(def.data).length || 0;
         const actionBtn = state.editable
-          ? `<button class="overlay-mini-btn" onclick="event.stopPropagation();editMapLayer(${def.id})" title="Edit this overlay">✎</button>`
+          ? `<button class="overlay-mini-btn" onclick="event.stopPropagation();editMapLayer(${def.id})" title="Edit this overlay" aria-label="Edit">${OM_ICONS.edit}</button>`
           : state.reason === 'multi'
-            ? `<button class="overlay-mini-btn" onclick="event.stopPropagation();splitMapLayerIntoEditable(${def.id})" title="Split into editable single-feature overlays">⇄</button>`
+            ? `<button class="overlay-mini-btn" onclick="event.stopPropagation();splitMapLayerIntoEditable(${def.id})" title="Split into editable single-feature overlays" aria-label="Split overlay">⇄</button>`
             : '';
         return `
-        <div class="mp-item" onclick="zoomToMapLayer(${def.id})">
+        <div class="mp-item" role="button" tabindex="0" onclick="zoomToMapLayer(${def.id})">
           <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${escHtml(def.color || '#f59e0b')};flex-shrink:0"></span>
           <div style="flex:1;min-width:0">
             <div style="font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(def.name || 'Unnamed')}</div>
             <div style="font-size:10px;color:var(--muted)">${def.enabled ? 'Visible on map' : 'Hidden'}${def.is_geofence ? ` · geofence (${escHtml((def.geofence?.networks || 'both').toUpperCase())})` : ''} · ${features} feature${features === 1 ? '' : 's'}${state.reason === 'multi' ? ' · split to edit' : ''}</div>
           </div>
-          <button class="overlay-mini-btn" onclick="event.stopPropagation();toggleMapLayerEnabled(${def.id}, ${!def.enabled})" title="${def.enabled ? 'Hide overlay' : 'Show overlay'}">${def.enabled ? '◉' : '○'}</button>
-          ${_isPolygonGeofence(def) || (state.editable && (def.data?.features?.[0]?.geometry?.type === 'Polygon' || def.data?.geometry?.type === 'Polygon')) ? `<button class="overlay-mini-btn" onclick="event.stopPropagation();toggleMapLayerGeofence(${def.id}, ${!def.is_geofence})" title="${def.is_geofence ? 'Disable geofence' : 'Enable geofence'}">${def.is_geofence ? '⌁' : '⊚'}</button>` : ''}
+          <button class="overlay-mini-btn" onclick="event.stopPropagation();toggleMapLayerEnabled(${def.id}, ${!def.enabled})" title="${def.enabled ? 'Hide overlay' : 'Show overlay'}" aria-label="${def.enabled ? 'Hide overlay' : 'Show overlay'}">${def.enabled ? '◉' : '○'}</button>
+          ${_isPolygonGeofence(def) || (state.editable && (def.data?.features?.[0]?.geometry?.type === 'Polygon' || def.data?.geometry?.type === 'Polygon')) ? `<button class="overlay-mini-btn" onclick="event.stopPropagation();toggleMapLayerGeofence(${def.id}, ${!def.is_geofence})" title="${def.is_geofence ? 'Disable geofence' : 'Enable geofence'}" aria-label="${def.is_geofence ? 'Disable geofence' : 'Enable geofence'}">${def.is_geofence ? '⌁' : '⊚'}</button>` : ''}
           ${actionBtn}
           <button class="overlay-mini-btn" onclick="event.stopPropagation();tocFromMapLayer(${def.id})" title="Log this overlay in TOC">Log</button>
-          <button class="overlay-mini-btn" onclick="event.stopPropagation();deleteMapLayer(${def.id}, '${jsSafe(def.name)}')" title="Delete this overlay">✕</button>
+          <button class="overlay-mini-btn" onclick="event.stopPropagation();deleteMapLayer(${def.id}, '${jsSafe(def.name)}')" title="Delete this overlay" aria-label="Delete">${OM_ICONS.delete}</button>
         </div>
       `;
       }).join('') : '<div style="padding:8px 10px;font-size:11px;color:var(--muted)">No overlays yet.</div>'}</div>
@@ -9599,8 +9636,10 @@
     // Locate/lock button
     const LocateCtrl = L.Control.extend({
       onAdd() {
-        const btn = L.DomUtil.create('div', 'map-locate-btn');
+        const btn = L.DomUtil.create('button', 'map-locate-btn');
         btn.id    = 'map-locate-btn';
+        btn.type  = 'button';
+        btn.setAttribute('aria-label', 'Lock on my location');
         btn.title = 'Lock on my location';
         btn.innerHTML = '⊕';
         L.DomEvent.on(btn, 'click', L.DomEvent.stopPropagation);
@@ -9615,8 +9654,10 @@
     // Labels toggle
     const LabelsCtrl = L.Control.extend({
       onAdd() {
-        const btn = L.DomUtil.create('div', 'map-locate-btn');
+        const btn = L.DomUtil.create('button', 'map-locate-btn');
         btn.id    = 'map-labels-btn';
+        btn.type  = 'button';
+        btn.setAttribute('aria-label', 'Toggle node labels');
         btn.title = 'Toggle node name labels';
         btn.innerHTML = 'Aa';
         btn.style.fontSize = '11px';
@@ -9634,8 +9675,10 @@
         const wrap = L.DomUtil.create('div');
         wrap.style.position = 'relative';
 
-        const btn = L.DomUtil.create('div', 'map-locate-btn', wrap);
+        const btn = L.DomUtil.create('button', 'map-locate-btn', wrap);
         btn.id    = 'map-layer-btn';
+        btn.type  = 'button';
+        btn.setAttribute('aria-label', 'Switch map layer');
         btn.title = 'Switch map layer';
         btn.innerHTML = '⧉';
         btn.style.fontSize = '16px';
@@ -9658,16 +9701,20 @@
         sep.style.cssText = 'border-top:1px solid var(--border);margin:4px 2px 2px';
 
         // Polar grid toggle
-        const gridOpt = L.DomUtil.create('div', 'map-layer-opt', panel);
+        const gridOpt = L.DomUtil.create('button', 'map-layer-opt', panel);
         gridOpt.id = 'map-polar-btn';
+        gridOpt.type = 'button';
+        gridOpt.setAttribute('aria-label', 'Polar Grid');
         gridOpt.textContent = 'Polar Grid';
         if (_showPolarGrid) gridOpt.classList.add('active');
         L.DomEvent.on(gridOpt, 'click', (e) => { L.DomEvent.stopPropagation(e); togglePolarGrid(); });
 
         // Polar grid customize link
-        const custBtn = L.DomUtil.create('div', '', panel);
+        const custBtn = L.DomUtil.create('button', '', panel);
+        custBtn.type = 'button';
+        custBtn.setAttribute('aria-label', 'Customize polar grid');
         custBtn.textContent = 'Customize…';
-        custBtn.style.cssText = 'padding:2px 10px 6px 12px;font-size:11px;color:var(--muted);cursor:pointer';
+        custBtn.style.cssText = 'background:none;border:0;font-family:inherit;text-align:left;padding:2px 10px 6px 12px;font-size:11px;color:var(--muted);cursor:pointer';
         custBtn.onmouseenter = () => { custBtn.style.color = 'var(--text)'; };
         custBtn.onmouseleave = () => { custBtn.style.color = 'var(--muted)'; };
         L.DomEvent.on(custBtn, 'click', (e) => { L.DomEvent.stopPropagation(e); openPolarCustomize(); });
@@ -9720,8 +9767,10 @@
     // Mark add button
     const WpCtrl = L.Control.extend({
       onAdd() {
-        const btn = L.DomUtil.create('div', 'map-locate-btn');
+        const btn = L.DomUtil.create('button', 'map-locate-btn');
         btn.id    = 'map-wp-btn';
+        btn.type  = 'button';
+        btn.setAttribute('aria-label', 'Add Mark');
         btn.title = 'Add Mark: place a marker on the map and share it with the mesh';
         btn.innerHTML = '📍';
         btn.style.fontSize = '14px';
@@ -9958,10 +10007,9 @@
             </div>
             <div>
               <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Name *</label>
-              <input id="wp-name-input" class="settings-input" placeholder="e.g. Camp, Hazard, Relay" maxlength="30"
+              <input id="wp-name-input" class="settings-input" data-enter-submit="wp-send-btn" placeholder="e.g. Camp, Hazard, Relay" maxlength="30"
                      style="width:100%;box-sizing:border-box"
-                     onfocus="_wpFocusedInput='name'"
-                     onkeydown="if(event.key==='Enter')sendWaypoint()">
+                     onfocus="_wpFocusedInput='name'">
             </div>
             <div>
               <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Description</label>
@@ -10004,7 +10052,7 @@
             <div id="wp-send-status" style="font-size:12px;min-height:14px"></div>
             <div style="display:flex;gap:8px;justify-content:flex-end">
               <button class="btn" onclick="closeModal()">Cancel</button>
-              <button class="btn-primary" onclick="sendWaypoint()">Send</button>
+              <button id="wp-send-btn" class="btn-primary" onclick="sendWaypoint()">Send</button>
             </div>
           </div>
         </div>
@@ -10021,9 +10069,8 @@
             </div>
             <div>
               <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Name *</label>
-              <input id="note-name-input" class="settings-input" placeholder="e.g. Parking spot, View point" maxlength="30"
-                     style="width:100%;box-sizing:border-box"
-                     onkeydown="if(event.key==='Enter')saveMapNote()">
+              <input id="note-name-input" class="settings-input" data-enter-submit="note-save-btn" placeholder="e.g. Parking spot, View point" maxlength="30"
+                     style="width:100%;box-sizing:border-box">
             </div>
             <div>
               <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Note</label>
@@ -10040,7 +10087,7 @@
             <div id="note-save-status" style="font-size:12px;min-height:14px"></div>
             <div style="display:flex;gap:8px;justify-content:flex-end">
               <button class="btn" onclick="closeModal()">Cancel</button>
-              <button class="btn-primary" onclick="saveMapNote()">Save</button>
+              <button id="note-save-btn" class="btn-primary" onclick="saveMapNote()">Save</button>
             </div>
           </div>
         </div>
@@ -10100,7 +10147,7 @@
     wrap.innerHTML =
       `<div style="display:inline-flex;align-items:center;gap:4px;background:var(--accent-dim);border:1px solid var(--accent);border-radius:4px;padding:2px 6px;font-size:11px;color:var(--accent)">
         ${escHtml(_wpDestNode.name)}
-        <span onclick="wpRemoveNode()" style="cursor:pointer;color:var(--muted);margin-left:2px">✕</span>
+        <span role="button" tabindex="0" aria-label="Remove" onclick="wpRemoveNode()" style="cursor:pointer;color:var(--muted);margin-left:2px">✕</span>
       </div>`;
   }
 
@@ -10298,9 +10345,8 @@
         </div>
         <div>
           <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Name *</label>
-          <input id="note-name-input" class="settings-input" value="${escHtml(note.name)}" maxlength="30"
-                 style="width:100%;box-sizing:border-box"
-                 onkeydown="if(event.key==='Enter')saveNoteEdit()">
+          <input id="note-name-input" class="settings-input" data-enter-submit="note-edit-save-btn" value="${escHtml(note.name)}" maxlength="30"
+                 style="width:100%;box-sizing:border-box">
         </div>
         <div>
           <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Note</label>
@@ -10310,7 +10356,7 @@
         <div id="note-save-status" style="font-size:12px;min-height:14px"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button class="btn" onclick="closeModal()">Cancel</button>
-          <button class="btn-primary" onclick="saveNoteEdit()">Save</button>
+          <button id="note-edit-save-btn" class="btn-primary" onclick="saveNoteEdit()">Save</button>
         </div>
       </div>
     `);
@@ -10466,13 +10512,13 @@
         ? wps.sort((a,b) => (b.ts||0)-(a.ts||0)).map(wp => {
             const emoji = wp.marker_emoji || '📍';
             const from  = wp.from_id === 'local' ? 'You' : escHtml(wp.from_id || '?');
-            return `<div class="mp-item" onclick="flyToMark(${wp.id})">
+            return `<div class="mp-item" role="button" tabindex="0" onclick="flyToMark(${wp.id})">
               <span style="font-size:18px;line-height:1;flex-shrink:0">${escHtml(emoji)}</span>
               <div style="flex:1;min-width:0">
                 <div style="font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(wp.name||'Unnamed')}</div>
                 <div style="font-size:10px;color:var(--muted)">From: ${from}</div>
               </div>
-              <button onclick="event.stopPropagation();showConfirm('Delete \u201c${jsSafe(wp.name||'this mark')}\u201d from the mesh?',()=>deleteWaypoint(${wp.id}),{title:'Delete mark',verb:'Delete',danger:true})"
+              <button aria-label="Delete mark" onclick="event.stopPropagation();showConfirm('Delete \u201c${jsSafe(wp.name||'this mark')}\u201d from the mesh?',()=>deleteWaypoint(${wp.id}),{title:'Delete mark',verb:'Delete',danger:true})"
                 style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 5px;border-radius:3px;flex-shrink:0;line-height:1"
                 title="Delete mark">✕</button>
             </div>`;
@@ -10487,16 +10533,16 @@
       nBody.innerHTML = notes.length
         ? notes.sort((a,b) => (b.ts||0)-(a.ts||0)).map(note => {
             const emoji = note.marker_emoji || '📝';
-            return `<div class="mp-item" onclick="flyToNote(${note.id})">
+            return `<div class="mp-item" role="button" tabindex="0" onclick="flyToNote(${note.id})">
               <span style="font-size:18px;line-height:1;flex-shrink:0;opacity:0.75">${escHtml(emoji)}</span>
               <div style="flex:1;min-width:0">
                 <div style="font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(note.name||'Unnamed')}</div>
                 <div style="font-size:10px;color:var(--muted)">Private note</div>
               </div>
-              <button onclick="event.stopPropagation();openEditNoteModal(${note.id})"
+              <button aria-label="Edit note" onclick="event.stopPropagation();openEditNoteModal(${note.id})"
                 style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 5px;border-radius:3px;flex-shrink:0;line-height:1"
                 title="Edit note">✎</button>
-              <button onclick="event.stopPropagation();showConfirm('Delete note \u201c${jsSafe(note.name||'this note')}\u201d?',()=>deleteNote(${note.id}),{title:'Delete note',verb:'Delete',danger:true})"
+              <button aria-label="Delete note" onclick="event.stopPropagation();showConfirm('Delete note \u201c${jsSafe(note.name||'this note')}\u201d?',()=>deleteNote(${note.id}),{title:'Delete note',verb:'Delete',danger:true})"
                 style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 5px;border-radius:3px;flex-shrink:0;line-height:1"
                 title="Delete note">✕</button>
             </div>`;
@@ -10639,10 +10685,9 @@
         </div>
         <div>
           <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Name *</label>
-          <input id="wp-name-input" class="settings-input" placeholder="Name" maxlength="30"
+          <input id="wp-name-input" class="settings-input" data-enter-submit="wp-edit-save-btn" placeholder="Name" maxlength="30"
                  style="width:100%;box-sizing:border-box" value="${escHtml(wp.name || '')}"
-                 onfocus="_wpFocusedInput='name'"
-                 onkeydown="if(event.key==='Enter')saveWaypoint()">
+                 onfocus="_wpFocusedInput='name'">
         </div>
         <div>
           <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Description</label>
@@ -10684,7 +10729,7 @@
         <div id="wp-send-status" style="font-size:12px;min-height:14px"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button class="btn" onclick="closeModal()">Cancel</button>
-          <button class="btn-primary" onclick="saveWaypoint()">Save</button>
+          <button id="wp-edit-save-btn" class="btn-primary" onclick="saveWaypoint()">Save</button>
         </div>
       </div>
     `);
@@ -11358,7 +11403,7 @@
             className: '',
             html: `<div style="
               background:${hasLocal ? '#3b82f6' : 'var(--accent)'};
-              color:#0a0f1e;border-radius:50%;
+              color:${hasLocal ? '#0a0f1e' : 'var(--accent-on)'};border-radius:50%;
               width:28px;height:28px;display:flex;align-items:center;justify-content:center;
               font-weight:700;font-size:12px;border:2px solid rgba(255,255,255,0.3);
               box-shadow:0 1px 4px rgba(0,0,0,0.5)">${group.length}</div>`,
@@ -11394,7 +11439,7 @@
           className: '',
           html: `<div style="
             background:${hasLocal ? '#3b82f6' : 'var(--accent)'};
-            color:#0a0f1e;border-radius:50%;
+            color:${hasLocal ? '#0a0f1e' : 'var(--accent-on)'};border-radius:50%;
             width:28px;height:28px;display:flex;align-items:center;justify-content:center;
             font-weight:700;font-size:12px;border:2px solid rgba(255,255,255,0.3);
             box-shadow:0 1px 4px rgba(0,0,0,0.5)">${group.length}</div>`,
@@ -14492,9 +14537,9 @@
           <div>${escHtml(hop.label)}</div>
           <div class="mc-route-hop-meta">${escHtml(hop.meta)}</div>
         </div>
-        <button class="mc-route-hop-btn" title="Move up" ${idx === 0 || st.saving ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, -1)">&#8593;</button>
-        <button class="mc-route-hop-btn" title="Move down" ${idx === st.selected.length - 1 || st.saving ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, 1)">&#8595;</button>
-        <button class="mc-route-hop-btn" title="Remove hop" ${st.saving ? 'disabled' : ''} onclick="mcRouteRemoveHop(${idx})">&#10005;</button>
+        <button class="mc-route-hop-btn" title="Move up" aria-label="Move hop up" ${idx === 0 || st.saving ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, -1)">&#8593;</button>
+        <button class="mc-route-hop-btn" title="Move down" aria-label="Move hop down" ${idx === st.selected.length - 1 || st.saving ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, 1)">&#8595;</button>
+        <button class="mc-route-hop-btn" title="Remove hop" aria-label="Remove hop" ${st.saving ? 'disabled' : ''} onclick="mcRouteRemoveHop(${idx})">&#10005;</button>
       </div>`;
     }).join('')}</div>`;
   }
@@ -14957,7 +15002,7 @@
     const radioConnected = mcLastStatus[item._rid]?.status === 'connected';
     const pathButton = radioConnected
       ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
-      : `<button class="map-popup-btn" title="MC radio disconnected" disabled style="opacity:0.35;cursor:default">Path</button>`;
+      : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`;
     const bat = item.battery ?? item.bat_pct ?? item.bat;
     const batStr = bat != null ? `${bat}%` : '-';
     const snrText = item.snr != null ? `${item.snr} dB` : '-';
@@ -15125,18 +15170,18 @@
       const popupDmButton = c.type !== 2
         ? (radioConnected
           ? `<button class="map-popup-btn" title="Send direct message" onclick="leafletMap.closePopup();doMcDm('${safePk}','${safeRid}','${safeName}')">DM</button>`
-          : `<button class="map-popup-btn" title="MC radio disconnected" disabled style="opacity:0.35;cursor:default">DM</button>`)
+          : `<button class="map-popup-btn" title="MC radio disconnected" disabled>DM</button>`)
         : '';
       const popupPingButton = radioConnected
         ? `<button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>`
-        : `<button class="map-popup-btn" title="MC radio disconnected" disabled style="opacity:0.35;cursor:default">Ping</button>`;
+        : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Ping</button>`;
       const popupPathButton = radioConnected
         ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
-        : `<button class="map-popup-btn" title="MC radio disconnected" disabled style="opacity:0.35;cursor:default">Path</button>`;
+        : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`;
       const popupManageButton = mcCanRemoteManage(c)
         ? (radioConnected
           ? `<button class="map-popup-btn" title="Remote repeater/room management" onclick="leafletMap.closePopup();openMcRemoteManage('${safePk}','${safeRid}','${safeName}')">Manage</button>`
-          : `<button class="map-popup-btn" title="MC radio disconnected" disabled style="opacity:0.35;cursor:default">Manage</button>`)
+          : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Manage</button>`)
         : '';
       const marker = L.marker([c.latitude, c.longitude], { icon: makeMcIcon(false, c.type ?? 0) });
       const bat = c.battery ?? c.bat_pct ?? c.bat;
@@ -15204,7 +15249,7 @@
     const dmTabs = Object.entries(mcDmContacts).map(([pre, name]) => {
       const tab = `dm:${pre}`;
       return `<button class="channel-tab net-mc ${mcChatTab === tab ? 'active' : ''} ${mcUnreadTabs.has(tab) ? 'has-unread' : ''}"
-        onclick="switchMcTab('${tab}')">${escHtml(name)}<span class="dm-tab-close" onclick="closeMcDmTab('${jsSafe(pre)}',event)" title="Close DM tab">✕</span></button>`;
+        onclick="switchMcTab('${tab}')">${escHtml(name)}<span class="dm-tab-close" role="button" tabindex="0" aria-label="Close DM tab" onclick="closeMcDmTab('${jsSafe(pre)}',event)" title="Close DM tab">×</span></button>`;
     });
     el.innerHTML = [...chanTabs, ...dmTabs].join('');
   }
@@ -15236,7 +15281,7 @@
     const stored = hops >= 0;
     const path   = stored ? (contact.out_path || '') : '';
     const label  = stored ? mcPathHopLabel(hops) : 'No stored path (flood)';
-    const off    = connected ? '' : ' disabled style="opacity:0.35;cursor:default"';
+    const off    = connected ? '' : ' disabled';
     const editTitle  = connected ? 'Edit the stored path' : 'MC radio disconnected';
     const clearTitle = connected ? 'Clear the stored path: the next message floods' : 'MC radio disconnected';
     const editBtn  = `<button class="act-btn" title="${editTitle}"${off} onclick="openMcRouteEditor('${jsSafe(pre)}','${jsSafe(radioId)}')">Edit</button>`;
@@ -15526,7 +15571,7 @@
     } else if (!c && actionId) {
       btns.push(`<button class="map-popup-btn" onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}" title="Request status from this node. May trigger it to send an advert">Ping</button>`);
     } else if (!c && !actionId) {
-      btns.push(`<button class="map-popup-btn" style="opacity:0.35;cursor:default" disabled title="No pubkey in message. Cannot send targeted ping. Sender's firmware may not include pubkey in channel messages.">Ping</button>`);
+      btns.push(`<button class="map-popup-btn" disabled title="No pubkey in message. Cannot send targeted ping. Sender's firmware may not include pubkey in channel messages.">Ping</button>`);
     }
     // Map, Log, Note — always after action buttons, matching MT popup order
     const cLat = c?.latitude, cLon = c?.longitude;
@@ -15535,7 +15580,7 @@
     } else if (cLat != null && cLon != null) {
       btns.push(`<button class="map-popup-btn" onclick="centerMcOnMap(${cLat},${cLon});${hide}">Map</button>`);
     } else {
-      btns.push(`<button class="map-popup-btn" style="opacity:0.35;cursor:default" disabled title="No GPS position">Map</button>`);
+      btns.push(`<button class="map-popup-btn" disabled title="No GPS position">Map</button>`);
     }
     if (actionId) {
       btns.push(`<button class="map-popup-btn" onclick="tocFromMcNode('${jsSafe(actionId)}','${jsSafe(actionRid)}');${hide}" title="Prefill TOC Log from this contact">Log</button>`);
@@ -15658,7 +15703,7 @@
       const { name, contact } = _mcSenderInfo(m);
       const bodyText = _mcMsgText(m, name);
       const obsSnr = m.rx_snr != null ? ` · SNR ${m.rx_snr} dB` : '';
-      const senderHtml = `<span class="msg-sender-link" onclick="showMcContactPopup(event,'${jsSafe(m.from_id || '')}','${jsSafe(m.radio_id || '')}','${jsSafe(name)}')" title="Contact info">${mcContactNameHtml(contact, name, m.radio_id || null)}</span>`;
+      const senderHtml = `<span class="msg-sender-link" role="button" tabindex="0" onclick="showMcContactPopup(event,'${jsSafe(m.from_id || '')}','${jsSafe(m.radio_id || '')}','${jsSafe(name)}')" title="Contact info">${mcContactNameHtml(contact, name, m.radio_id || null)}</span>`;
       const mcReplyBtn = `<button class="msg-reply-btn" onclick="replyToMc('${jsSafe(m.from_id || '')}','${jsSafe(name)}','${m.subtype || 'channel'}')">↩ Reply</button>`;
       const routeMeta = _mcChatRouteMeta(m);
       if (routeMeta) _mcChatRouteByKey[routeKey] = m;
@@ -15811,7 +15856,7 @@
       const typeLabel = _MC_TYPE_LABELS[typeIdx] || '?';
       const typeColor = _MC_TYPE_COLORS[typeIdx] || 'var(--muted)';
       const isSelected = _mcSenseSelectedId === id;
-      return `<div class="sense-node-card${isSelected ? ' selected' : ''}" data-id="${safeId}"
+      return `<div class="sense-node-card${isSelected ? ' selected' : ''}" data-id="${safeId}" role="button" tabindex="0"
         onmouseenter="highlightMcContact('${safeId}', true)"
         onmouseleave="highlightMcContact('${safeId}', false)"
         onclick="selectMcSenseContact('${safeId}','${jsSafe(c._rid)}')"
@@ -17265,7 +17310,7 @@
         const warnText = _mcPathWarningText(e.pathResult, 'trace');
         const iconColor = e.ours ? '#a78bfa' : 'rgba(167,139,250,0.4)';
         const rowOpacity = e.ours ? '' : 'opacity:0.6;';
-        return `<div class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer;${rowOpacity}"
+        return `<div role="button" tabindex="0" class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer;${rowOpacity}"
           onclick="_mcLogClick(${e._i})"
           onmouseenter="_mcLogHover(${e._i},true)"
           onmouseleave="_mcLogHover(${e._i},false)">
@@ -17303,7 +17348,7 @@
         const isPinned = _mcLogPinnedIdx === e._i;
         const snr = e.snrLabel ? ` · ${e.snrLabel}` : '';
         const warnText = e.pathWarn || _mcPathWarningText(e.pathResult, 'ping');
-        return `<div class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
+        return `<div role="button" tabindex="0" class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
           onclick="_mcLogClick(${e._i})"
           onmouseenter="_mcLogHover(${e._i},true)"
           onmouseleave="_mcLogHover(${e._i},false)">
@@ -17365,7 +17410,7 @@
         const byteHtml = byteMeta
           ? `<span class="mc-route-badge mc-route-badge-byte" title="${escHtml(byteMeta.detail)}">${escHtml(byteMeta.label)}</span>`
           : '';
-        return `<div class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
+        return `<div role="button" tabindex="0" class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
           onclick="_mcLogClick(${e._i})"
           onmouseenter="_mcLogHover(${e._i},true)"
           onmouseleave="_mcLogHover(${e._i},false)">
@@ -17397,7 +17442,7 @@
       const hopColor  = e.pathKnown ? mcPathHopColor(e.hopLen) : 'var(--muted)';
       const advAlt    = _mcAltPathMeta(e);
       const isPinned  = _mcLogPinnedIdx === e._i;
-      return `<div class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
+      return `<div role="button" tabindex="0" class="${isPinned ? 'mc-route-selected' : ''}" style="padding:2px 0;border-bottom:1px solid var(--border);cursor:pointer"
         data-idx="${e._i}"
         onclick="_mcLogClick(${e._i})"
         onmouseenter="_mcLogHover(${e._i},true)"
@@ -19903,7 +19948,7 @@
       <div style="display:grid;grid-template-columns:minmax(96px,130px) 1fr auto auto;gap:6px;align-items:end;margin-bottom:8px">
         <label class="settings-label" style="margin-bottom:0">${label}</label>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${inner}</div>
-        <button class="btn" onclick="mcRemoteRefreshField('${refreshCmd}')" title="Read from RPTR" style="padding:0 9px;font-size:14px">↻</button>
+        <button class="btn" onclick="mcRemoteRefreshField('${refreshCmd}')" title="Read from RPTR" aria-label="Refresh field" style="padding:0 9px;font-size:14px">↻</button>
         <button class="btn" onclick="${action}">Set</button>
       </div>`;
     const input = (id, width, placeholder, attrs = '') => `<input id="${id}" class="settings-input" style="width:${width}px" placeholder="${placeholder}" ${attrs}>`;
@@ -19981,7 +20026,7 @@
         <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
             <h3 class="settings-subtitle" style="margin:0">Channels</h3>
-            <button class="btn" onclick="mcRemoteReadChannels()" title="Read channel list from RPTR" style="padding:0 9px;font-size:14px">↻</button>
+            <button class="btn" onclick="mcRemoteReadChannels()" title="Read channel list from RPTR" aria-label="Refresh channels" style="padding:0 9px;font-size:14px">↻</button>
           </div>
           <div id="mc-remote-channels-list" style="font-size:12px;color:var(--muted);margin-bottom:8px">No cache yet.</div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -21409,7 +21454,7 @@
     if (!btn) return;
     btn.textContent = _mcRxTracesOn ? 'Traces ●' : 'Traces';
     btn.style.background = _mcRxTracesOn ? 'var(--accent, #2563eb)' : '';
-    btn.style.color = _mcRxTracesOn ? '#fff' : '';
+    btn.style.color = _mcRxTracesOn ? 'var(--accent-on)' : '';
   }
 
   // S541 (Filip, 2026-12-13: "make the Traces on Map/Sense enabled by default"): a remembered
@@ -22119,7 +22164,7 @@
     const types = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
     wrap.innerHTML = types.map(t => {
       const off = _mcRxHidden.has(t);
-      return `<span onclick="toggleMcTraceType('${jsSafe(t)}')" title="Click to show/hide ${escHtml(t)}"
+      return `<span role="button" tabindex="0" onclick="toggleMcTraceType('${jsSafe(t)}')" title="Click to show/hide ${escHtml(t)}"
         style="cursor:pointer;user-select:none;padding:1px 6px;border-radius:8px;white-space:nowrap;
                border:1px solid ${_mcRxColor(t)};opacity:${off ? 0.35 : 1};
                background:${off ? 'transparent' : _mcRxColor(t) + '22'};color:var(--fg)">
@@ -22295,7 +22340,7 @@
         {v:'all',       l:'All'},
       ];
       const filterBtns = filters.map(f =>
-        `<button onclick="doMcNeighbors('${f.v}')" style="padding:1px 7px;font-size:11px;cursor:pointer;border:1px solid var(--border);border-radius:3px;background:${mode===f.v?'var(--accent)':'var(--bg2)'};color:${mode===f.v?'#fff':'var(--text)'}">${f.l}</button>`
+        `<button onclick="doMcNeighbors('${f.v}')" style="padding:1px 7px;font-size:11px;cursor:pointer;border:1px solid var(--border);border-radius:3px;background:${mode===f.v?'var(--accent)':'var(--bg2)'};color:${mode===f.v?'var(--accent-on)':'var(--text)'}">${f.l}</button>`
       ).join(' ');
       title.innerHTML = `Last Heard &nbsp;<span style="font-size:11px;font-weight:normal">${filterBtns}</span>`;
 
@@ -22412,7 +22457,7 @@
           onmouseleave="highlightMcContact('${jsSafe(id)}', false); this.style.background='';">
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-            ${_mcScanKindBadge(r)}<span onclick="${reveal}" title="Open the same pop-up as clicking this node on the map" style="cursor:pointer;border-bottom:1px dotted var(--border)">${escHtml(name)}</span>${isNew ? `<span style="margin-left:6px;color:#f59e0b;font-size:9px;font-weight:600;border:1px solid #f59e0b;border-radius:3px;padding:0 3px" title="first seen in this scan">NEW</span>` : ''}
+            ${_mcScanKindBadge(r)}<span role="button" tabindex="0" onclick="${reveal}" title="Open the same pop-up as clicking this node on the map" style="cursor:pointer;border-bottom:1px dotted var(--border)">${escHtml(name)}</span>${isNew ? `<span style="margin-left:6px;color:#f59e0b;font-size:9px;font-weight:600;border:1px solid #f59e0b;border-radius:3px;padding:0 3px" title="first seen in this scan">NEW</span>` : ''}
           </div>
           <div style="font-size:10px;color:var(--muted);font-family:monospace">
             ${escHtml(key.slice(0, 12))}${signal ? ` · ${escHtml(signal)}` : ''}
@@ -22790,7 +22835,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (chipsEl) {
       chipsEl.innerHTML = _mcScope.regions.length
         ? _mcScope.regions.map(r => `<span style="display:inline-flex;align-items:center;gap:6px;background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:2px 6px 2px 10px;font-family:monospace;font-size:11px">${escHtml(r)}
-            <button class="btn" style="padding:0 5px;font-size:11px;line-height:1.4;color:var(--red)" title="Remove ${escHtml(r)} from known regions" onclick="mcScopeRemoveRegion('${jsSafe(r)}')">✕</button></span>`).join('')
+            <button class="btn" style="padding:0 5px;font-size:11px;line-height:1.4;color:var(--red)" title="Remove ${escHtml(r)} from known regions" aria-label="Remove region" onclick="mcScopeRemoveRegion('${jsSafe(r)}')">✕</button></span>`).join('')
         : '<span style="color:var(--muted);font-size:11px;align-self:center">No known regions yet. Add one or use a preset.</span>';
     }
     // default scope label + input
@@ -23142,7 +23187,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           </div>`).join('')}
           ${empty.length ? `<div class="st-ch-foot">
             <button class="btn btn-mini" onclick="${editCall(empty[0])}" title="Set up the first free slot (${escHtml(String(empty[0].idx))})">＋ Add channel</button>
-            <button class="st-empty-toggle" data-count="${empty.length}" onclick="stToggleEmptySlots('mc')"></button>
+            <button class="st-empty-toggle" data-count="${empty.length}" aria-label="Show or hide empty channel slots" onclick="stToggleEmptySlots('mc')"></button>
           </div>` : ''}
         </div>`;
         _stApplyEmptySlots('mc');
@@ -24192,8 +24237,15 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       existing.style.opacity = '1';
       existing.dataset.run = _senseRunId;
       existing.dataset.ts = n.ts || '';
-      if (clickPos) existing.onclick = () => { setMapLock(false); leafletMap && leafletMap.setView(clickPos, leafletMap.getZoom()); };
-      else existing.onclick = null;
+      if (clickPos) {
+        existing.setAttribute('role', 'button');
+        existing.setAttribute('tabindex', '0');
+        existing.onclick = () => { setMapLock(false); leafletMap && leafletMap.setView(clickPos, leafletMap.getZoom()); };
+      } else {
+        existing.removeAttribute('role');
+        existing.removeAttribute('tabindex');
+        existing.onclick = null;
+      }
     } else {
       const card = document.createElement('div');
       card.className = `sense-node-card ${senseSnrClass(n.snr)}`;
@@ -24201,7 +24253,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       card.dataset.run = _senseRunId;
       card.dataset.ts = n.ts || '';
       card.innerHTML = html;
-      if (clickPos) card.onclick = () => { setMapLock(false); leafletMap && leafletMap.setView(clickPos, leafletMap.getZoom()); };
+      if (clickPos) {
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.onclick = () => { setMapLock(false); leafletMap && leafletMap.setView(clickPos, leafletMap.getZoom()); };
+      }
       const _nodesContainer = document.getElementById('sense-nodes');
       if (_nodesContainer) _nodesContainer.prepend(card);
     }
@@ -24273,6 +24329,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         routeChip +
       `</div>` +
       (dataRow ? `<div style="color:var(--muted);padding-left:4px">${dataRow}</div>` : '');
+    line.setAttribute('role', 'button');
+    line.setAttribute('tabindex', '0');
     line.onclick = () => showMtSenseRoute(n.from_id, n.radio_id || '', routeEntryKey);
     line.onmouseenter = function() {
       if (routeMeta) previewMtSenseRoute(n.from_id, n.radio_id || '', true);
@@ -24400,6 +24458,17 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     return `#${f(0)}${f(8)}${f(4)}`;
   }
 
+  // WCAG relative luminance -> text colour on a surface filled with the accent:
+  // black when black gives the higher contrast, otherwise white (S543 OM-X4c).
+  function _accentOnColor(hex) {
+    const ch = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    const lum = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    const onBlack = (lum + 0.05) / 0.05;
+    const onWhite = 1.05 / (lum + 0.05);
+    return onBlack > onWhite ? '#000' : '#fff';
+  }
+
   function applyAccentColor(hex) {
     if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
     const [h, s, l] = _hexToHsl(hex);
@@ -24410,10 +24479,13 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const dimHex    = _hslToHex(h, Math.min(s * 0.5, 35), Math.max(l * 0.25, 12));
     // Fresh: same hue/sat but lightness bumped to ≥80% — clearly brighter than accent on dark map
     const freshHex  = _hslToHex(h, s, Math.min(Math.max(accentL, 80), 93));
+    // On: readable text colour for an --accent-filled surface
+    const onHex     = _accentOnColor(accentHex);
     document.documentElement.style.setProperty('--accent',       accentHex);
     document.documentElement.style.setProperty('--accent-dim',   dimHex);
     document.documentElement.style.setProperty('--accent-text',  accentHex);
     document.documentElement.style.setProperty('--accent-fresh', freshHex);
+    document.documentElement.style.setProperty('--accent-on',    onHex);
     _accentColor      = accentHex;
     _accentFreshColor = freshHex;
     // Refresh any live map markers whose color was already baked in
@@ -24492,10 +24564,10 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       _selectedNodeId = connected[0].id;
     }
     tabsDiv.innerHTML = connected.map(n =>
-      `<div class="btn${n.id === _selectedNodeId ? ' active' : ''}"
+      `<button type="button" class="btn${n.id === _selectedNodeId ? ' active' : ''}"
             onclick="selectNodeTab('${jsSafe(n.id)}')"
             title="${escHtml(n.usb_serial || n.port)}"
-            style="cursor:pointer">${escHtml(n.name)}</div>`
+            style="cursor:pointer">${escHtml(n.name)}</button>`
     ).join('');
     if (!_nodeCfgData) loadNodeConfig();
   }
@@ -24840,7 +24912,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           </div>`;
         }).join('') + (empty.length ? `<div class="st-ch-foot">
             <button class="btn btn-mini" onclick="openChEdit(${empty[0].index})" title="Set up the first free slot (${empty[0].index})">＋ Add channel</button>
-            <button class="st-empty-toggle" data-count="${empty.length}" onclick="stToggleEmptySlots('mt')"></button>
+            <button class="st-empty-toggle" data-count="${empty.length}" aria-label="Show or hide empty channel slots" onclick="stToggleEmptySlots('mt')"></button>
           </div>` : '');
         _stApplyEmptySlots('mt');
       })
@@ -25792,7 +25864,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const grid = document.getElementById('cpicker-grid');
     grid.innerHTML='';
     CPICKER_PALETTE.forEach(c=>{
-      const d=document.createElement('div');
+      const d=document.createElement('button');
+      d.type='button'; d.setAttribute('aria-label', 'Colour '+c);
       d.className='cpicker-sw'+(c===_cpickerSelected?' selected':'');
       d.style.background=c; d.dataset.color=c;
       d.onclick=()=>_cpickerSetHex(c);
@@ -25805,7 +25878,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     row.querySelectorAll('.cpicker-recent-sw').forEach(e=>e.remove());
     const plus=document.getElementById('cpicker-plus');
     _cpickerRecent.forEach(c=>{
-      const d=document.createElement('div');
+      const d=document.createElement('button');
+      d.type='button'; d.setAttribute('aria-label', 'Recent colour '+c);
       d.className='cpicker-recent-sw'+(c===_cpickerSelected?' selected':'');
       d.style.background=c; d.dataset.color=c; d.title=c;
       d.onclick=()=>_cpickerSetHex(c);
@@ -25915,10 +25989,12 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const grid = document.getElementById('emoji-grid');
     grid.innerHTML = '';
     emojis.forEach(e => {
-      const s = document.createElement('span');
+      const s = document.createElement('button');
+      s.type = 'button';
       s.className = 'emoji-item';
       s.textContent = e;
       s.title = (_emojiKw[e] || '').split(' ')[0] || '';
+      s.setAttribute('aria-label', _emojiKw[e] || e);
       s.onclick = () => { _insertEmoji(e); };
       grid.appendChild(s);
     });
@@ -26588,7 +26664,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const safe = _tocEscape(tag);
     const value = jsSafe(tag);
     const bg = active ? 'var(--accent)' : '#a855f722';
-    const color = active ? 'var(--accent-contrast,#000)' : '#c084fc';
+    const color = active ? 'var(--accent-on)' : '#c084fc';
     return `<button onclick="tocFilterByTag('${value}')" title="Filter by tag" style="background:${bg};color:${color};border:1px solid #a855f755;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:600;cursor:pointer">#${safe}</button>`;
   }
 
@@ -27069,7 +27145,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       if (hasMarker) {
         btns.push(`<button class="map-popup-btn" onclick="switchTab('map');${hide};setTimeout(()=>{const m=mapMarkers['${safeId}'];if(m&&leafletMap){leafletMap.setView(m.getLatLng(),Math.max(leafletMap.getZoom(),14));m.openPopup();}},100)">Map</button>`);
       } else {
-        btns.push(`<button class="map-popup-btn" style="opacity:0.35;cursor:default" disabled title="No GPS position">Map</button>`);
+        btns.push(`<button class="map-popup-btn" disabled title="No GPS position">Map</button>`);
       }
       btns.push(`<button class="map-popup-btn" onclick="tocFromMtNode('${safeId}');${hide}">Log</button>`);
       btns.push(`<button class="map-popup-btn" onclick="openGpsTrail('${safeId}','${safeNm}');${hide}">Trail</button>`);
@@ -27077,7 +27153,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     } else {
       btns.push(`<button class="map-popup-btn" onclick="showNodeInList('${safeId}');${hide}" title="Look up in node history">List</button>`);
       btns.push(`<button class="map-popup-btn" onclick="openMapDM('${safeId}','${safeNm}');${hide}">DM</button>`);
-      btns.push(`<button class="map-popup-btn" style="opacity:0.35;cursor:default" disabled title="No GPS position">Map</button>`);
+      btns.push(`<button class="map-popup-btn" disabled title="No GPS position">Map</button>`);
       btns.push(`<button class="map-popup-btn" onclick="openMtNodeDetails('${safeId}');${hide}">Info</button>`);
       btns.push(`<button class="map-popup-btn" onclick="tocFromMtNode('${safeId}');${hide}">Log</button>`);
       btns.push(`<button class="map-popup-btn" onclick="openGpsTrail('${safeId}','${safeNm}');${hide}">Trail</button>`);
@@ -27621,24 +27697,24 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       : '';
     const coords = _tocExtractCoords(e.body);
     const mapBtn = coords
-      ? `<button onclick="tocShowOnMap(${coords.lat},${coords.lon},'${jsSafe(e.category)}')" title="Show coordinates on map" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
+      ? `<button onclick="tocShowOnMap(${coords.lat},${coords.lon},'${jsSafe(e.category)}')" title="Show coordinates on map" aria-label="Show on map" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
           onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">⌖</button>`
       : '';
     tr.innerHTML = `
       <td style="padding:6px 8px;color:var(--muted);font-size:11px;font-family:monospace;white-space:nowrap;vertical-align:top">${grouped ? tocFmtTime(e.ts) : tocFmtDate(e.ts)}</td>
       <td style="padding:6px 8px;vertical-align:top">
-        <span onclick="document.getElementById('toc-filter-category').value='${e.category}';tocRenderLog()" title="Filter by ${e.category}" style="background:${color};color:#fff;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:600;letter-spacing:.4px;white-space:nowrap;cursor:pointer">${e.category}</span>
+        <span role="button" tabindex="0" onclick="document.getElementById('toc-filter-category').value='${e.category}';tocRenderLog()" title="Filter by ${e.category}" style="background:${color};color:#fff;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:600;letter-spacing:.4px;white-space:nowrap;cursor:pointer">${e.category}</span>
       </td>
       <td style="padding:6px 8px;vertical-align:top;width:100%">${missionBadge}${tocRenderBody(_tocWithoutMission(e.body))}</td>
       <td style="padding:6px 4px;vertical-align:top;white-space:nowrap">
-        ${mapBtn}<button onclick="tocShareViaMc(${e.id})" title="Share via active MC chat target" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
+        ${mapBtn}<button onclick="tocShareViaMc(${e.id})" title="Share via active MC chat target" aria-label="Share via MC" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
           onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">⇄</button>
-        <button onclick="tocDuplicate(${e.id})" title="Duplicate" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
+        <button onclick="tocDuplicate(${e.id})" title="Duplicate" aria-label="Duplicate" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
           onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">⧉</button>
-        <button onclick="tocEdit(${e.id})" title="Edit" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
-          onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">✎</button>
-        <button onclick="tocDelete(${e.id},this)" title="Delete" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
-          onmouseover="this.style.color='#ef4444'" onmouseout="this.style.color='var(--muted)'">✕</button>
+        <button onclick="tocEdit(${e.id})" title="Edit" aria-label="Edit" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
+          onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">${OM_ICONS.edit}</button>
+        <button onclick="tocDelete(${e.id},this)" title="Delete" aria-label="Delete" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 3px"
+          onmouseover="this.style.color='#ef4444'" onmouseout="this.style.color='var(--muted)'">${OM_ICONS.delete}</button>
       </td>`;
     return tr;
   }
@@ -28080,3 +28156,70 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       input.value = '';
     });
   }
+
+  // ── S542 OM-X4: global keyboard rules (R5/R6) ───────────────────────────────
+  // 1) Enter/Space activates any non-button control marked role="button" +
+  //    tabindex="0" (the clickable div/span/td rows converted in this round).
+  function _handleRoleButtonKeys(e) {
+    if (!e || e.defaultPrevented) return;
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const el = t.closest('[role="button"][tabindex]');
+    if (!el || el.disabled) return;
+    if (t.tagName && t.tagName.toLowerCase() === 'button') return;
+    e.preventDefault();
+    el.click();
+  }
+  // 2) Enter submits from a focused dialog input ONLY when that input opts in
+  //    with data-enter-submit (S543 OM-X4b: sending stays deliberate; search,
+  //    filter and secondary fields never submit). The attribute may name the
+  //    button id to press; with no value it presses the dialog's first visible
+  //    primary button. Never in a textarea (multi-line text keeps its newline)
+  //    and never on a button that already handles Enter natively.
+  function _dialogButtonReady(b) {
+    if (!b || b.disabled) return false;
+    if (typeof b.getClientRects === 'function' && b.getClientRects().length === 0) return false;
+    if (b.closest && b.closest('[style*="display:none"], [style*="display: none"]')) return false;
+    return true;
+  }
+  function _dialogPrimaryButton(scope) {
+    if (!scope || !scope.querySelectorAll) return null;
+    const all = [...scope.querySelectorAll('.modal-primary, .btn-primary, .dm-send, #confirm-ok, .cpicker-hbtn.primary')];
+    for (const b of all) {
+      if (_dialogButtonReady(b)) return b;
+    }
+    return null;
+  }
+  function _dialogEnterSubmitButton(input, scope) {
+    const raw = input && typeof input.getAttribute === 'function'
+      ? input.getAttribute('data-enter-submit')
+      : null;
+    const id = raw == null ? '' : String(raw).trim();
+    if (!id) return _dialogPrimaryButton(scope);
+    const named = scope && typeof scope.querySelector === 'function'
+      ? scope.querySelector('#' + id)
+      : null;
+    return _dialogButtonReady(named) ? named : null;
+  }
+  function _handleDialogEnter(e) {
+    if (!e || e.defaultPrevented || e.key !== 'Enter') return;
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const tag = (t.tagName || '').toLowerCase();
+    if (tag !== 'input') return;
+    if (t.isContentEditable) return;
+    if (!t.hasAttribute || !t.hasAttribute('data-enter-submit')) return;
+    const box = t.closest('.modal-box, #cpicker-modal');
+    if (!box) return;
+    const modal = box.id === 'cpicker-modal'
+      ? (box.closest('#cpicker-overlay') || box)
+      : (box.closest('.modal-overlay') || box.parentElement);
+    if (!modal || !modal.classList || !modal.classList.contains('open')) return;
+    const button = _dialogEnterSubmitButton(t, box.id === 'cpicker-modal' ? box : modal);
+    if (!button) return;
+    e.preventDefault();
+    button.click();
+  }
+  document.addEventListener('keydown', _handleRoleButtonKeys);
+  document.addEventListener('keydown', _handleDialogEnter);

@@ -2,6 +2,7 @@
       --accent:      #4ade80;
       --accent-dim:  #1a3a25;
       --accent-text: #4ade80;
+      --accent-on:   #000; /* text on a filled --accent surface (recomputed by applyAccentColor) */
       --bg:          #0d1117;
       --bg2:         #161b22;
       --bg3:         #21262d;
@@ -191,6 +192,9 @@
       color: var(--muted);
       font-size: 12px;
       border: 1px solid transparent;
+      background: transparent;
+      font-family: inherit;
+      appearance: none;
       transition: all 0.15s;
     }
     .tab:hover { color: var(--text); background: var(--bg3); }
@@ -378,7 +382,7 @@
     .hop-pop-row { display:flex; align-items:flex-start; gap:8px; padding:5px 4px; border-bottom:1px solid rgba(255,255,255,0.05); }
     .hop-pop-row:last-child { border-bottom:0; }
     .hop-pop-row-link { cursor:pointer; border-radius:4px; }
-    .hop-pop-row-link:hover, .hop-pop-row-link:focus-visible { background:rgba(56,189,248,0.10); outline:none; }
+    .hop-pop-row-link:hover, .hop-pop-row-link:focus-visible { background:rgba(56,189,248,0.10); }
     .hop-pop-row-link:hover .hop-pop-name, .hop-pop-row-link:focus-visible .hop-pop-name { color:var(--accent); }
     .hop-pop-num { flex-shrink:0; width:20px; height:20px; border-radius:50%; background:var(--mc-color); color:#000; font-size:10px; font-weight:700; display:flex; align-items:center; justify-content:center; }
     .hop-pop-main { display:flex; flex-direction:column; min-width:0; }
@@ -574,7 +578,7 @@
     }
     .btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
     .btn-primary { background: var(--accent-dim); border: 1px solid var(--accent); color: var(--accent); padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; transition: background 0.1s; }
-    .btn-primary:hover { background: var(--accent); color: var(--bg); }
+    .btn-primary:hover { background: var(--accent); color: var(--accent-on); }
     .btn-sm { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: 2px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; }
     .btn-sm:hover { background: var(--border); }
 
@@ -1147,7 +1151,7 @@
        but below THE confirmation dialog. */
     #alert-modal { z-index: 2500; }
     #confirm-ok { border-color: var(--accent); color: var(--accent); }
-    #confirm-ok:hover { border-color: var(--accent); color: var(--bg); background: var(--accent); }
+    #confirm-ok:hover { border-color: var(--accent); color: var(--accent-on); background: var(--accent); }
     #confirm-ok.confirm-danger { border-color: var(--red); color: var(--red); }
     #confirm-ok.confirm-danger:hover { border-color: var(--red); color: var(--bg); background: var(--red); }
     #confirm-ok.confirm-warn { border-color: var(--yellow); color: var(--yellow); }
@@ -1209,10 +1213,11 @@
     }
     .dm-input:focus { border-color: var(--accent); }
     .dm-send {
-      background: var(--accent); color: #000; border: none;
+      background: var(--accent); color: var(--accent-on); border: none;
       border-radius: 4px; padding: 8px 14px; font-size: 13px;
       font-weight: 600; cursor: pointer; height: 36px;
       display: inline-flex; align-items: center;
+      flex-shrink: 0; white-space: nowrap;
     }
     .dm-send:hover { opacity: 0.85; }
     .mc-route-indicator {
@@ -1346,7 +1351,7 @@
       padding:6px 8px; cursor:pointer;
     }
     .mc-alt-copy:hover, .mc-alt-copy:focus-visible {
-      border-color:var(--mc-color); background:rgba(56,189,248,0.09); outline:none;
+      border-color:var(--mc-color); background:rgba(56,189,248,0.09);
     }
     .mc-alt-copy-head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
     .mc-alt-copy-title { font-weight:700; font-size:11px; color:var(--mc-color); }
@@ -1366,10 +1371,8 @@
       color:var(--text); border-radius:6px; padding:6px 8px; cursor:pointer; font-size:11px;
     }
     .mc-hop-focus:hover { border-color:var(--mc-color); background:rgba(56,189,248,0.12); }
-    .mc-hop-focus:focus-visible { outline:2px solid var(--mc-color); outline-offset:1px; }
     .mc-hop-focus:disabled { cursor:default; opacity:0.55; border-color:var(--border); background:var(--bg3); }
     .mc-hop-link { background:none; border:0; padding:0; margin:0; font:inherit; cursor:pointer; }
-    .mc-hop-link:focus-visible { outline:2px solid var(--mc-color); outline-offset:2px; border-radius:2px; }
     .mc-hop-nopos { cursor:default; color:var(--muted); }
     .mc-hop-focus-main { flex:1; min-width:0; }
     .mc-hop-focus-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -1408,10 +1411,8 @@
     }
     #map-dm-input:focus { outline: none; border-color: var(--accent); }
     #map-dm-input-row button {
-      padding: 6px 10px; background: var(--accent-dim); border: 1px solid var(--accent);
-      border-radius: 4px; color: var(--accent); font-size: 12px; cursor: pointer;
+      padding: 6px 10px; border-radius: 4px; font-size: 12px; cursor: pointer;
     }
-    #map-dm-input-row button:hover { background: var(--accent); color: #000; }
     #map-right-panels {
       position: absolute; right: 10px; top: 10px; z-index: 1000;
       display: flex; flex-direction: column; gap: 8px;
@@ -1714,7 +1715,7 @@
     .map-legend-dot   { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; border: 2px solid white; }
     .map-locate-btn {
       background: var(--bg3); border: 1px solid var(--border);
-      border-radius: 6px; width: 30px; height: 30px;
+      border-radius: 6px; width: 30px; height: 30px; padding: 0;
       display: flex; align-items: center; justify-content: center;
       font-size: 18px; cursor: pointer !important; color: var(--text);
       box-shadow: 0 2px 8px rgba(0,0,0,0.5);
@@ -1746,6 +1747,8 @@
       padding: 6px 10px; border-radius: 5px; cursor: pointer;
       font-size: 12px; color: var(--text); white-space: nowrap;
       transition: background 0.15s;
+      background: transparent; border: 0; font-family: inherit;
+      text-align: left; width: 100%;
     }
     .map-layer-opt:hover { background: var(--bg3); }
     .map-layer-opt.active { color: var(--accent); font-weight: 600; }
@@ -1789,7 +1792,7 @@
     .map-popup-btn.danger { color: var(--red); border-color: rgba(239, 68, 68, 0.45); }
     .map-popup-btn.danger:hover { background: rgba(239, 68, 68, 0.15); }
     #map-pick-banner { display:none; position:absolute; top:10px; left:50%; transform:translateX(-50%); z-index:2000;
-      background:var(--accent); color:#0a0f1e; padding:8px 18px; border-radius:8px; font-weight:700; font-size:13px;
+      background:var(--accent); color:var(--accent-on); padding:8px 18px; border-radius:8px; font-weight:700; font-size:13px;
       pointer-events:none; white-space:nowrap; box-shadow:0 2px 10px rgba(0,0,0,0.5); }
     #map-pick-cancel { display:none; position:absolute; top:10px; right:16px; z-index:2000;
       background:var(--bg3); border:1px solid var(--border); color:var(--text); padding:6px 14px;
@@ -1842,7 +1845,6 @@
       padding: 8px; text-align: center; font-size: 11px; color: var(--muted);
     }
     .sense-card-stat > div:first-child { font-size: 20px; font-weight: 700; color: var(--text); margin-bottom: 2px; }
-    #sense-btn:disabled { background: var(--border) !important; color: var(--muted) !important; cursor: not-allowed !important; opacity: 0.6; }
     .sense-node-card {
       background: var(--bg2); border: 1px solid var(--border); border-radius: 6px;
       padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; cursor: pointer;
@@ -1965,7 +1967,6 @@
     }
     details.st-group[open] > summary::before { transform: rotate(90deg); color: var(--accent); }
     details.st-group > summary:hover .st-group-title { color: var(--accent); }
-    details.st-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
     .st-group-title { font-size: 13px; font-weight: 600; color: var(--text); }
     .st-group-hint { font-size: 11px; color: var(--muted); }
     .st-group-body { padding: 2px 0 16px 20px; }
@@ -2014,7 +2015,6 @@
     }
     #panel-settings input.st-switch:checked { background: var(--accent-dim); border-color: var(--accent); }
     #panel-settings input.st-switch:checked::before { transform: translateX(13px); background: var(--accent); }
-    #panel-settings input.st-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     #panel-settings input.st-switch:disabled { opacity: 0.4; cursor: not-allowed; }
     /* Channel lists (MT + MC): used slots first, empty ones folded */
     .st-list { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; max-width: 760px; }
@@ -2041,6 +2041,7 @@
     .st-swatch {
       width: 32px; height: 24px; border-radius: 6px; background: var(--accent);
       cursor: pointer; border: 1px solid var(--border); flex-shrink: 0; transition: border-color 0.15s;
+      padding: 0;
     }
     .st-swatch:hover { border-color: var(--text); }
     .st-notif-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
@@ -2090,7 +2091,7 @@
     #pip-btn {
       position: fixed; bottom: 18px; right: 16px; z-index: 600;
       display: none;
-      width: 42px; height: 36px;
+      width: 42px; height: 36px; padding: 0;
       background: var(--bg2); border: 1px solid var(--border);
       border-radius: 8px; cursor: pointer;
       align-items: center; justify-content: center;
@@ -2495,3 +2496,135 @@
        above L.GridLayer.include there); either alone is worse. leaflet.css loads
        first; the selector is also more specific than its rule, so order cannot undo it. */
     .leaflet-container .leaflet-tile-pane img.leaflet-tile { mix-blend-mode: normal; }
+
+    /* ══ S542 OM-X4 — touch, keyboard and one look per state ═══════════════════ */
+    button, .btn { font-family: inherit; }
+    button.emoji-item { background: transparent; border: 0; color: inherit; }
+    button.cpicker-sw, button.cpicker-recent-sw { padding: 0; }
+    /* One active/selected treatment for tabs, pills and toolbar buttons (R2/R8, I41). */
+    .tab.active, .btn.active, .channel-tab.active, .settings-tab.active,
+    .cpicker-mbtn.active, .emoji-cat-tab.active, .overlay-tool-btn.active,
+    .map-layer-opt.active, .map-locate-btn.active, .map-popup-btn.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    /* Network pills carry the network colour: MT green, MC sky (R2, I44). */
+    .btn-net-mt.active { color: var(--green); background: rgba(63,185,80,0.16); border-color: var(--green); }
+    .btn-net-mc.active { color: var(--mc-color); background: var(--mc-dim); border-color: var(--mc-color); }
+    /* Visibility pills are a different kind: eye icon + Show label, neutral (never a network colour). */
+    .btn.vis-pill { background: var(--bg3); border-color: var(--border); color: var(--muted); }
+    .btn.vis-pill.active { background: var(--bg3); border-color: var(--muted); color: var(--text); }
+    .btn.vis-pill .vis-eye { margin-right: 3px; opacity: 0.85; }
+    /* One primary button style for the one commit action per surface (R8, I43). */
+    .btn-primary, .btn.btn-primary, .cpicker-hbtn.primary, .modal-primary, #confirm-ok {
+      background: var(--accent-dim);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+    }
+    .btn-primary:hover, .btn.btn-primary:hover, .modal-primary:hover,
+    .cpicker-hbtn.primary:hover, #confirm-ok:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-on);
+      opacity: 1;
+    }
+    /* Send buttons stay FILLED with the chosen accent (Filip, S543 OM-X4c); the
+       text colour comes from --accent-on so it stays readable on any accent. */
+    .dm-send {
+      background: var(--accent);
+      border: none;
+      color: var(--accent-on);
+    }
+    /* Panel headers and link-style controls converted from divs look unchanged. */
+    #marks-panel-hdr, #notes-panel-hdr, #overlay-panel-hdr {
+      width: 100%; background: transparent; border: 0; font: inherit;
+      color: inherit; text-align: left;
+    }
+    .link-btn {
+      background: none; border: 0; padding: 0; font: inherit; font-size: 11px;
+      color: var(--muted); cursor: pointer;
+    }
+    .link-btn:hover { color: var(--text); }
+    .pg-check-row {
+      display: flex; align-items: center; gap: 8px; cursor: pointer;
+      font-size: 12px; color: var(--text); padding: 3px 0; user-select: none;
+      width: 100%; background: transparent; border: 0; font-family: inherit; text-align: left;
+    }
+    /* ONE disabled style for every button (R5, I40). */
+    button:disabled, .btn:disabled, .btn[disabled], .act-btn:disabled,
+    .map-popup-btn:disabled, .overlay-tool-btn:disabled, .overlay-mini-btn:disabled,
+    .cpicker-hbtn:disabled, .cpicker-mbtn:disabled, [role="button"][aria-disabled="true"] {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    /* ONE focus-visible ring for every control (R5/R6, I39). */
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+    textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
+    [role="button"]:focus-visible {
+      outline: 2px solid var(--accent) !important;
+      outline-offset: 2px !important;
+    }
+    /* ── Touch only: pointer:coarse, desktop (pointer:fine) unchanged (decision c, R9) ── */
+    @media (pointer: coarse) {
+      /* Hover-only message/tab actions are always visible (R9, I29-I30). */
+      .msg-reply-btn { opacity: 1; }
+      .dm-tab-close { opacity: 1; }
+      /* Row icons always visible with readable contrast (R9, I29). */
+      .star, .delete-btn, .ignore-btn { color: var(--muted); }
+      .star.starred { color: var(--yellow); }
+      .unignore-btn { color: var(--yellow); }
+      /* Every button/icon/row action gets a >= 44px hit area (R9, I54). */
+      button, .btn, .act-btn, .map-popup-btn, .overlay-tool-btn, .overlay-mini-btn,
+      .search-clear, .star, .delete-btn, .ignore-btn, .unignore-btn, .msg-reply-btn,
+      .dm-tab-close, .mc-route-badge, .mt-route-badge, .cpicker-sw, .cpicker-recent-sw,
+      .cpicker-hbtn, .cpicker-mbtn, #cpicker-plus, .emoji-btn, .emoji-cat-tab, .emoji-item,
+      .map-locate-btn, .map-layer-opt, .mp-item, .leaflet-control-zoom-in,
+      .leaflet-control-zoom-out, .surface-close, .modal-close, .hop-pop-close,
+      .map-dm-close, .toast-close, .menu-close, .zoom-step-btn, .log-sop-action,
+      .st-swatch, .link-btn, .pg-check-row {
+        min-width: 44px;
+        min-height: 44px;
+      }
+      .star, .delete-btn, .ignore-btn, .unignore-btn, .msg-reply-btn,
+      .dm-tab-close, .emoji-item, .cpicker-sw, .cpicker-recent-sw, .map-layer-opt,
+      .map-locate-btn, .leaflet-control-zoom-in, .leaflet-control-zoom-out {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mp-item, .pg-check-row { display: flex; align-items: center; }
+      /* Colour picker fits a 320px phone and keeps 44px swatches (R9, I54). */
+      #cpicker-overlay #cpicker-modal {
+        width: calc(100vw - 16px);
+        max-width: 320px;
+        padding: 12px;
+      }
+      #cpicker-grid {
+        grid-template-columns: repeat(6, 44px);
+        justify-content: space-between;
+        gap: 2px;
+      }
+      #pgpicker-grid {
+        grid-template-columns: repeat(5, 44px) !important;
+        justify-content: space-between;
+        gap: 4px !important;
+      }
+      /* The layer panel opens beside its 44px trigger, not under it. */
+      #map-layer-panel { left: 48px; }
+      .cpicker-sw { width: 44px; height: 44px; aspect-ratio: auto; }
+      .emoji-grid { grid-template-columns: repeat(6, 1fr); }
+      /* Chat composer on a phone (S543 OM-X4c): the input shrinks instead of
+         pushing the row wider than 320px; Send keeps its whole label and a
+         44x44 touch target and never shrinks below its text. */
+      .chat-input-bar { padding-left: 8px; padding-right: 8px; gap: 4px; }
+      #chat-input, #mc-chat-input, #map-dm-input, .dm-input { min-width: 0; }
+      .dm-send {
+        min-width: 44px;
+        min-height: 44px;
+        flex-shrink: 0;
+        white-space: nowrap;
+        padding-left: 10px;
+        padding-right: 10px;
+      }
+    }

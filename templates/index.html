@@ -133,9 +133,8 @@
           <input id="pgpicker-hex" type="text" maxlength="7" placeholder="#000000"
             style="flex:1;background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:4px 6px;color:var(--text);font-size:12px;font-family:monospace"
             oninput="pgpickerHexInput(this.value)">
-          <span style="font-size:11px;color:var(--muted);cursor:pointer;white-space:nowrap"
-            onmouseover="this.style.color='var(--text)'" onmouseout="this.style.color='var(--muted)'"
-            onclick="openCPickerFor(_polarGridColor, setPolarGridColor)">Custom…</span>
+          <button type="button" class="link-btn"
+            onclick="openCPickerFor(_polarGridColor, setPolarGridColor)" aria-label="Custom colour">Custom…</button>
         </div>
       </div>
       <div>
@@ -147,10 +146,10 @@
       </div>
       <div style="margin-top:14px">
         <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px">Options</div>
-        <div style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--text);padding:3px 0;user-select:none" onclick="toggleIntercardinals()">
-          <div id="pg-intercard-check" style="width:15px;height:15px;border-radius:3px;border:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:11px;color:var(--accent);font-weight:700"></div>
+        <button type="button" class="pg-check-row" onclick="toggleIntercardinals()" aria-pressed="false">
+          <span id="pg-intercard-check" style="width:15px;height:15px;border-radius:3px;border:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:11px;color:var(--accent);font-weight:700"></span>
           Extra bearing lines (30° + NE/SE/SW/NW)
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -166,7 +165,7 @@
     <div class="modal-body">
       <p id="alert-msg" style="margin:0 0 16px;font-size:13px;color:var(--text)"></p>
       <div class="modal-actions" style="margin-top:0">
-        <button class="btn-secondary" onclick="alertClose()">OK</button>
+        <button class="btn-secondary modal-primary" onclick="alertClose()">OK</button>
       </div>
     </div>
   </div>
@@ -209,7 +208,7 @@
       </div>
       <div class="modal-actions" style="margin-top:16px">
         <button class="btn-secondary" onclick="switchTab('settings');switchSettingsTab('app');closeOmIntro(true)">Settings</button>
-        <button class="btn-secondary" style="border-color:var(--accent);color:var(--accent)" onclick="closeOmIntro(true)">Start</button>
+        <button class="btn-secondary modal-primary" onclick="closeOmIntro(true)">Start</button>
       </div>
     </div>
   </div>
@@ -252,12 +251,12 @@
     -webkit-mask-size:contain;mask-size:contain;
     -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;" title="OverMesh"></div>
   <div class="tabs">
-    <div class="tab active" onclick="switchTab('nodes')">Nodes</div>
-    <div class="tab" onclick="switchTab('chat')">Chat</div>
-    <div class="tab" onclick="switchTab('map')">Map</div>
-    <div class="tab" onclick="switchTab('bot')">Bot</div>
-    <div class="tab" onclick="switchTab('log')">Log</div>
-    <div class="tab" onclick="switchTab('settings')">Settings</div>
+    <button type="button" class="tab active" onclick="switchTab('nodes')">Nodes</button>
+    <button type="button" class="tab" onclick="switchTab('chat')">Chat</button>
+    <button type="button" class="tab" onclick="switchTab('map')">Map</button>
+    <button type="button" class="tab" onclick="switchTab('bot')">Bot</button>
+    <button type="button" class="tab" onclick="switchTab('log')">Log</button>
+    <button type="button" class="tab" onclick="switchTab('settings')">Settings</button>
   </div>
   <div class="header-sep"></div>
   <div id="radio-selector"><span style="font-size:12px;color:var(--muted)">Loading…</span></div>
@@ -270,14 +269,14 @@
   <button class="btn" id="header-refresh-btn" onclick="loadCurrent(this)" title="Refresh MT and MC state from connected radios"><span class="btn-icon">↻</span><span class="btn-label">Refresh</span></button>
   <button class="btn" id="silent-btn" onclick="toggleSilentMode()" title="Enable Silent Running: suppresses all radio transmissions">Silent</button>
   <div id="alerts-btn-wrap">
-    <button class="btn" id="alerts-btn" onclick="toggleAlertsPanel(event)" title="Alert history">&#128276;<span id="alerts-badge">0</span></button>
+    <button class="btn" id="alerts-btn" onclick="toggleAlertsPanel(event)" title="Alert history" aria-label="Alerts">&#128276;<span id="alerts-badge">0</span></button>
     <div id="alerts-panel" onclick="event.stopPropagation()"></div>
   </div>
   <form id="logout-form" action="{{ base_path }}/logout" method="POST" style="display:none;margin:0">
     <button type="submit" class="btn" title="Log out" style="color:var(--muted)">Log out</button>
   </form>
   <div id="power-btn-wrap">
-    <button id="shutdown-btn" onclick="togglePowerMenu(event)" title="Power options">&#x23FB;</button>
+    <button id="shutdown-btn" onclick="togglePowerMenu(event)" title="Power options" aria-label="Power options">&#x23FB;</button>
     <div id="power-menu">
       <div class="menu-head"><span>Power</span><button class="surface-close menu-close" type="button" onclick="_closePowerMenu()" title="Close" aria-label="Close">&times;</button></div>
       <button onclick="doRestart()" title="Restart the OverMesh server process">&#x21BA; Restart</button>
@@ -299,8 +298,8 @@
     <!-- Toolbar -->
     <div class="toolbar">
       <div class="view-toggle">
-        <div class="btn active" id="btn-live"    onclick="setView('live')"    title="Show currently active nodes">Live</div>
-        <div class="btn"        id="btn-history" onclick="setView('history')" title="Browse all nodes ever seen in the database">History</div>
+        <button type="button" class="btn active" id="btn-live"    onclick="setView('live')"    title="Show currently active nodes">Live</button>
+        <button type="button" class="btn"        id="btn-history" onclick="setView('history')" title="Browse all nodes ever seen in the database">History</button>
       </div>
 
       <!-- Live controls -->
@@ -308,12 +307,12 @@
         <div class="search-wrap">
           <input id="node-search" type="text" placeholder="Search nodes..." oninput="renderLive()"
             style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 28px 4px 10px;border-radius:6px;font-size:12px;width:180px;">
-          <button class="search-clear" onclick="clearSearch('node-search')" title="Clear search">✕</button>
+          <button class="search-clear" onclick="clearSearch('node-search')" title="Clear search" aria-label="Clear search">✕</button>
         </div>
         <button class="btn active" id="fav-filter-btn" onclick="toggleFavFirst()" title="Sort favourited nodes to top">&#9733; Fav first</button>
         <div class="view-toggle" id="nodes-net-filter" style="margin-left:4px">
-          <div id="nodes-mt-pill" class="btn btn-net-mt active" onclick="toggleNodeFilter('mt')" title="Show/hide Meshtastic nodes">MT</div>
-          <div id="nodes-mc-pill" class="btn btn-net-mc active" onclick="toggleNodeFilter('mc')" title="Show/hide MeshCore contacts">MC</div>
+          <button type="button" id="nodes-mt-pill" class="btn vis-pill active" onclick="toggleNodeFilter('mt')" title="Show/hide Meshtastic nodes"><span class="vis-eye" aria-hidden="true">👁</span>Show MT</button>
+          <button type="button" id="nodes-mc-pill" class="btn vis-pill active" onclick="toggleNodeFilter('mc')" title="Show/hide MeshCore contacts"><span class="vis-eye" aria-hidden="true">👁</span>Show MC</button>
         </div>
         <div id="cols-menu-wrap" style="position:relative">
           <button class="btn" id="cols-menu-btn" onclick="toggleLiveColsMenu(event)" title="Choose which columns are visible in the Nodes table"><span aria-hidden="true">☰</span><span>Columns</span></button>
@@ -329,8 +328,8 @@
             <label class="cols-menu-row" title="Where it is saved: on the radio, in OverMesh, or both"><input type="checkbox" data-live-col="stored" onchange="setLiveColVisible('stored', this.checked)"> Stored</label>
           </div>
         </div>
-        <div id="nodes-mqtt-pill" class="btn" style="margin-left:4px" onclick="toggleMqttFilter()"
-             title="Filter Meshtastic nodes by how they were last heard">MQTT: all</div>
+        <button type="button" id="nodes-mqtt-pill" class="btn" style="margin-left:4px" onclick="toggleMqttFilter()"
+             title="Filter Meshtastic nodes by how they were last heard">MQTT: all</button>
       </div>
 
       <!-- History controls -->
@@ -338,11 +337,11 @@
         <div class="search-wrap">
           <input id="history-search" type="text" placeholder="Search history..." oninput="filterHistory()"
             style="background:var(--bg3);border:1px solid var(--border);color:var(--text);padding:4px 28px 4px 10px;border-radius:6px;font-size:12px;width:180px;">
-          <button class="search-clear" onclick="clearSearch('history-search')" title="Clear search">✕</button>
+          <button class="search-clear" onclick="clearSearch('history-search')" title="Clear search" aria-label="Clear search">✕</button>
         </div>
         <div class="view-toggle" style="margin-right:2px">
-          <div id="hist-mt-pill" class="btn btn-net-mt active" onclick="toggleHistoryNet('mt')" title="Show/hide Meshtastic nodes">MT</div>
-          <div id="hist-mc-pill" class="btn btn-net-mc active" onclick="toggleHistoryNet('mc')" title="Show/hide MeshCore contacts">MC</div>
+          <button type="button" id="hist-mt-pill" class="btn vis-pill active" onclick="toggleHistoryNet('mt')" title="Show/hide Meshtastic nodes"><span class="vis-eye" aria-hidden="true">👁</span>Show MT</button>
+          <button type="button" id="hist-mc-pill" class="btn vis-pill active" onclick="toggleHistoryNet('mc')" title="Show/hide MeshCore contacts"><span class="vis-eye" aria-hidden="true">👁</span>Show MC</button>
         </div>
         <button class="btn active" id="db-fav-first-btn" onclick="toggleDbFavFirst()" title="Sort favourited nodes to top">&#9733; Fav first</button>
         <button class="btn" id="db-show-ignored-btn" onclick="toggleShowIgnored()" title="Show only ignored Meshtastic nodes">&#128683; MT ignored</button>
@@ -359,13 +358,13 @@
         <thead>
           <tr>
             <th style="width:32px"></th>
-            <th class="sortable" data-col="long_name" data-live-col="name" onclick="setLiveSort('long_name')" title="Node or contact name. Always visible"><span>Name</span> <span class="sort-arrow"></span></th>
+            <th class="sortable" data-col="long_name" data-live-col="name" role="button" tabindex="0" onclick="setLiveSort('long_name')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLiveSort('long_name')}" title="Node or contact name. Always visible"><span>Name</span> <span class="sort-arrow"></span></th>
             <th data-live-col="short" title="Short name or abbreviation (e.g. 4-letter code)">Short</th>
-            <th class="sortable" data-col="snr" data-live-col="snr" onclick="setLiveSort('snr')" title="Signal-to-noise ratio of the last heard packet">SNR <span class="sort-arrow"></span></th>
-            <th class="sortable" data-col="battery" data-live-col="battery" onclick="setLiveSort('battery')" title="Reported battery level (Meshtastic nodes)">Battery <span class="sort-arrow"></span></th>
-            <th class="sortable" data-col="hops_away" data-live-col="hops" onclick="setLiveSort('hops_away')" title="Hops away (MT). For MC contacts: route hops when a route is stored, 'flood' means no route is stored, so packets go to the whole mesh and no hop count exists yet.">Hops <span class="sort-arrow"></span></th>
-            <th class="sortable" data-col="_dist" data-live-col="distance" onclick="setLiveSort('_dist')" title="Estimated distance to your location">Distance <span class="sort-arrow"></span></th>
-            <th class="sortable" data-col="last_heard_ts" data-live-col="lastseen" onclick="setLiveSort('last_heard_ts')" title="When this node/contact was last heard">Last Seen <span class="sort-arrow"></span></th>
+            <th class="sortable" data-col="snr" data-live-col="snr" role="button" tabindex="0" onclick="setLiveSort('snr')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLiveSort('snr')}" title="Signal-to-noise ratio of the last heard packet">SNR <span class="sort-arrow"></span></th>
+            <th class="sortable" data-col="battery" data-live-col="battery" role="button" tabindex="0" onclick="setLiveSort('battery')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLiveSort('battery')}" title="Reported battery level (Meshtastic nodes)">Battery <span class="sort-arrow"></span></th>
+            <th class="sortable" data-col="hops_away" data-live-col="hops" role="button" tabindex="0" onclick="setLiveSort('hops_away')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLiveSort('hops_away')}" title="Hops away (MT). For MC contacts: route hops when a route is stored, 'flood' means no route is stored, so packets go to the whole mesh and no hop count exists yet.">Hops <span class="sort-arrow"></span></th>
+            <th class="sortable" data-col="_dist" data-live-col="distance" role="button" tabindex="0" onclick="setLiveSort('_dist')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLiveSort('_dist')}" title="Estimated distance to your location">Distance <span class="sort-arrow"></span></th>
+            <th class="sortable" data-col="last_heard_ts" data-live-col="lastseen" role="button" tabindex="0" onclick="setLiveSort('last_heard_ts')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLiveSort('last_heard_ts')}" title="When this node/contact was last heard">Last Seen <span class="sort-arrow"></span></th>
             <th data-live-col="stored" title="Where it is saved: on the radio, in OverMesh, or both">Stored</th>
             <th></th>
             <th>Note</th>
@@ -383,13 +382,13 @@
         <thead>
           <tr>
             <th style="width:32px"></th>
-            <th class="sortable" data-dbcol="long_name"    onclick="setDbSort('long_name')">Name <span class="sort-arrow"></span></th>
+            <th class="sortable" data-dbcol="long_name"    role="button" tabindex="0" onclick="setDbSort('long_name')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setDbSort('long_name')}">Name <span class="sort-arrow"></span></th>
             <th>Short</th>
-            <th class="sortable" data-dbcol="first_seen"   onclick="setDbSort('first_seen')">First Added <span class="sort-arrow"></span></th>
-            <th class="sortable" data-dbcol="last_seen"    onclick="setDbSort('last_seen')">Last Seen <span class="sort-arrow"></span></th>
-            <th class="sortable" data-dbcol="last_snr"     onclick="setDbSort('last_snr')">SNR <span class="sort-arrow"></span></th>
-            <th class="sortable" data-dbcol="last_battery" onclick="setDbSort('last_battery')">Battery <span class="sort-arrow"></span></th>
-            <th class="sortable" data-dbcol="hops_away"    onclick="setDbSort('hops_away')">Hops <span class="sort-arrow"></span></th>
+            <th class="sortable" data-dbcol="first_seen"   role="button" tabindex="0" onclick="setDbSort('first_seen')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setDbSort('first_seen')}">First Added <span class="sort-arrow"></span></th>
+            <th class="sortable" data-dbcol="last_seen"    role="button" tabindex="0" onclick="setDbSort('last_seen')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setDbSort('last_seen')}">Last Seen <span class="sort-arrow"></span></th>
+            <th class="sortable" data-dbcol="last_snr"     role="button" tabindex="0" onclick="setDbSort('last_snr')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setDbSort('last_snr')}">SNR <span class="sort-arrow"></span></th>
+            <th class="sortable" data-dbcol="last_battery" role="button" tabindex="0" onclick="setDbSort('last_battery')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setDbSort('last_battery')}">Battery <span class="sort-arrow"></span></th>
+            <th class="sortable" data-dbcol="hops_away"    role="button" tabindex="0" onclick="setDbSort('hops_away')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setDbSort('hops_away')}">Hops <span class="sort-arrow"></span></th>
             <th>Distance</th>
             <th>Note</th>
             <th style="width:64px"></th>
@@ -405,8 +404,8 @@
   <div class="panel" id="panel-chat">
     <div class="chat-toolbar">
       <div class="view-toggle" id="chat-net-toggle" style="margin-right:8px;flex-shrink:0;display:none">
-        <div class="btn btn-net-mt active" id="chat-net-mt" onclick="setChatNetwork('mt')" title="Switch to Meshtastic chat">MT</div>
-        <div class="btn btn-net-mc" id="chat-net-mc" onclick="setChatNetwork('mc')" title="Switch to MeshCore chat">MC</div>
+        <button type="button" class="btn btn-net-mt active" id="chat-net-mt" onclick="setChatNetwork('mt')" title="Switch to Meshtastic chat">MT</button>
+        <button type="button" class="btn btn-net-mc" id="chat-net-mc" onclick="setChatNetwork('mc')" title="Switch to MeshCore chat">MC</button>
       </div>
       <div id="chat-channels"></div>
       <div id="mc-chat-channels" style="display:none;flex:1;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch"></div>
@@ -421,7 +420,7 @@
                autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                oninput="_mtUpdateCharCount()" onkeydown="if(event.key==='Enter')sendChat()">
         <span id="mt-char-counter" style="font-size:11px;color:var(--muted);flex-shrink:0;min-width:28px;text-align:right">200</span>
-        <button class="emoji-btn" onclick="toggleEmojiPicker('chat-input',this)" title="Emoji">😊</button>
+        <button class="emoji-btn" onclick="toggleEmojiPicker('chat-input',this)" title="Emoji" aria-label="Emoji">😊</button>
         <button class="dm-send" onclick="sendChat()" title="Send message">Send</button>
       </div>
     </div>
@@ -437,7 +436,7 @@
                autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                oninput="_mcUpdateByteCount()" onkeydown="if(event.key==='Enter')sendMcChan()">
         <span id="mc-byte-counter" style="font-size:11px;color:var(--muted);flex-shrink:0;min-width:28px;text-align:right">160</span>
-        <button class="emoji-btn" onclick="toggleEmojiPicker('mc-chat-input',this)" title="Emoji">😊</button>
+        <button class="emoji-btn" onclick="toggleEmojiPicker('mc-chat-input',this)" title="Emoji" aria-label="Emoji">😊</button>
         <button class="dm-send" id="mc-send-btn" onclick="sendMcChan()" title="Send message to active MC channel">Send</button>
         <div id="mc-advert-wrap" style="position:relative;flex-shrink:0">
           <button class="btn btn-net-mc network-accent-mc" id="mc-advert-btn" style="font-size:12px;padding:0 10px;height:36px;display:inline-flex;align-items:center" onclick="toggleMcAdvertMenu(event)" title="Advertise: announces this node to the MeshCore network">Advert &#9650;</button>
@@ -455,19 +454,19 @@
     <!-- Map toolbar -->
     <div class="toolbar" id="map-toolbar" style="padding:4px 8px;flex-shrink:0;margin-bottom:0">
       <div class="view-toggle">
-        <div class="btn active" id="map-btn-map"   onclick="toggleSensePanel(false)" title="Show map view">Map</div>
-        <div class="btn"        id="map-btn-sense" onclick="toggleSensePanel(true)"  title="Open Sense panel. Scan and detect nearby nodes">Sense</div>
+        <button type="button" class="btn active" id="map-btn-map"   onclick="toggleSensePanel(false)" title="Show map view">Map</button>
+        <button type="button" class="btn"        id="map-btn-sense" onclick="toggleSensePanel(true)"  title="Open Sense panel. Scan and detect nearby nodes">Sense</button>
       </div>
-      <!-- Map mode: MT/MC map filter pill -->
+      <!-- Map mode: MT/MC visibility pill (eye + Show label, neutral) -->
       <div class="view-toggle" id="map-net-filter" style="margin-left:8px">
-        <div id="map-mt-pill" class="btn btn-net-mt active" onclick="toggleMapFilter('mt')" title="Show/hide Meshtastic nodes on map">MT</div>
-        <div id="map-mc-pill" class="btn btn-net-mc active" onclick="toggleMapFilter('mc')" title="Show/hide MeshCore contacts on map">MC</div>
+        <button type="button" id="map-mt-pill" class="btn vis-pill active" onclick="toggleMapFilter('mt')" title="Show/hide Meshtastic nodes on map"><span class="vis-eye" aria-hidden="true">👁</span>Show MT</button>
+        <button type="button" id="map-mc-pill" class="btn vis-pill active" onclick="toggleMapFilter('mc')" title="Show/hide MeshCore contacts on map"><span class="vis-eye" aria-hidden="true">👁</span>Show MC</button>
       </div>
       <button id="signal-heatmap-toolbar-btn" class="btn" onclick="toggleSignalHeatmap()" title="Toggle signal heatmap. It follows the visible MT/MC selector and uses separate palettes when both are enabled." style="margin-left:8px">Heat</button>
-      <!-- Sense mode: MT/MC sense selector pill (hidden when Map is active) -->
+      <!-- Sense mode: MT/MC active network pill (network colour) -->
       <div class="view-toggle" id="sense-net-filter" style="margin-left:8px;display:none">
-        <div class="btn btn-net-mt active" id="sense-net-mt" onclick="switchSenseNet('mt')" title="Meshtastic Sense">MT</div>
-        <div class="btn btn-net-mc" id="sense-net-mc" onclick="switchSenseNet('mc')" title="MeshCore Sense">MC</div>
+        <button type="button" class="btn btn-net-mt active" id="sense-net-mt" onclick="switchSenseNet('mt')" title="Meshtastic Sense">MT</button>
+        <button type="button" class="btn btn-net-mc" id="sense-net-mc" onclick="switchSenseNet('mc')" title="MeshCore Sense">MC</button>
       </div>
       <div class="toolbar-spacer"></div>
       <span id="map-node-count" style="font-size:11px;color:var(--muted);white-space:nowrap"></span>
@@ -481,10 +480,10 @@
         <div id="sense-mt-wrap" style="display:flex;flex-direction:column;flex:1;min-height:0">
           <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;flex-shrink:0">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <button id="sense-btn" onclick="triggerSense()" title="One-shot: broadcast position request to entire mesh and collect responses for 60s" style="background:var(--accent);color:#0a0f1e;border:none;border-radius:6px;padding:8px 18px;font-weight:700;font-size:13px;cursor:pointer">Sense Mesh</button>
+              <button id="sense-btn" class="btn-primary" onclick="triggerSense()" title="One-shot: broadcast position request to entire mesh and collect responses for 60s">Sense Mesh</button>
               <div id="sense-mt-toggle" class="view-toggle">
-                <div class="btn active" id="sense-passive-btn" onclick="toggleSensePassive()" title="Continuously capture any heard packets. No broadcast. Each radio tracks its own nodes independently. Nodes are kept for 2h after last heard, then expire. Clear only happens on a manual Sense Mesh run.">Passive</div>
-                <div class="btn" id="sense-active-btn"  onclick="toggleSenseActive()"  title="Periodically broadcast position requests at cooldown interval">Active</div>
+                <button type="button" class="btn active" id="sense-passive-btn" onclick="toggleSensePassive()" title="Continuously capture any heard packets. No broadcast. Each radio tracks its own nodes independently. Nodes are kept for 2h after last heard, then expire. Clear only happens on a manual Sense Mesh run.">Passive</button>
+                <button type="button" class="btn" id="sense-active-btn"  onclick="toggleSenseActive()"  title="Periodically broadcast position requests at cooldown interval">Active</button>
               </div>
             </div>
             <div id="sense-mt-info" style="display:flex;flex-direction:column;gap:4px">
@@ -502,7 +501,7 @@
             <span style="font-size:11px;color:var(--muted)">Nodes detected</span>
             <div class="search-wrap" style="flex:1">
               <input id="sense-nodes-search" type="text" placeholder="Filter…" oninput="filterSenseNodes()" style="width:100%;font-size:11px;padding:2px 22px 2px 6px;background:var(--surface);border:1px solid var(--border);border-radius:4px;color:var(--text);box-sizing:border-box">
-              <button class="search-clear" onclick="clearSearch('sense-nodes-search')" title="Clear search">✕</button>
+              <button class="search-clear" onclick="clearSearch('sense-nodes-search')" title="Clear search" aria-label="Clear search">✕</button>
             </div>
             <button onclick="clearSenseList()" title="Clear detected nodes list" style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:11px;color:var(--muted);cursor:pointer;flex-shrink:0;white-space:nowrap">Clear</button>
           </div>
@@ -539,7 +538,7 @@
             <span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap">MeshCore</span>
             <div class="search-wrap" style="flex:1">
               <input id="sense-mc-nodes-search" type="text" placeholder="Filter…" oninput="renderMcSensePanel()" style="width:100%;font-size:11px;padding:2px 22px 2px 6px;background:var(--surface);border:1px solid var(--border);border-radius:4px;color:var(--text);box-sizing:border-box">
-              <button class="search-clear" onclick="clearSearch('sense-mc-nodes-search');renderMcSensePanel()" title="Clear filter">✕</button>
+              <button class="search-clear" onclick="clearSearch('sense-mc-nodes-search');renderMcSensePanel()" title="Clear filter" aria-label="Clear filter">✕</button>
             </div>
           </div>
           <div id="sense-mc-nodes" style="display:flex;flex-direction:column;gap:5px;overflow-y:auto;flex:1;min-height:0"></div>
@@ -558,43 +557,43 @@
     <div id="map-dm-window">
       <div id="map-dm-header">
         <span id="map-dm-title">DM</span>
-        <span class="map-dm-close" onclick="closeMapDM()" title="Close" aria-label="Close">&times;</span>
+        <button type="button" class="map-dm-close" onclick="closeMapDM()" title="Close" aria-label="Close">&times;</button>
       </div>
       <div id="map-dm-msgs"></div>
       <div id="map-dm-input-row">
         <input id="map-dm-input" type="text" placeholder="Message..." maxlength="200"
                onkeydown="if(event.key==='Enter')sendMapDM()">
-        <button onclick="sendMapDM()" title="Send direct message">Send</button>
+        <button class="dm-send" onclick="sendMapDM()" title="Send direct message">Send</button>
       </div>
     </div>
     <div id="map-search-wrap">
       <input id="map-search-input" type="text" placeholder="Search nodes..." autocomplete="off">
-      <button class="search-clear" onclick="clearSearch('map-search-input')" title="Clear search">✕</button>
+      <button class="search-clear" onclick="clearSearch('map-search-input')" title="Clear search" aria-label="Clear search">✕</button>
     </div>
     <div id="map-right-panels"></div>
     <div id="map-panels-right">
       <div id="marks-panel">
-        <div id="marks-panel-hdr" onclick="toggleMarksPanel()">
+        <button type="button" id="marks-panel-hdr" onclick="toggleMarksPanel()" aria-expanded="false">
           <span style="font-size:12px;font-weight:600;color:var(--text)">Marks</span>
           <span id="marks-panel-count" style="font-size:11px;color:var(--muted)"></span>
           <span id="marks-panel-chev" style="font-size:10px;color:var(--muted);margin-left:auto">▼</span>
-        </div>
+        </button>
         <div id="marks-panel-body" style="display:none"></div>
       </div>
       <div id="notes-panel">
-        <div id="notes-panel-hdr" onclick="toggleNotesPanel()">
+        <button type="button" id="notes-panel-hdr" onclick="toggleNotesPanel()" aria-expanded="false">
           <span style="font-size:12px;font-weight:600;color:var(--text)">Self Notes</span>
           <span id="notes-panel-count" style="font-size:11px;color:var(--muted)"></span>
           <span id="notes-panel-chev" style="font-size:10px;color:var(--muted);margin-left:auto">▼</span>
-        </div>
+        </button>
         <div id="notes-panel-body" style="display:none"></div>
       </div>
       <div id="overlay-panel">
-        <div id="overlay-panel-hdr" onclick="toggleOverlayPanel()">
+        <button type="button" id="overlay-panel-hdr" onclick="toggleOverlayPanel()" aria-expanded="false">
           <span style="font-size:12px;font-weight:600;color:var(--text)">Overlays</span>
           <span id="overlay-panel-count" style="font-size:11px;color:var(--muted)"></span>
           <span id="overlay-panel-chev" style="font-size:10px;color:var(--muted);margin-left:auto">▼</span>
-        </div>
+        </button>
         <div id="overlay-panel-body" style="display:none"></div>
       </div>
     </div>
@@ -608,7 +607,7 @@
             <span style="font-size:11px;color:var(--muted);white-space:nowrap">Response log</span>
             <div class="search-wrap" style="flex:1">
               <input id="sense-log-search" type="text" placeholder="Filter…" oninput="filterSenseLog()" style="width:100%;font-size:11px;padding:2px 22px 2px 6px;background:var(--surface);border:1px solid var(--border);border-radius:4px;color:var(--text);box-sizing:border-box">
-              <button class="search-clear" onclick="clearSearch('sense-log-search')" title="Clear search">✕</button>
+              <button class="search-clear" onclick="clearSearch('sense-log-search')" title="Clear search" aria-label="Clear search">✕</button>
             </div>
           </div>
           <div id="sense-log" style="flex:1;min-height:0;overflow-y:auto;padding:8px;font-size:11px;font-family:monospace;color:var(--muted)"><span id="sense-log-empty">No sense run yet.</span></div>
@@ -624,7 +623,7 @@
             <span style="font-size:11px;color:var(--muted);white-space:nowrap;flex-shrink:0">MC activity</span>
             <div class="search-wrap" style="flex:1">
               <input id="sense-mc-log-search" type="text" placeholder="Filter…" oninput="renderMcSenseLog()" style="width:100%;font-size:11px;padding:1px 22px 1px 6px;background:var(--surface);border:1px solid var(--border);border-radius:4px;color:var(--text);box-sizing:border-box">
-              <button class="search-clear" onclick="clearSearch('sense-mc-log-search');renderMcSenseLog()" title="Clear filter">✕</button>
+              <button class="search-clear" onclick="clearSearch('sense-mc-log-search');renderMcSenseLog()" title="Clear filter" aria-label="Clear filter">✕</button>
             </div>
             <button onclick="clearMcSenseLog()" style="background:none;border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:10px;color:var(--muted);cursor:pointer;flex-shrink:0" title="Clear MC activity log">Clear</button>
           </div>
@@ -658,8 +657,8 @@
       <div id="bot-net-row" style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
         <span style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px">Network:</span>
         <div class="view-toggle">
-          <div class="btn btn-net-mt active" id="bot-net-mt" onclick="setBotNetwork('mt')" title="Configure bot for Meshtastic radios">MT</div>
-          <div class="btn btn-net-mc" id="bot-net-mc" onclick="setBotNetwork('mc')" title="Configure bot for MeshCore radios">MC</div>
+          <button type="button" class="btn btn-net-mt active" id="bot-net-mt" onclick="setBotNetwork('mt')" title="Configure bot for Meshtastic radios">MT</button>
+          <button type="button" class="btn btn-net-mc" id="bot-net-mc" onclick="setBotNetwork('mc')" title="Configure bot for MeshCore radios">MC</button>
         </div>
         <span id="bot-net-label" style="font-size:11px;color:var(--muted)"></span>
       </div>
@@ -698,8 +697,8 @@
         <h3>Relay</h3>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
           <div class="view-toggle">
-            <div class="btn active" id="relay-mode-dm"        onclick="setRelayMode('dm')"        title="Relay incoming messages as direct messages to the target node">DM to node</div>
-            <div class="btn"        id="relay-mode-broadcast" onclick="setRelayMode('broadcast')" title="Relay incoming messages as channel broadcasts. More reliable in sparse meshes">Broadcast</div>
+            <button type="button" class="btn active" id="relay-mode-dm"        onclick="setRelayMode('dm')"        title="Relay incoming messages as direct messages to the target node">DM to node</button>
+            <button type="button" class="btn"        id="relay-mode-broadcast" onclick="setRelayMode('broadcast')" title="Relay incoming messages as channel broadcasts. More reliable in sparse meshes">Broadcast</button>
           </div>
           <div id="relay-channel-row" style="display:none;align-items:center;gap:6px;font-size:13px">
             <span style="color:var(--muted)">Channel:</span>
@@ -721,8 +720,8 @@
           </div>
           <div style="display:flex;align-items:center;gap:10px;font-size:13px;flex-wrap:wrap">
             <div class="view-toggle" style="flex-shrink:0">
-              <div class="btn active" id="motd-mode-interval" onclick="setMotdMode('interval')" title="Send MOTD at a regular interval">Every X hours</div>
-              <div class="btn"        id="motd-mode-fixed"    onclick="setMotdMode('fixed')"    title="Send MOTD at a fixed time each day">Fixed time</div>
+              <button type="button" class="btn active" id="motd-mode-interval" onclick="setMotdMode('interval')" title="Send MOTD at a regular interval">Every X hours</button>
+              <button type="button" class="btn"        id="motd-mode-fixed"    onclick="setMotdMode('fixed')"    title="Send MOTD at a fixed time each day">Fixed time</button>
             </div>
             <div id="motd-interval-row" style="display:flex;align-items:center;gap:6px">
               <input id="motd-interval" type="number" min="1" max="168" class="bot-field" style="width:64px" onchange="saveBotConfig()">
@@ -804,7 +803,7 @@
           <option value="intel">INTEL</option>
           <option value="weather">WEATHER</option>
         </select>
-        <button class="btn" id="toc-pin-template-btn" onclick="tocTogglePinnedTemplate()" title="Pin or unpin selected template" style="padding:4px 8px;font-size:12px">☆</button>
+        <button class="btn" id="toc-pin-template-btn" onclick="tocTogglePinnedTemplate()" title="Pin or unpin selected template" aria-label="Pin template" style="padding:4px 8px;font-size:12px">☆</button>
         <button class="btn" onclick="tocAttachLocalPosition()" title="Attach local/manual position to the entry. You can also type +GPS in a Log text field." style="padding:4px 8px;font-size:12px">+GPS</button>
         <button class="btn" id="toc-clear-btn" onclick="tocClear()" title="Clear all fields" style="flex-shrink:0">Clear</button>
       </div>
@@ -855,7 +854,7 @@
       <div class="search-wrap" style="flex:1;min-width:160px">
         <input id="toc-filter-text" type="text" placeholder="Search log…" oninput="tocRenderLog()"
                style="background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-size:12px;width:100%;box-sizing:border-box">
-        <button class="search-clear" onclick="clearSearch('toc-filter-text');tocRenderLog()" title="Clear search">✕</button>
+        <button class="search-clear" onclick="clearSearch('toc-filter-text');tocRenderLog()" title="Clear search" aria-label="Clear search">✕</button>
       </div>
       <select id="toc-filter-category" onchange="tocRenderLog()" style="background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-size:12px">
         <option value="">All categories</option>
@@ -1057,8 +1056,8 @@
       <div class="st-sub st-sub-gap">Add radio</div>
       <div class="st-row">
         <div class="view-toggle">
-          <div class="btn active" id="add-type-serial" onclick="settingsSetAddType('serial')" title="Connect via USB serial port">Serial</div>
-          <div class="btn"        id="add-type-tcp"    onclick="settingsSetAddType('tcp')"    title="Connect via TCP/IP or WiFi">TCP / WiFi</div>
+          <button type="button" class="btn active" id="add-type-serial" onclick="settingsSetAddType('serial')" title="Connect via USB serial port">Serial</button>
+          <button type="button" class="btn"        id="add-type-tcp"    onclick="settingsSetAddType('tcp')"    title="Connect via TCP/IP or WiFi">TCP / WiFi</button>
         </div>
       </div>
       <div class="st-row" style="margin-top:8px">
@@ -1067,7 +1066,7 @@
             <label class="settings-label">Port</label>
             <select id="settings-port-select" class="settings-select" style="min-width:180px"></select>
           </div>
-          <button class="btn" onclick="settingsScanPorts()" title="Rescan ports">↻</button>
+          <button class="btn" onclick="settingsScanPorts()" title="Rescan ports" aria-label="Refresh ports">↻</button>
         </div>
         <div id="add-tcp-fields" style="display:none;gap:8px;align-items:flex-end;flex-wrap:wrap">
           <div>
@@ -1436,7 +1435,7 @@
                 <label class="settings-label">Password</label>
                 <div style="display:flex;gap:4px;align-items:center">
                   <input id="node-cfg-wifi-psk" type="password" class="settings-input" style="width:160px">
-                  <button type="button" class="btn btn-mini" id="node-cfg-wifi-psk-eye" onclick="togglePwdVis('node-cfg-wifi-psk','node-cfg-wifi-psk-eye')" title="Show/hide password">👁</button>
+                  <button type="button" class="btn btn-mini" id="node-cfg-wifi-psk-eye" onclick="togglePwdVis('node-cfg-wifi-psk','node-cfg-wifi-psk-eye')" title="Show/hide password" aria-label="Show or hide password">👁</button>
                 </div>
               </div>
               <button class="btn" onclick="saveNodeNetwork(this)" title="Save WiFi/network settings to the node. Reboot required">Save WiFi</button>
@@ -1493,9 +1492,9 @@
       <div class="st-sub st-sub-gap">Add radio</div>
       <div class="st-row">
         <div class="view-toggle">
-          <div class="btn active" id="mc-add-type-serial" onclick="settingsMcSetAddType('serial')" title="Connect via USB serial port">Serial</div>
-          <div class="btn"        id="mc-add-type-tcp"    onclick="settingsMcSetAddType('tcp')"    title="Connect via TCP/IP or WiFi">TCP / WiFi</div>
-          <div class="btn"        id="mc-add-type-ble"    onclick="settingsMcSetAddType('ble')"    title="Connect via Bluetooth Low Energy">Bluetooth</div>
+          <button type="button" class="btn active" id="mc-add-type-serial" onclick="settingsMcSetAddType('serial')" title="Connect via USB serial port">Serial</button>
+          <button type="button" class="btn"        id="mc-add-type-tcp"    onclick="settingsMcSetAddType('tcp')"    title="Connect via TCP/IP or WiFi">TCP / WiFi</button>
+          <button type="button" class="btn"        id="mc-add-type-ble"    onclick="settingsMcSetAddType('ble')"    title="Connect via Bluetooth Low Energy">Bluetooth</button>
         </div>
       </div>
       <div class="st-row" style="margin-top:8px">
@@ -1504,7 +1503,7 @@
             <label class="settings-label">Port</label>
             <select id="settings-mc-port-select" class="settings-select" style="min-width:180px"></select>
           </div>
-          <button class="btn" onclick="settingsMcScanPorts()" title="Rescan ports">↻</button>
+          <button class="btn" onclick="settingsMcScanPorts()" title="Rescan ports" aria-label="Refresh ports">↻</button>
         </div>
         <div id="mc-add-tcp-fields" style="display:none;gap:8px;align-items:flex-end;flex-wrap:wrap">
           <div>
@@ -1788,7 +1787,7 @@
           </div>
           <div class="st-row" style="margin-top:10px;align-items:center">
             <span class="settings-label" style="margin:0">Share position in adverts:</span>
-            <button id="mc-loc-policy-btn" class="btn" onclick="toggleMcAdvertLoc(this)" title="Enable or disable broadcasting your position in mesh advertisements">-</button>
+            <button id="mc-loc-policy-btn" class="btn" onclick="toggleMcAdvertLoc(this)" title="Enable or disable broadcasting your position in mesh advertisements" aria-label="Share position in adverts">-</button>
           </div>
           <div id="mc-actions-status" class="st-status"></div>
         </div>
@@ -1911,13 +1910,13 @@
                  min="70" max="170" step="5" value="100"
                  oninput="settingsSetZoom(this.value)">
           <span id="settings-zoom-display">100%</span>
-          <button class="zoom-step-btn" onclick="settingsSetZoom(parseInt(document.getElementById('settings-zoom-slider').value)-5)" title="Zoom out">−</button>
-          <button class="zoom-step-btn" onclick="settingsSetZoom(parseInt(document.getElementById('settings-zoom-slider').value)+5)" title="Zoom in">+</button>
+          <button class="zoom-step-btn" onclick="settingsSetZoom(parseInt(document.getElementById('settings-zoom-slider').value)-5)" title="Zoom out" aria-label="Zoom out">−</button>
+          <button class="zoom-step-btn" onclick="settingsSetZoom(parseInt(document.getElementById('settings-zoom-slider').value)+5)" title="Zoom in" aria-label="Zoom in">+</button>
         </div>
 
         <span class="st-form-label">Accent colour</span>
         <div class="st-form-ctl">
-          <div id="settings-accent-swatch" class="st-swatch" onclick="openCPicker()" title="Choose colour"></div>
+          <button type="button" id="settings-accent-swatch" class="st-swatch" onclick="openCPicker()" title="Choose colour" aria-label="Choose accent colour"></button>
           <button class="btn btn-mini" onclick="settingsResetAccentColor(this)" title="Reset to default accent colour">Reset</button>
           <span class="st-unit" style="margin:0">pick any hue, shades follow</span>
         </div>
@@ -2040,7 +2039,7 @@
           <div id="gps-port-row" style="display:none;gap:8px;align-items:center;flex-wrap:wrap">
             <label id="gps-port-label" class="settings-label" style="margin:0">Port</label>
             <select id="gps-port-select" class="settings-select" style="flex:1;min-width:140px;max-width:320px" onchange="saveGpsSettings()"></select>
-            <button class="btn" onclick="gpsRefreshPorts()" title="Rescan serial ports">↻</button>
+            <button class="btn" onclick="gpsRefreshPorts()" title="Rescan serial ports" aria-label="Refresh ports">↻</button>
           </div>
           <div id="gps-source-note" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
           <div id="gps-status" class="st-status"></div>
@@ -2401,11 +2400,11 @@
 </div>
 
 <!-- Pip map — collapsed button -->
-<div id="pip-btn" onclick="togglePip()" title="Open pip map">
+<button type="button" id="pip-btn" onclick="togglePip()" title="Open pip map" aria-label="Open mini map">
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path d="M10 2C7.24 2 5 4.24 5 7c0 4.5 5 11 5 11s5-6.5 5-11c0-2.76-2.24-5-5-5zm0 7a2 2 0 110-4 2 2 0 010 4z" fill="currentColor"/>
   </svg>
-</div>
+</button>
 
 <!-- Pip map — expanded -->
 <div id="pip-wrap">
@@ -2414,8 +2413,8 @@
     <span style="color:var(--accent);font-weight:600;letter-spacing:0.3px">📍 Live Map</span>
     <div style="display:flex;gap:2px;align-items:center">
       <button id="pip-trace-btn" onclick="togglePipTraces()" title="Show MeshCore packets this radio overhears, moving along their paths. Passive, transmits nothing" style="display:none">Traces</button>
-      <button id="pip-locate-btn" onclick="pipLocateMe()" title="Center on my location">⊕</button>
-      <button id="pip-collapse-btn" onclick="togglePip()" title="Collapse">▼</button>
+      <button id="pip-locate-btn" onclick="pipLocateMe()" title="Center on my location" aria-label="Center on my location">⊕</button>
+      <button id="pip-collapse-btn" onclick="togglePip()" title="Collapse" aria-label="Collapse mini map">▼</button>
     </div>
   </div>
   <div id="pip-map-el"></div>
@@ -2439,7 +2438,7 @@
     <div id="cpicker-grid"></div>
     <div id="cpicker-custom-label">Custom</div>
     <div id="cpicker-recent-row">
-      <button id="cpicker-plus" onclick="cpickerToggleAdvanced()" title="Fine-tune">+</button>
+      <button id="cpicker-plus" onclick="cpickerToggleAdvanced()" title="Fine-tune" aria-label="Fine-tune colour">+</button>
     </div>
 
     <!-- Advanced picker: HSV square + hue slider + mode inputs -->

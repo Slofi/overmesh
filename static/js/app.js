@@ -4322,7 +4322,7 @@
         // Same as the MT local node: its real name only, no YOU badge.
         const name   = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
         const sname  = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
-        const path   = c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-';
+        const path   = c.always_flood ? 'flood (forced)' : (c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-');
         const last   = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
         const shortKey = (c.full_key || c.id || '').slice(0, 12);
         const connectedRadios = Object.values(mcLastStatus).filter(s => s?.status === 'connected').length;
@@ -4553,7 +4553,7 @@
         // Same as the MT local node: its real name only, no YOU badge.
         const name      = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
         const sname     = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
-        const path      = c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-';
+        const path      = c.always_flood ? 'flood (forced)' : (c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-');
         const last      = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
         const shortKey  = (c.full_key || c.id || '').slice(0, 12);
         const radioName = connectedRadios > 1 ? (mcLastStatus[c._rid]?.name || mcLastStatus[c._rid]?.node_name || '') : '';
@@ -14615,6 +14615,7 @@
       contactName: contact.long_name || contact.id || contactId,
       selected: _mcStoredRouteHopPrefixes(contact),
       pathHashMode: _mcPreferredPathHashMode(radioId, contact),
+      alwaysFlood: !!contact.always_flood,
       query: '',
       saving: false,
       statusMessage: '',
@@ -14647,15 +14648,24 @@
     if (!body) return;
     const st = _mcRouteEditor;
     const mode = Number(st.pathHashMode);
+    const locked = !!(st.saving || st.alwaysFlood);
     body.innerHTML = `
       <div class="modal-node">${escHtml(st.contactName)} · ${escHtml(st.contactId)} · via ${escHtml(_mcRouteEditorRadioLabel())}</div>
       <div id="mc-route-summary-slot"></div>
+      <div class="mc-route-flood-row" style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:6px">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" class="st-switch" id="mc-route-always-flood" onchange="mcRouteSetAlwaysFlood(this.checked)" ${st.saving ? 'disabled' : ''} ${st.alwaysFlood ? 'checked' : ''}>
+          <span><b>Always flood</b></span>
+        </label>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px">Messages to this contact always flood; no stored path is used.</div>
+        ${st.alwaysFlood ? '<div id="mc-route-flood-hint" style="font-size:12px;color:var(--yellow);margin-top:6px;font-weight:500">Always flood is on</div>' : ''}
+      </div>
       <div style="font-size:12px;color:var(--muted);margin-top:10px">Selected repeaters</div>
       <div id="mc-route-hops-slot"></div>
       <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:10px 0">
         <div>
           <label class="settings-label">Path hash for this route</label>
-          <select class="settings-select" id="mc-route-hashmode" onchange="mcRouteSetPathHashMode(this.value)" ${st.saving ? 'disabled' : ''}>
+          <select class="settings-select" id="mc-route-hashmode" onchange="mcRouteSetPathHashMode(this.value)" ${locked ? 'disabled' : ''}>
             <option value="0"${mode === 0 ? ' selected' : ''}>1B/hop - legacy compatible</option>
             <option value="1"${mode === 1 ? ' selected' : ''}>2B/hop - balanced</option>
             <option value="2"${mode === 2 ? ' selected' : ''}>3B/hop - most specific</option>
@@ -14664,20 +14674,21 @@
         <div style="font-size:11px;color:var(--muted);max-width:300px">Uses <span id="mc-route-hashmode-hint">${escHtml(_mcPathHashModeLabel(st.pathHashMode))}</span> when saving this stored route. Older radios may fall back.</div>
       </div>
       <div class="mc-route-picker-head">
-        <button class="btn" id="mc-route-picker-toggle" onclick="mcRouteTogglePicker()">${st.picker ? 'Hide map picker' : 'Pick on map'}</button>
+        <button class="btn" id="mc-route-picker-toggle" onclick="mcRouteTogglePicker()" ${locked ? 'disabled' : ''}>${st.picker ? 'Hide map picker' : 'Pick on map'}</button>
         <span class="mc-route-picker-hint">Click a repeater to see it and add it. Click it again, or click empty map, to take it out.</span>
       </div>
       <div id="mc-route-map-slot"></div>
       <div id="mc-route-pick-info"></div>
       <div style="font-size:12px;color:var(--muted);margin:12px 0 6px">Search known repeaters</div>
       <div class="mc-route-search-row">
-        <input id="mc-route-search" class="mc-route-search" value="${escHtml(st.query)}" placeholder="Search repeaters..." oninput="mcRouteSetQuery(this.value)" ${st.saving ? 'disabled' : ''}>
+        <input id="mc-route-search" class="mc-route-search" value="${escHtml(st.query)}" placeholder="Search repeaters..." oninput="mcRouteSetQuery(this.value)" ${locked ? 'disabled' : ''}>
       </div>
       <div id="mc-route-candidates-slot"></div>
       <div id="mc-route-status-slot"></div>
       <div class="mc-route-actions" id="mc-route-actions-slot"></div>`;
+    if (st.alwaysFlood) _mcRouteDropMap();
     _mcRouteRefresh();
-    if (st.picker) _mcRouteMountMap();
+    if (st.picker && !st.alwaysFlood) _mcRouteMountMap();
   }
 
   function _mcRouteRefresh() {
@@ -14707,8 +14718,11 @@
     const el = document.getElementById('mc-route-hops-slot');
     if (!el || !_mcRouteEditor) return;
     const st = _mcRouteEditor;
+    const locked = !!(st.saving || st.alwaysFlood);
     if (!st.selected.length) {
-      el.innerHTML = '<div class="mc-route-summary" style="margin-top:10px">No repeaters selected. Click a repeater on the map or add one below, or use <b>Set Direct Only</b> / <b>Clear path</b>.</div>';
+      el.innerHTML = st.alwaysFlood
+        ? '<div class="mc-route-summary" style="margin-top:10px">No stored path: <b>Always flood</b> is on. Turn it off to choose a path.</div>'
+        : '<div class="mc-route-summary" style="margin-top:10px">No repeaters selected. Click a repeater on the map or add one below, or use <b>Set Direct Only</b> / <b>Clear path</b>.</div>';
       return;
     }
     el.innerHTML = `<div class="mc-route-hops">${st.selected.map((prefix, idx) => {
@@ -14719,9 +14733,9 @@
           <div>${escHtml(hop.label)}</div>
           <div class="mc-route-hop-meta">${escHtml(hop.meta)}</div>
         </div>
-        <button class="mc-route-hop-btn" title="Move up" aria-label="Move hop up" ${idx === 0 || st.saving ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, -1)">&#8593;</button>
-        <button class="mc-route-hop-btn" title="Move down" aria-label="Move hop down" ${idx === st.selected.length - 1 || st.saving ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, 1)">&#8595;</button>
-        <button class="mc-route-hop-btn" title="Remove hop" aria-label="Remove hop" ${st.saving ? 'disabled' : ''} onclick="mcRouteRemoveHop(${idx})">&#10005;</button>
+        <button class="mc-route-hop-btn" title="Move up" aria-label="Move hop up" ${idx === 0 || locked ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, -1)">&#8593;</button>
+        <button class="mc-route-hop-btn" title="Move down" aria-label="Move hop down" ${idx === st.selected.length - 1 || locked ? 'disabled' : ''} onclick="mcRouteMoveHop(${idx}, 1)">&#8595;</button>
+        <button class="mc-route-hop-btn" title="Remove hop" aria-label="Remove hop" ${locked ? 'disabled' : ''} onclick="mcRouteRemoveHop(${idx})">&#10005;</button>
       </div>`;
     }).join('')}</div>`;
   }
@@ -14730,6 +14744,7 @@
     const el = document.getElementById('mc-route-candidates-slot');
     if (!el || !_mcRouteEditor) return;
     const st = _mcRouteEditor;
+    const locked = !!(st.saving || st.alwaysFlood);
     const candidates = _mcRouteCandidateList(st.radioId, st.contactId, st.query)
       .filter(c => _mcRouteSelectedIndex(c.full_key || c.id || '') < 0)
       .slice(0, 24);
@@ -14745,7 +14760,7 @@
               <div>${escHtml(label)}</div>
               <div class="mc-route-hop-meta">${escHtml(meta)}</div>
             </div>
-            <button ${st.saving ? 'disabled' : ''} onclick="mcRouteAddHop('${jsSafe(key)}')">Add</button>
+            <button ${locked ? 'disabled' : ''} onclick="mcRouteAddHop('${jsSafe(key)}')">Add</button>
           </div>`;
         }).join('')}</div>`
       : `<div style="padding:12px;color:var(--muted);font-size:12px">No known repeaters match this search on ${escHtml(_mcRouteEditorRadioLabel())}.</div>`;
@@ -14764,16 +14779,18 @@
     const el = document.getElementById('mc-route-actions-slot');
     if (!el || !_mcRouteEditor) return;
     const st = _mcRouteEditor;
+    const locked = !!(st.saving || st.alwaysFlood);
     const saveLabel = st.saving ? 'Saving…' : st.selected.length === 0 ? 'Set Direct Only' : 'Save route';
     el.innerHTML = `
-      <button class="btn" ${st.saving ? 'disabled' : ''} onclick="mcRouteClearPath()">Clear path</button>
-      <button class="btn btn-net-mc active" ${st.saving ? 'disabled' : ''} onclick="saveMcRouteEditor(false)">${saveLabel}</button>`;
+      <button class="btn" ${locked ? 'disabled' : ''} onclick="mcRouteClearPath()">Clear path</button>
+      <button class="btn btn-net-mc active" ${locked ? 'disabled' : ''} onclick="saveMcRouteEditor(false)">${saveLabel}</button>`;
   }
 
   function _mcRouteRenderPickInfo() {
     const el = document.getElementById('mc-route-pick-info');
     if (!el || !_mcRouteEditor) return;
     const st = _mcRouteEditor;
+    const locked = !!(st.saving || st.alwaysFlood);
     const prefix = st.pickTarget;
     if (!prefix) {
       el.innerHTML = '<div class="mc-route-pick-hint">Click a repeater on the map to see it here and add it. Clicking it again, or the empty map, takes it out of the path.</div>';
@@ -14798,8 +14815,8 @@
       </div>
       <div class="mc-route-pick-actions">
         ${selIdx >= 0
-          ? `<button class="btn" onclick="mcRouteRemoveHopByPrefix('${jsSafe(key)}')">Remove from path (hop ${selIdx + 1})</button>`
-          : `<button class="btn btn-net-mc active" onclick="mcRouteAddHop('${jsSafe(key)}','map')">Add to path</button>`}
+          ? `<button class="btn" ${locked ? 'disabled' : ''} onclick="mcRouteRemoveHopByPrefix('${jsSafe(key)}')">Remove from path (hop ${selIdx + 1})</button>`
+          : `<button class="btn btn-net-mc active" ${locked ? 'disabled' : ''} onclick="mcRouteAddHop('${jsSafe(key)}','map')">Add to path</button>`}
         <button class="btn" title="Center the picker on this repeater" onclick="mcRouteCenterPicked()">Center</button>
       </div>
     </div>`;
@@ -14819,7 +14836,7 @@
 
   // ---- picker map ----
   function mcRouteTogglePicker() {
-    if (!_mcRouteEditor) return;
+    if (!_mcRouteEditor || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     _mcRouteEditor.picker = !_mcRouteEditor.picker;
     const btn = document.getElementById('mc-route-picker-toggle');
     if (btn) btn.textContent = _mcRouteEditor.picker ? 'Hide map picker' : 'Pick on map';
@@ -14992,7 +15009,7 @@
   // Clicking a repeater on the picker is a toggle: a relay that is already in
   // the route comes out of it, anything else is previewed with the Add button.
   function mcRoutePickRepeater(prefix) {
-    if (!_mcRouteEditor || !prefix) return;
+    if (!_mcRouteEditor || !prefix || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     const idx = _mcRouteSelectedIndex(prefix);
     if (idx >= 0) {
       _mcRouteEditor.selected.splice(idx, 1);
@@ -15012,7 +15029,7 @@
   // undo, which is also what "click the empty map to un-select" asks for).
   function mcRouteClearPick() {
     const st = _mcRouteEditor;
-    if (!st) return;
+    if (!st || st.saving || st.alwaysFlood) return;
     const prefix = st.pickTarget;
     if (!prefix) return;
     const fromMap = st.pickSource === 'map';
@@ -15059,7 +15076,7 @@
   }
 
   function mcRouteSetPathHashMode(value) {
-    if (!_mcRouteEditor) return;
+    if (!_mcRouteEditor || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     const mode = Number(value);
     _mcRouteEditor.pathHashMode = Number.isFinite(mode) ? Math.max(0, Math.min(2, mode)) : 2;
     const hint = document.getElementById('mc-route-hashmode-hint');
@@ -15067,7 +15084,7 @@
   }
 
   function mcRouteAddHop(prefix, source = 'list') {
-    if (!_mcRouteEditor || !prefix) return;
+    if (!_mcRouteEditor || !prefix || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     if (_mcRouteSelectedIndex(prefix) >= 0) return;
     _mcRouteEditor.selected.push(prefix);
     _mcRouteEditor.pickTarget = prefix;   // keep the info card on what was just added
@@ -15076,13 +15093,13 @@
   }
 
   function mcRouteRemoveHop(idx) {
-    if (!_mcRouteEditor) return;
+    if (!_mcRouteEditor || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     _mcRouteEditor.selected.splice(idx, 1);
     _mcRouteRefresh();
   }
 
   function mcRouteMoveHop(idx, delta) {
-    if (!_mcRouteEditor) return;
+    if (!_mcRouteEditor || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     const next = idx + delta;
     if (next < 0 || next >= _mcRouteEditor.selected.length) return;
     const hops = _mcRouteEditor.selected;
@@ -15102,13 +15119,69 @@
   }
 
   function mcRouteClearPath() {
+    if (!_mcRouteEditor || _mcRouteEditor.saving || _mcRouteEditor.alwaysFlood) return;
     showConfirm('Clear the stored route path for this contact? The next message floods and learns a new path.',
       () => saveMcRouteEditor(true),
       { title: 'Clear route path', verb: 'Clear path', danger: true });
   }
 
+  // The Always flood switch is a routing preference, not a destructive action,
+  // so it saves on toggle with one status line (no confirmation dialog).
+  async function mcRouteSetAlwaysFlood(enabled) {
+    const st = _mcRouteEditor;
+    if (!st || st.saving) return;
+    const target = !!enabled;
+    const previous = !!st.alwaysFlood;
+    st.saving = true;
+    st.alwaysFlood = target;
+    st.statusMessage = 'Saving…';
+    st.statusKind = 'loading';
+    renderMcRouteEditor();
+    let saved = false;
+    try {
+      const r = await fetch(BASE_PATH + `/api/mc/${encodeURIComponent(st.radioId)}/contacts/${encodeURIComponent(st.contactId)}/always_flood`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({always_flood: target}),
+      });
+      const data = await r.json();
+      if (!r.ok || data.error) throw new Error(data.error || `HTTP ${r.status}`);
+      const contact = data.contact;
+      _mcApplyRouteContact(st.radioId, contact);
+      st.contactId = contact.id;
+      st.alwaysFlood = !!contact.always_flood;
+      st.selected = st.alwaysFlood ? [] : _mcStoredRouteHopPrefixes(contact);
+      st.pathHashMode = _mcPreferredPathHashMode(st.radioId, contact);
+      if (st.alwaysFlood) {
+        st.pickTarget = null;
+        st.pickSource = null;
+      }
+      st.statusMessage = st.alwaysFlood
+        ? 'Always flood is on: messages to this contact always flood.'
+        : 'Always flood is off: the radio learns a path again or you can set one.';
+      st.statusKind = 'success';
+      saved = true;
+    } catch(e) {
+      st.alwaysFlood = previous;
+      st.statusMessage = e.message || 'Request failed.';
+      st.statusKind = 'error';
+    } finally {
+      st.saving = false;
+      if (_mcRouteEditor === st) {
+        renderMcRouteEditor();
+        if (saved) {
+          _mcRouteDraftBaseline = {
+            selected: [...(st.selected || [])],
+            pathHashMode: String(st.pathHashMode),
+          };
+          _markActionModalSaved(_mcRouteEditorDirty);
+        }
+      }
+    }
+  }
+
   async function saveMcRouteEditor(clear = false) {
-    if (!_mcRouteEditor) return;
+    if (!_mcRouteEditor || _mcRouteEditor.alwaysFlood) return;
     const state = _mcRouteEditor;
     state.statusMessage = 'Saving route…';
     state.statusKind = 'loading';
@@ -15125,6 +15198,7 @@
       const contact = data.contact;
       _mcApplyRouteContact(state.radioId, contact);
       state.contactId = contact.id;
+      state.alwaysFlood = !!contact.always_flood;
       state.selected = clear ? [] : _mcStoredRouteHopPrefixes(contact);
       state.pathHashMode = _mcPreferredPathHashMode(state.radioId, contact);
       state.statusMessage = clear ? 'Stored path cleared.' : 'Stored route updated.';
@@ -15494,18 +15568,19 @@
   // bar: there is nothing to edit.
   function _mcDmPathBarHtml(pre, contact, radioId, connected) {
     if (!contact || !radioId) return '';
+    const forced = !!contact.always_flood;
     const hops   = contact.out_path_len ?? -1;
-    const stored = hops >= 0;
+    const stored = !forced && hops >= 0;
     const path   = stored ? (contact.out_path || '') : '';
-    const label  = stored ? mcPathHopLabel(hops) : 'No stored path (flood)';
+    const label  = forced ? 'Always flood' : stored ? mcPathHopLabel(hops) : 'No stored path (flood)';
     const off    = connected ? '' : ' disabled';
-    const editTitle  = connected ? 'Edit the stored path' : 'MC radio disconnected';
+    const editTitle  = connected ? (forced ? 'Edit routing: Always flood is on' : 'Edit the stored path') : 'MC radio disconnected';
     const clearTitle = connected ? 'Clear the stored path: the next message floods' : 'MC radio disconnected';
     const editBtn  = `<button class="act-btn" title="${editTitle}"${off} onclick="openMcRouteEditor('${jsSafe(pre)}','${jsSafe(radioId)}')">Edit</button>`;
     const clearBtn = stored
       ? `<button class="act-btn" title="${clearTitle}"${off} onclick="clearMcDmPath('${jsSafe(pre)}','${jsSafe(radioId)}')">Clear path</button>`
       : '';
-    return `<span style="color:${stored ? 'var(--mc-color)' : 'var(--muted)'};white-space:nowrap">${escHtml(label)}</span>`
+    return `<span style="color:${forced ? 'var(--yellow)' : stored ? 'var(--mc-color)' : 'var(--muted)'};white-space:nowrap">${escHtml(label)}</span>`
       + (path ? `<span style="font-size:10px;opacity:0.7;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">· ${escHtml(path)}</span>` : '')
       + `<span style="margin-left:auto;display:flex;gap:6px;flex-shrink:0">${editBtn}${clearBtn}</span>`;
   }
@@ -15675,6 +15750,7 @@
       out_path_hash_mode: null,
       out_path_hash_size: null,
       path_manual: false,
+      always_flood: false,
       type: 1,
       network: 'mc',
       is_local: true,

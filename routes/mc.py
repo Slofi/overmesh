@@ -30,7 +30,8 @@ from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
                      remove_mc_contact_scoped,
                      send_trace_broadcast, send_discover_req, import_mc_contact, enable_mc_debug,
                      get_mc_contact_archive,
-                     set_contact_path, reset_all_paths, remote_repeater_read,
+                     set_contact_path, set_contact_always_flood,
+                     reset_all_paths, remote_repeater_read,
                      remote_repeater_command, remote_repeater_regions, clear_mc_all_contacts,
                      mc_scan_begin, mc_scan_end, mc_scan_results,
                      get_rc_collect_events, get_local_neighbors, get_mc_scope_state,
@@ -287,6 +288,7 @@ def _serialize_mc_contact(pubkey, contact, now=None, source_state=None):
         "out_path_hash_mode": contact.get("out_path_hash_mode"),
         "out_path_hash_size": contact.get("out_path_hash_size"),
         "path_manual": bool(contact.get("path_manual", False)),
+        "always_flood": bool(contact.get("always_flood", False)),
         "type": contact.get("type", 0),
         "network": "mc",
     }
@@ -384,6 +386,7 @@ def _mc_self_contact(radio_id, state, now=None):
         "out_path_hash_mode": None,
         "out_path_hash_size": None,
         "path_manual": False,
+        "always_flood": False,
         "type": 1,
         "network": "mc",
         "is_local": True,
@@ -686,6 +689,45 @@ def api_mc_set_contact_route(radio_id, contact_id):
         return jsonify({"error": str(e)}), 503
     except Exception as e:
         log.warning(f"[MC] set route failed for {contact_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@bp.route("/api/mc/<radio_id>/contacts/<contact_id>/always_flood", methods=["POST"])
+def api_mc_set_contact_always_flood(radio_id, contact_id):
+    """Set OM's per-contact Always flood flag (never written into the radio).
+
+    ON clears any manual path and resets the radio's stored path once (a local
+    radio command, no over-air TX). OFF only clears the flag and restores no
+    path: the radio learns one again or the user sets one.
+    """
+    data = request.get_json(silent=True) or {}
+    enabled = _as_bool(data.get("always_flood"))
+    with mc_connections_lock:
+        own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+    if own_key and _mc_key_matches_own(contact_id, own_key):
+        return jsonify({"error": "Cannot set Always flood on this radio's own node."}), 400
+
+    try:
+        updated_contact, result = set_contact_always_flood(radio_id, contact_id, enabled)
+        full_key = updated_contact.get("public_key", contact_id)
+        with mc_connections_lock:
+            state = mc_connections.get(radio_id) or {}
+            live_contacts = dict(state.get("live_contacts", {}) or {})
+        archive_contacts = get_mc_contact_archive(radio_id)
+        source_state = _mc_contact_source_state(full_key, live_contacts, archive_contacts)
+        return jsonify({
+            "ok": True,
+            "radio_id": radio_id,
+            "always_flood": bool(updated_contact.get("always_flood", enabled)),
+            "reset_path": bool((result or {}).get("reset_path")),
+            "contact": _serialize_mc_contact(full_key, updated_contact, source_state=source_state),
+        })
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    except Exception as e:
+        log.warning(f"[MC] set Always flood failed for {contact_id}: {e}")
         return jsonify({"error": str(e)}), 500
 
 

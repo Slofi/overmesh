@@ -1070,6 +1070,7 @@ def _handle_rc_collector_line(config_id, sender_prefix, text):
                     "out_path_hash_mode": None,
                     "out_path_hash_size": None,
                     "path_manual":        False,
+                    "always_flood":       False,
                     "contact_type":       0,
                     "network":            "mc",
                     "rc_sourced":         True,
@@ -1769,17 +1770,27 @@ def _configured_force_flood(config_id):
     ))
 
 
+def _contact_always_flood(contact):
+    return bool((contact or {}).get("always_flood"))
+
+
 async def _force_contact_flood_if_configured(mc, config_id, full_key, contact, reason):
-    if not _configured_force_flood(config_id):
+    radio_forced = _configured_force_flood(config_id)
+    contact_forced = _contact_always_flood(contact)
+    if not radio_forced and not contact_forced:
         return False
-    if contact.get("path_manual"):
+    if contact.get("path_manual") and not contact_forced:
         log.info(f"[MC:{config_id}] skipping force flood for {full_key[:12]} — manual path set by user")
         return False
+    trigger = "contact Always flood" if contact_forced else "radio flood switch"
     result = await mc.commands.reset_path(full_key)
     if getattr(result, "type", None) == EventType.ERROR:
         payload = getattr(result, "payload", {}) or {}
         if payload.get("error_code") == 2 or payload.get("code_string") == "ERR_CODE_NOT_FOUND":
-            log.info(f"[MC:{config_id}] reset_path NOT_FOUND for {full_key[:12]} — no stored path, flooding naturally")
+            log.info(
+                f"[MC:{config_id}] reset_path NOT_FOUND for {full_key[:12]} "
+                f"({reason}, {trigger}) — no stored path, flooding naturally"
+            )
         else:
             _raise_if_mc_error(result, f"force flood path for {reason}")
     contact["out_path_len"] = -1
@@ -1791,7 +1802,7 @@ async def _force_contact_flood_if_configured(mc, config_id, full_key, contact, r
             if existing is not None:
                 existing["out_path_len"] = -1
                 existing["out_path"] = ""
-    log.info(f"[MC:{config_id}] forced flood route for {reason} {full_key[:12]}")
+    log.info(f"[MC:{config_id}] forced flood route for {reason} {full_key[:12]} ({trigger})")
     return True
 
 
@@ -3901,6 +3912,7 @@ async def _retry_contacts_async(mc, config_id, name):
                 "out_path_hash_mode": c.get("out_path_hash_mode"),
                 "out_path_hash_size": c.get("out_path_hash_size"),
                 "path_manual":        bool(c.get("path_manual", False)),
+                "always_flood":       bool(c.get("always_flood", False)),
                 "contact_type": c.get("type", 0),
                 "network":     "mc",
             })
@@ -4006,6 +4018,7 @@ def _subscribe_mc_events(mc, config_id, name):
                 "out_path_hash_mode": existing.get("out_path_hash_mode"),
                 "out_path_hash_size": existing.get("out_path_hash_size"),
                 "path_manual":       bool(existing.get("path_manual", False)),
+                "always_flood":      bool(existing.get("always_flood", False)),
                 "contact_type":      existing.get("type", 0),
                 "network":           "mc",
                 "via":               "advert",
@@ -4206,6 +4219,7 @@ def _subscribe_mc_events(mc, config_id, name):
                 "out_path_hash_mode": c.get("out_path_hash_mode"),
                 "out_path_hash_size": c.get("out_path_hash_size"),
                 "path_manual":       bool(c.get("path_manual", False)),
+                "always_flood":      bool(c.get("always_flood", False)),
                 "contact_type":      c.get("type", 0),
                 "network":           "mc",
                 # NEW_CONTACT is the radio's push for an advert from a node it does not
@@ -4310,6 +4324,7 @@ def _subscribe_mc_events(mc, config_id, name):
                     "out_path_hash_mode": c.get("out_path_hash_mode"),
                     "out_path_hash_size": c.get("out_path_hash_size"),
                     "path_manual":       bool(c.get("path_manual", False)),
+                    "always_flood":      bool(c.get("always_flood", False)),
                     "network":           "mc",
                 })
                 log.info(f"[MC:{name}] on_path_update: pushed updated path for {pubkey[:12]}")
@@ -4732,6 +4747,8 @@ async def _set_contact_path_async(config_id, pubkey_prefix, hop_prefixes=None, c
         contacts = dict(mc_connections.get(config_id, {}).get("contacts", {}))
 
     full_key, contact = _resolve_mc_contact(contacts, pubkey_prefix)
+    if not clear and _contact_always_flood(contact):
+        raise ValueError("Always flood is on for this contact. Turn it off before setting a path.")
 
     if clear:
         result = await mc.commands.reset_path(full_key)
@@ -4784,6 +4801,118 @@ async def _set_contact_path_async(config_id, pubkey_prefix, hop_prefixes=None, c
     # Re-stamp in case contact was newly created and wasn't in cache before the refresh
     updated_contact["path_manual"] = is_manual
     return updated_contact, result
+
+
+def _mc_contact_always_flood_update(config_id, full_key, contact, always_flood, clear_path=False):
+    """Persist OM's per-contact Always flood state in runtime state + archive.
+
+    OM-owned only: this is never written into the radio contact record. Turning
+    the flag on also clears path_manual and the local out_path copy, matching
+    the one reset_path the caller sends to the radio.
+    """
+    with mc_connections_lock:
+        state = mc_connections.get(config_id)
+        if state is not None:
+            for bucket in ("contacts", "live_contacts"):
+                existing = (state.get(bucket) or {}).get(full_key)
+                if existing is None:
+                    continue
+                existing["always_flood"] = bool(always_flood)
+                if clear_path:
+                    existing["path_manual"] = False
+                    existing["out_path_len"] = -1
+                    existing["out_path"] = ""
+    with _mc_contact_archive_lock:
+        archive = _mc_archive_load_locked()
+        radio_key = str(config_id)
+        radio_archive = archive.setdefault(radio_key, {})
+        existing = radio_archive.get(full_key)
+        if existing is None:
+            existing = _mc_copy_contact(contact or {})
+            existing.setdefault("public_key", full_key)
+        existing["always_flood"] = bool(always_flood)
+        if clear_path:
+            existing["path_manual"] = False
+            existing["out_path_len"] = -1
+            existing["out_path"] = ""
+        radio_archive[full_key] = existing
+        archive[radio_key] = radio_archive
+        _mc_archive_save_locked()
+
+
+async def _set_contact_always_flood_async(config_id, pubkey_prefix, enabled):
+    """Turn the per-contact Always flood flag on or off.
+
+    ON resets the radio's stored path once (a local radio command, not a TX)
+    and clears path_manual. OFF restores nothing: the radio learns a path again
+    or the user sets one.
+    """
+    mc, _ = _get_mc(config_id)
+    _mc_refuse_self_key(config_id, pubkey_prefix, "set Always flood on")
+    with mc_connections_lock:
+        state = mc_connections.get(config_id, {}) or {}
+        contacts = dict(state.get("contacts", {}) or {})
+        live_contacts = dict(state.get("live_contacts", {}) or {})
+    archive_contacts = get_mc_contact_archive(config_id)
+    lookup = _merge_mc_contacts(archive_contacts, live_contacts)
+    lookup = _merge_mc_contacts(lookup, contacts)
+    full_key, contact = _resolve_mc_contact(lookup, pubkey_prefix)
+
+    enabled = bool(enabled)
+    previously = _contact_always_flood(contact)
+    reset_path = False
+    if enabled and not previously:
+        result = await mc.commands.reset_path(full_key)
+        reset_path = True
+        if getattr(result, "type", None) == EventType.ERROR:
+            payload = getattr(result, "payload", {}) or {}
+            if payload.get("error_code") == 2 or payload.get("code_string") == "ERR_CODE_NOT_FOUND":
+                log.info(
+                    f"[MC:{config_id}] reset_path NOT_FOUND for {full_key[:12]} "
+                    f"while turning Always flood ON — no stored path on the radio"
+                )
+            else:
+                _raise_if_mc_error(result, "Always flood path reset")
+
+    _mc_contact_always_flood_update(
+        config_id, full_key, contact, enabled, clear_path=enabled,
+    )
+    updated_contact = dict(contact)
+    updated_contact["public_key"] = full_key
+    updated_contact["always_flood"] = enabled
+    if enabled:
+        updated_contact["path_manual"] = False
+        updated_contact["out_path_len"] = -1
+        updated_contact["out_path"] = ""
+
+    log.info(
+        f"[MC:{config_id}] Always flood {'ON' if enabled else 'OFF'} for {full_key[:12]} "
+        f"(reset_path={'yes' if reset_path else 'no'})"
+    )
+    with mc_connections_lock:
+        state = mc_connections.get(config_id, {}) or {}
+        radio_name = state.get("name", config_id)
+    _push_mc_node({
+        "type":             "mc_node",
+        "radio_id":         config_id,
+        "radio_name":       radio_name,
+        "id":               full_key[:12],
+        "full_key":         full_key,
+        "long_name":        updated_contact.get("adv_name") or updated_contact.get("long_name") or full_key[:8],
+        "short_name":       (updated_contact.get("adv_name") or updated_contact.get("long_name") or "?")[:4].upper(),
+        "latitude":         updated_contact.get("adv_lat") or updated_contact.get("latitude") or None,
+        "longitude":        updated_contact.get("adv_lon") or updated_contact.get("longitude") or None,
+        "last_heard_ts":    _mc_contact_seen_ts(updated_contact),
+        "out_path_len":     updated_contact.get("out_path_len", -1),
+        "out_path":         updated_contact.get("out_path", ""),
+        "out_path_hash_mode": updated_contact.get("out_path_hash_mode"),
+        "out_path_hash_size": updated_contact.get("out_path_hash_size"),
+        "path_manual":      bool(updated_contact.get("path_manual", False)),
+        "always_flood":     enabled,
+        "contact_type":     updated_contact.get("type", 0),
+        "network":          "mc",
+    })
+    return updated_contact, {"reset_path": reset_path}
 
 
 # Tracks in-flight background advert tasks per radio — prevents stacking.
@@ -5460,6 +5589,13 @@ def set_contact_path(config_id, pubkey_prefix, hop_prefixes=None, clear=False, p
     )
 
 
+def set_contact_always_flood(config_id, pubkey_prefix, enabled=False, timeout=15):
+    return run_mc(
+        _set_contact_always_flood_async(config_id, pubkey_prefix, enabled),
+        timeout=timeout,
+    )
+
+
 async def _reset_all_paths_async(config_id):
     """Reset stored routes for every contact on the radio, including manually-set ones."""
     mc, _ = _get_mc(config_id)
@@ -5530,6 +5666,7 @@ async def _reset_all_paths_async(config_id):
             "out_path_hash_mode": c.get("out_path_hash_mode"),
             "out_path_hash_size": c.get("out_path_hash_size"),
             "path_manual":    bool(c.get("path_manual", False)),
+            "always_flood":   bool(c.get("always_flood", False)),
             "contact_type":   c.get("type", 0),
             "network":        "mc",
         })
@@ -5907,6 +6044,7 @@ def _remote_update_contact_from_command(config_id, full_key, cmd, reply):
         "out_path_hash_mode": contact.get("out_path_hash_mode"),
         "out_path_hash_size": contact.get("out_path_hash_size"),
         "path_manual": bool(contact.get("path_manual", False)),
+        "always_flood": bool(contact.get("always_flood", False)),
         "contact_type": contact.get("type", 0),
         "network": "mc",
     })

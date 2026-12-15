@@ -80,6 +80,7 @@ node tests/test_s543_om_f.js
 node tests/test_s543_om_k.js
 node tests/test_s543_om_g.js
 node tests/test_s543_om_l.js
+node tests/test_s543_om_m.js
 
 # JS lint (no-undef) — the only check that sees client-side ReferenceErrors,
 # which never reach the server journal. It MUST run with the repo as the base

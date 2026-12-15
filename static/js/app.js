@@ -542,12 +542,17 @@
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
     if (tag) toast.dataset.toastTag = tag;
+    // S542 OM-X2 security: the body is TEXT unless the caller explicitly passes
+    // {html:true} (and then it is responsible for escaping every value it
+    // interpolates with escHtml). Mesh/device names must never become markup.
+    const bodyText = body == null ? '' : String(body);
+    const bodyHtml = opts.html ? bodyText : escHtml(bodyText);
     toast.innerHTML = `
       <div class="toast-head">
         <div class="toast-title">${escHtml(title)}</div>
         <button class="toast-close" type="button" title="Close notification" aria-label="Close notification">×</button>
       </div>
-      <div class="toast-body">${body}</div>`;
+      <div class="toast-body">${bodyHtml}</div>`;
     const closeBtn = toast.querySelector('.toast-close');
     const removeToast = () => {
       toast.style.opacity = '0';
@@ -629,19 +634,21 @@
     } catch(e) { /* offline / older server — the SSE push covers it later */ }
   }
 
+  // These three build their body as markup with escHtml() at every interpolation,
+  // so they opt into {html:true}; every other toast body is plain text.
   function maybeShowInAppMessage(title, body, tag) {
     if (!_appPrefBool('inapp_notify_messages', true)) return;
-    showToast(title, body, 'message', tag);
+    showToast(title, body, 'message', tag, { html: true });
   }
 
   function maybeShowInAppNodeSeen(title, body, tag) {
     if (!_appPrefBool('inapp_notify_nodes', true)) return;
-    showToast(title, body, 'node', tag);
+    showToast(title, body, 'node', tag, { html: true });
   }
 
   function maybeShowInAppNodeReturned(title, body, tag) {
     if (!_appPrefBool('inapp_notify_returned', false)) return;
-    showToast(title, body, 'node-return', tag);
+    showToast(title, body, 'node-return', tag, { html: true });
   }
 
   function _isMcHexFallbackLabel(label) {
@@ -733,11 +740,7 @@
     const gapUnitEl = document.getElementById('inapp-notif-returned-gap-unit');
     if (gapValueEl) gapValueEl.value = String(returnedGapValue);
     if (gapUnitEl) gapUnitEl.value = returnedGapUnit;
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    }).catch(e => console.error('saveInAppNotifPrefs failed:', e));
+    _postAppSettings(payload, document.getElementById('app-notif-status'));
   }
 
   function loadInAppNotifPrefs(cfg = null) {
@@ -795,6 +798,7 @@
     localStorage.setItem('notif_messages', msgs);
     localStorage.setItem('notif_nodes',    nodes);
     if (msgs || nodes) requestNotifPermission();
+    setStatus(document.getElementById('app-notif-status'), 'ok', 'Saved.');
   }
 
   function loadNotifPrefs() {
@@ -812,11 +816,7 @@
       sound_notify_nodes: document.getElementById('sound-notif-nodes')?.checked ?? true,
     };
     Object.assign(_appSettings, payload);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    }).catch(e => console.error('saveSoundPrefs failed:', e));
+    _postAppSettings(payload, document.getElementById('app-notif-status'));
   }
 
   function loadSoundPrefs(cfg = null) {
@@ -841,11 +841,7 @@
       alert_log_rc_new_node: document.getElementById('alert-log-rc-new-node')?.checked ?? true,
     };
     Object.assign(_appSettings, payload);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    }).catch(e => console.error('saveAlertLogPrefs failed:', e));
+    _postAppSettings(payload, document.getElementById('app-notif-status'));
   }
   function loadAlertLogPrefs(cfg = null) {
     _appSettings = Object.assign({}, _appSettings || {}, cfg || _appSettings || {});
@@ -857,10 +853,7 @@
   }
 
   function bridgeSettingsStatus(text, ok = null) {
-    const el = document.getElementById('bridge-settings-status');
-    if (!el) return;
-    el.textContent = text || '';
-    el.style.color = ok == null ? 'var(--muted)' : ok ? 'var(--accent)' : 'var(--red)';
+    setStatus(document.getElementById('bridge-settings-status'), ok == null ? 'muted' : ok ? 'ok' : 'error', text || '');
   }
 
   function loadBridgeSettings(cfg = null) {
@@ -899,10 +892,7 @@
 
   // ── LoRa heard-log (Settings -> System) ───────────────────────────────────
   function loraLogStatus(text, ok = null) {
-    const el = document.getElementById('lora-log-status');
-    if (!el) return;
-    el.textContent = text || '';
-    el.style.color = ok == null ? 'var(--muted)' : ok ? 'var(--accent)' : 'var(--red)';
+    setStatus(document.getElementById('lora-log-status'), ok == null ? 'muted' : ok ? 'ok' : 'error', text || '');
   }
 
   function openLoraLogs() {
@@ -937,10 +927,7 @@
   }
 
   function _authStatus(msg, ok) {
-    const el = document.getElementById('auth-settings-status');
-    if (!el) return;
-    el.textContent = msg;
-    el.style.color = ok === true ? 'var(--accent)' : ok === false ? 'var(--red)' : 'var(--muted)';
+    setStatus(document.getElementById('auth-settings-status'), ok === true ? 'ok' : ok === false ? 'error' : 'muted', msg);
   }
 
   let _authPasswordSet = false;
@@ -968,12 +955,12 @@
     // Never lock the operator out before credentials exist (I24).
     if (enabled && !(password.trim() || _authPasswordSet)) {
       revert();
-      showAlert('Set a password before enabling login.');
+      showAlert('Set a password before enabling login.', { title: 'Could not save' });
       return;
     }
     if (enabled && !(username || _authUsername)) {
       revert();
-      showAlert('Set a username before enabling login.');
+      showAlert('Set a username before enabling login.', { title: 'Could not save' });
       return;
     }
     const payload = {auth_enabled: enabled};
@@ -1009,8 +996,9 @@
   function saveAuthCredentials() {
     const username = document.getElementById('auth-username')?.value.trim() || '';
     const password = document.getElementById('auth-password')?.value || '';
-    if (!username && !password) { _authStatus('Provide a username and/or password.', false); return; }
-    _authStatus('Saving...', null);
+    const statusEl = document.getElementById('auth-credentials-status');
+    if (!username && !password) { setStatus(statusEl, 'error', 'Provide a username and/or password.'); return; }
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + '/api/settings/auth', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -1019,44 +1007,32 @@
       .then(() => {
         if (username) _authUsername = username;
         if (password.trim()) _authPasswordSet = true;
-        _authStatus('Credentials saved.', true);
+        setStatus(statusEl, 'ok', 'Credentials saved.');
         const pwEl = document.getElementById('auth-password');
         if (pwEl) pwEl.value = '';
       })
-      .catch(e => _authStatus(String(e.message || e), false));
+      .catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save credentials.'));
   }
 
   function saveDistanceUnit(unit) {
     unit = unit === 'mi' ? 'mi' : 'km';
     Object.assign(_appSettings, {distance_unit: unit});
     _setDistanceUnit(unit);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({distance_unit: unit})
-    }).catch(e => console.error('saveDistanceUnit failed:', e));
+    _postAppSettings({distance_unit: unit}, document.getElementById('app-general-status'));
   }
 
   function saveTimeFormat(format) {
     format = format === '12h' ? '12h' : '24h';
     Object.assign(_appSettings, {time_format: format});
     _setTimeFormat(format);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({time_format: format})
-    }).catch(e => console.error('saveTimeFormat failed:', e));
+    _postAppSettings({time_format: format}, document.getElementById('app-general-status'));
   }
 
   function saveDateFormat(format) {
     format = ['eu', 'us', 'iso'].includes(format) ? format : 'eu';
     Object.assign(_appSettings, {date_format: format});
     _setDateFormat(format);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({date_format: format})
-    }).catch(e => console.error('saveDateFormat failed:', e));
+    _postAppSettings({date_format: format}, document.getElementById('app-general-status'));
   }
 
   function _appDate(value) {
@@ -1256,6 +1232,7 @@
 
   function saveExtMapPref(val) {
     localStorage.setItem('extMapProvider', val);
+    setStatus(document.getElementById('app-general-status'), 'ok', 'Saved.');
   }
 
   function loadExtMapPref() {
@@ -2336,8 +2313,11 @@
   // title, verb and colour; callers never touch #confirm-ok themselves, so a
   // late async completion from an older dialog can never overwrite a newer one
   // (I8). Accepts (message, onOk, options) or (options) with {title, verb,
-  // danger, warn, message, onOk, onCancel}. danger paints the verb red (only
-  // for destructive actions); warn paints it gold (a warning being hidden).
+  // danger, warn, html, message, onOk, onCancel}. danger paints the verb red
+  // (only for destructive actions); warn paints it gold (a warning being
+  // hidden). The message is rendered as TEXT by default (S542 OM-X2 security):
+  // names from the mesh/device are interpolated into these messages, so only a
+  // caller that needs markup passes {html:true} and escapes every value.
   function showConfirm(messageOrOpts, onOk, opts = {}) {
     let message = messageOrOpts;
     let options = opts || {};
@@ -2357,7 +2337,11 @@
     const msgEl = document.getElementById('confirm-msg');
     const okBtn = document.getElementById('confirm-ok');
     if (titleEl) titleEl.textContent = title;
-    if (msgEl) msgEl.innerHTML = message == null ? '' : String(message);
+    if (msgEl) {
+      const text = message == null ? '' : String(message);
+      if (options.html) msgEl.innerHTML = text;
+      else msgEl.textContent = text;
+    }
     if (okBtn) {
       okBtn.textContent = verb;
       okBtn.classList.toggle('confirm-danger', danger);
@@ -2379,9 +2363,19 @@
     document.getElementById('confirm-modal')?.classList.remove('open');
     if (cb) cb();
   }
-  function showAlert(msg) {
-    document.getElementById('alert-msg').textContent = msg;
-    document.getElementById('alert-modal').classList.add('open');
+  // The Notice modal also renders its message as TEXT by default; the title can
+  // name the failure ("Could not save" / "Error") instead of a generic Notice.
+  function showAlert(msg, opts = {}) {
+    const options = typeof opts === 'string' ? { title: opts } : (opts || {});
+    const titleEl = document.getElementById('alert-title');
+    if (titleEl) titleEl.textContent = options.title || 'Error';
+    const msgEl = document.getElementById('alert-msg');
+    if (msgEl) {
+      const text = msg == null ? '' : String(msg);
+      if (options.html) msgEl.innerHTML = text;
+      else msgEl.textContent = text;
+    }
+    document.getElementById('alert-modal')?.classList.add('open');
   }
   function alertClose() {
     document.getElementById('alert-modal').classList.remove('open');
@@ -3538,7 +3532,7 @@
     const t = _mcDeleteTarget;
     mcDeleteCancel();
     if (!t) return;
-    const name = escHtml(t.name);
+    const name = t.name || '';
     const meta = {
       all: { title: 'Remove contact everywhere',
              message: `Remove "${name}" from this radio and from OverMesh?` + (t.fav ? ' The star is removed too.' : '') },
@@ -3565,7 +3559,7 @@
           });
           mcIgnored.delete(t.id);
         }
-        if (d.note) showToast('Contact removal', escHtml(d.note), 'message', 'mc-contact-removed');
+        if (d.note) showToast('Contact removed', d.note, 'message', 'mc-contact-removed');
         renderLive();
         if (currentView === 'history') loadHistory();
         renderMcMapMarkers();
@@ -3596,7 +3590,7 @@
       const bits = [`${d.on_radio} on the radio`, `${d.app_only} app only`];
       if (d.gone_count) bits.push(`${d.gone_count} no longer on the radio`);
       if (d.new_count) bits.push(`${d.new_count} new`);
-      showToast('Contacts refreshed', escHtml(bits.join(' · ')), 'message', 'mc-contacts-refresh');
+      showToast('Contacts refreshed', bits.join(' · '), 'message', 'mc-contacts-refresh');
     } catch (e) {
       showAlert('Contact refresh failed: ' + ((e && e.message) || e));
     }
@@ -4285,7 +4279,7 @@
     const _warn = _flags.length
       ? `<br><small style="color:#f59e0b">This node is ${_flags.join(' and ')}. Deleting it also drops that setting.</small>`
       : '';
-    showConfirm(`Delete "${name}" from the device and OverMesh history?${_warn}`, () => {
+    showConfirm(`Delete "${escHtml(name)}" from the device and OverMesh history?${_warn}`, () => {
       const qs = radioId ? `?radio_id=${encodeURIComponent(radioId)}` : '';
       fetch(BASE_PATH + `/api/db/node/${encodeURIComponent(nodeId)}${qs}`, { method: 'DELETE' })
         .then(r => {
@@ -4303,7 +4297,7 @@
           loadHistory();
         })
         .catch(e => console.error('deleteNode failed', e));
-    }, { title: 'Delete node', verb: 'Delete', danger: true });
+    }, { title: 'Delete node', verb: 'Delete', danger: true, html: true });
   }
 
   // ── Structured node/contact notes ─────────────────────────────────────────
@@ -4663,13 +4657,68 @@
     ).join('')}</div>`;
   }
 
-  function btnFeedback(btn, label, ms) {
-    if (!btn) return;
-    ms = ms || 1500;
-    const orig = btn.textContent;
-    btn.textContent = label || '✓ Done';
+  // S542 OM-X2 (R7 / I42 / I60): ONE inline-status helper and ONE busy-button
+  // helper. Each element owns one timer, so a new status cancels the previous
+  // clear timer instead of letting two timers fight (I60-I61). Success/saving
+  // text clears after 4 s; an error stays until the next action (R7).
+  const _statusTimers = new WeakMap();
+  function setStatus(el, state, msg) {
+    if (!el) return;
+    const prev = _statusTimers.get(el);
+    if (prev) { clearTimeout(prev); _statusTimers.delete(el); }
+    const st = state === true ? 'ok' : state === false ? 'error' : String(state || 'muted');
+    const ok = st === 'ok' || st === 'success';
+    const err = st === 'error' || st === 'err';
+    const text = msg == null ? '' : String(msg);
+    el.textContent = text;
+    if (el.style) el.style.color = ok ? 'var(--accent)' : err ? 'var(--red)' : 'var(--muted)';
+    if (!err) {
+      const t = setTimeout(() => {
+        if (el.textContent === text) el.textContent = '';
+        _statusTimers.delete(el);
+      }, 4000);
+      _statusTimers.set(el, t);
+    }
+  }
+
+  // Keeps the button's child markup (I42): with no label the children are not
+  // touched (only disabled + aria busy); with a label the original innerHTML is
+  // stored and restored by the returned end function. No textContent anywhere.
+  function btnBusy(btn, label) {
+    if (!btn) return () => {};
+    const prevHtml = btn.innerHTML;
+    const prevDisabled = btn.disabled;
+    let ended = false;
     btn.disabled = true;
-    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, ms);
+    if (btn.classList) btn.classList.add('btn-busy');
+    if (btn.setAttribute) btn.setAttribute('aria-busy', 'true');
+    if (label !== undefined) btn.innerHTML = escHtml(String(label));
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      btn.innerHTML = prevHtml;
+      btn.disabled = prevDisabled;
+      if (btn.classList) btn.classList.remove('btn-busy');
+      if (btn.removeAttribute) btn.removeAttribute('aria-busy');
+    };
+    return end;
+  }
+
+  // Shared POST wrapper for the instant App settings: one request, one inline
+  // status beside the section (R7 / I56-I60). Success is "Saved." (or the
+  // caller's "<Verb> <object>." text); failure is red text that stays.
+  function _postAppSettings(payload, statusEl, okMsg = 'Saved.') {
+    setStatus(statusEl, 'saving', 'Saving…');
+    return fetch(BASE_PATH + '/api/settings/app', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    }).then(r => r.ok ? r.json().catch(() => ({})) : r.json().catch(() => ({})).then(d => {
+      throw new Error((d && d.error) || ('HTTP ' + r.status));
+    })).then(d => {
+      if (d && d.error) throw new Error(d.error);
+      setStatus(statusEl, 'ok', okMsg);
+    }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'));
   }
 
   function copyTextById(id, btn) {
@@ -4678,10 +4727,8 @@
     if (!text) return;
     const finish = (ok) => {
       if (!btn) return;
-      const orig = btn.textContent;
-      btn.textContent = ok ? '✓ Copied' : '✓ See alert';
-      btn.disabled = true;
-      setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+      const end = btnBusy(btn, ok ? 'Copied.' : 'Copy failed.');
+      setTimeout(end, 1500);
     };
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).then(() => finish(true)).catch(() => {
@@ -5162,7 +5209,7 @@
         }).then(r => r.json()).catch(() => ({deleted: 0}))
       ));
       const total = results.reduce((s, d) => s + (d.deleted || 0), 0);
-      showToast('Passive Intel', `Removed ${total} old observation${total !== 1 ? 's' : ''}.`, 'node');
+      showToast('Cleanup complete', `Removed ${total} old observation${total !== 1 ? 's' : ''}.`, 'node');
       loadPassiveIntelManager();
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Run TTL cleanup'; }
@@ -5349,7 +5396,7 @@
     const current = _loadCollectors();
     if (!current[idx]) return;
     const name = current[idx].label || current[idx].key || 'collector';
-    showConfirm(`Remove collector "${escHtml(name)}" from this browser?`, () => {
+    showConfirm(`Remove collector "${name}" from this browser?`, () => {
       const collectors = _loadCollectors();
       collectors.splice(idx, 1);
       _saveCollectors(collectors);
@@ -5389,20 +5436,20 @@
     const inp = document.getElementById(`collector-pwd-${pubkeyPre}`);
     const pwd = inp?.value?.trim() || '';
     _saveCollectorPassword(pubkeyPre, pwd || null);
-    showToast('Remote Collector', pwd ? 'Password saved.' : 'Password cleared.', 'node');
+    showToast(pwd ? 'Password saved' : 'Password cleared', 'Remote collector credential updated.', 'node');
     renderPassiveCollectors();
   }
 
   async function changeCollectorPwd(pubkeyPre, btn) {
     const inp = document.getElementById(`collector-pwd-${pubkeyPre}`);
     const newPwd = inp?.value?.trim() || '';
-    if (!newPwd) { showToast('Remote Collector', 'Enter the new password first.', 'node'); return; }
+    if (!newPwd) { showToast('Password required', 'Enter the new password first.', 'warning'); return; }
     const oldPwd = _collectorPassword(pubkeyPre) || '';
-    if (!oldPwd) { showToast('Remote Collector', 'No saved password to authenticate with. Save current password first.', 'node'); return; }
+    if (!oldPwd) { showToast('Password required', 'No saved password to authenticate with. Save the current password first.', 'warning'); return; }
     const result = await sendCollectorCommand(pubkeyPre, `password ${oldPwd} ${newPwd}`, btn);
     const reply = (result?.reply?.text || result?.reply || '').toString().toLowerCase();
     if (!reply.includes('password now')) {
-      showToast('Remote Collector', 'Password change was not confirmed by the node.', 'node');
+      showToast('Password change failed', 'The node did not confirm the new password.', 'warning');
       return;
     }
     _saveCollectorPassword(pubkeyPre, newPwd);
@@ -5443,14 +5490,14 @@
     if (ev.count_only) {
       msg = `${cid}: ${count} obs in RC buffer`;
       _logAlert('rc-collect', 'RC Buffer', msg);
-      showToast('RC Buffer', msg, 'node');
+      showToast('RC buffer received', msg, 'node');
       return;
     }
     msg = `${cid}: ${count} obs collected.`;
     if (newNodes.length) msg += ` ${newNodes.length} new node${newNodes.length > 1 ? 's' : ''}.`;
     if (bestNode && bestSig) msg += ` Best: ${bestNode} at ${bestSig}.`;
     _logAlert('rc-collect', 'RC Collect', msg);
-    showToast('RC Collect', msg, 'node');
+    showToast('RC collect complete', msg, 'node');
     if (_signalHeatmapEnabled) _refreshSignalHeatmap();
 
     if (_appPrefBool('alert_log_rc_new_node', true) && newNodes.length) {
@@ -5464,16 +5511,16 @@
   // ── RC auto-collect ──────────────────────────────────────────────────────────
   let _rcAutoCollectTimer = null;
 
-  function setRcAutoCollect(minutes) {
+  function setRcAutoCollect(minutes, silent = false) {
     const mins = parseInt(minutes, 10) || 0;
     localStorage.setItem('rcAutoCollectInterval', String(mins));
     if (_rcAutoCollectTimer) { clearInterval(_rcAutoCollectTimer); _rcAutoCollectTimer = null; }
     const statusEl = document.getElementById('rc-auto-collect-status');
     if (mins > 0) {
       _rcAutoCollectTimer = setInterval(_rcAutoCollectAll, mins * 60_000);
-      if (statusEl) statusEl.textContent = `Next collect in ${mins} min`;
-    } else {
-      if (statusEl) statusEl.textContent = '';
+      if (!silent) setStatus(statusEl, 'ok', `Saved. Next collect in ${mins} min.`);
+    } else if (!silent) {
+      setStatus(statusEl, 'ok', 'Saved. Auto-collect off.');
     }
   }
 
@@ -5492,7 +5539,7 @@
     const mins = parseInt(localStorage.getItem('rcAutoCollectInterval') || '0', 10);
     const el = document.getElementById('rc-auto-collect-interval');
     if (el) el.value = String(mins);
-    if (mins > 0) setRcAutoCollect(mins);
+    if (mins > 0) setRcAutoCollect(mins, true);
     _rcCollectPollStart();
   }
 
@@ -5501,7 +5548,7 @@
     // Result comes back async via rc_collect_events poll as a count_only summary.
     try {
       await sendCollectorCommand(pubkeyPre, 'OMCOUNT', btn);
-      showToast('Remote Collector', `Querying ${label} buffer…`, 'node');
+      showToast('Buffer query sent', `Querying ${label} buffer…`, 'node');
       // Poll after short delay to catch the OMCOUNT_RESULT DM, then again after T114 relay pacing
       setTimeout(_rcCollectPoll, 4000);
       setTimeout(_rcCollectPoll, 8000);
@@ -5512,16 +5559,15 @@
 
   async function sendCollectorCommand(pubkeyPre, command, btn) {
     const rid = _passiveIntelRadioId();
-    if (!rid) { showToast('Remote Collector', 'No MC radio connected.', 'node'); throw new Error('No MC radio connected'); }
-    const origText = btn ? btn.textContent : command;
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    if (!rid) { showToast('Command failed', 'No MC radio connected.', 'warning'); throw new Error('No MC radio connected'); }
+    const endBusy = btnBusy(btn, 'Sending…');
     try {
       // Login first if password is stored
       const pwd = _collectorPassword(pubkeyPre);
       if (pwd) {
         const ok = await _collectorLogin(rid, pubkeyPre, pwd);
         if (!ok) {
-          showToast('Remote Collector', 'Login failed. Check saved password.', 'node');
+          showToast('Login failed', 'Check the saved collector password.', 'warning');
           throw new Error('Login failed');
         }
       }
@@ -5533,35 +5579,35 @@
       const d = await r.json();
       if (r.ok && !d.error && d.ok !== false && !d.reply_error) {
         const reply = d.reply?.text || d.reply || null;
-        showToast('Remote Collector', reply ? escHtml(reply) : `"${command}" sent to ${escHtml(pubkeyPre)}.`, 'node');
+        showToast('Command sent', reply || `"${command}" sent to ${pubkeyPre}.`, 'node');
         return d;
       } else {
         const reply = d.reply?.text || d.reply || '';
         const msg = d.error || reply || 'unknown error';
-        showToast('Remote Collector', `Failed: ${escHtml(msg)}`, 'node');
+        showToast('Command failed', msg, 'warning');
         const err = new Error(msg);
         err.toastShown = true;
         throw err;
       }
     } catch (e) {
-      if (!e.toastShown) showToast('Remote Collector', `Error: ${escHtml(e.message)}`, 'node');
+      if (!e.toastShown) showToast('Command failed', (e && e.message) || 'Unknown error.', 'warning');
       throw e;
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = origText; }
+      endBusy();
     }
   }
 
   async function sendCollectorCustomCmd(pubkeyPre, btn) {
     const input = document.getElementById(`collector-cmd-${pubkeyPre}`);
     const command = (input?.value || '').trim();
-    if (!command) { showToast('Remote Collector', 'Enter a command first.', 'node'); return; }
+    if (!command) { showToast('Command required', 'Enter a command first.', 'warning'); return; }
     await sendCollectorCommand(pubkeyPre, command, btn);
     if (input) input.value = '';
   }
 
   async function fetchCollectorMessages(pubkeyPre, btn) {
     const rid = _passiveIntelRadioId();
-    if (!rid) { showToast('Remote Collector', 'No MC radio connected.', 'node'); return; }
+    if (!rid) { showToast('Command failed', 'No MC radio connected.', 'warning'); return; }
     const out = document.getElementById(`collector-msgs-${pubkeyPre}`);
     if (out) { out.style.display = 'block'; out.textContent = 'Requesting stored messages…'; }
     if (btn) btn.disabled = true;
@@ -5648,13 +5694,12 @@
     const lat = parseFloat(latEl?.value);
     const lon = parseFloat(lonEl?.value);
     if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-      showToast('Remote Collector', 'Enter valid lat/lon values.', 'node');
+      showToast('Invalid position', 'Enter valid lat/lon values.', 'warning');
       return;
     }
     const latStr = lat.toFixed(6);
     const lonStr = lon.toFixed(6);
-    const origText = btn ? btn.textContent : 'Set pos';
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const endBusy = btnBusy(btn, 'Sending…');
     try {
       await sendCollectorCommand(pubkeyPre, `set lat ${latStr}`, null);
       await sendCollectorCommand(pubkeyPre, `set lon ${lonStr}`, null);
@@ -5662,12 +5707,12 @@
       const collectors = _loadCollectors();
       if (collectors[idx]) { collectors[idx].lat = lat; collectors[idx].lon = lon; }
       _saveCollectors(collectors);
-      showToast('Remote Collector', `Position set: ${latStr}, ${lonStr}`, 'node');
+      showToast('Position set', `${latStr}, ${lonStr}`, 'node');
       renderPassiveCollectors();
     } catch (e) {
-      showToast('Remote Collector', `Error: ${escHtml(e.message)}`, 'node');
+      showToast('Position failed', (e && e.message) || 'Unknown error.', 'warning');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = origText; }
+      endBusy();
     }
   }
 
@@ -5692,7 +5737,7 @@
     const isMapPanel = !!bodyEl?.closest?.('.map-panel-body');
     const clearAction = isMapPanel ? 'unlockTraceroutePanel(this, true)' : 'unlockTraceroute(true)';
     const clearBtn = `<button class="btn" style="margin-top:10px" onclick="${clearAction}" title="Cancel the pending traceroute and release the OM TR lock">Clear TR lock</button>`;
-    showToast('Traceroute busy', escHtml(msg), 'node', 'traceroute-busy');
+    showToast('Traceroute busy', msg, 'node', 'traceroute-busy');
     if (bodyEl) bodyEl.innerHTML = `<div class="modal-error" style="font-weight:600">${escHtml(msg)}</div>${clearBtn}`;
   }
 
@@ -5839,7 +5884,7 @@
     const msg = input?.value.trim();
     if (!msg) return;
     const status = document.getElementById('dm-status');
-    status.innerHTML = '<div class="modal-loading">Sending...</div>';
+    setStatus(status, 'saving', 'Sending…');
     try {
       const r = await fetch(BASE_PATH + `/api/node/${encodeURIComponent(nodeId)}/dm`, {
         method: 'POST',
@@ -5848,13 +5893,13 @@
       });
       const d = await r.json();
       if (r.ok) {
-        status.innerHTML = '<div class="modal-success">Sent.</div>';
+        setStatus(status, 'ok', 'Sent.');
         input.value = '';
       } else {
-        status.innerHTML = `<div class="modal-error">${escHtml(d.error)}</div>`;
+        setStatus(status, 'error', d.error || 'Send failed.');
       }
     } catch(e) {
-      status.innerHTML = `<div class="modal-error">Failed: ${escHtml(e.message)}</div>`;
+      setStatus(status, 'error', (e && e.message) || 'Send failed.');
     }
   }
 
@@ -5990,7 +6035,6 @@
   }
 
   async function restartOverMeshNow(btn) {
-      btnFeedback(btn, '✓ Restarting…', 3000);
       showOverMeshServiceSplash('restart');
       try { await fetch(BASE_PATH + '/api/restart', {method: 'POST'}); } catch(_) {}
       waitForServiceThenReload();
@@ -6389,10 +6433,7 @@
   }
 
   function _sharedTileStatus(text, ok = null) {
-    const el = document.getElementById('shared-tile-server-status');
-    if (!el) return;
-    el.textContent = text || '';
-    el.style.color = ok == null ? 'var(--muted)' : ok ? 'var(--accent)' : 'var(--red)';
+    setStatus(document.getElementById('shared-tile-server-status'), ok == null ? 'muted' : ok ? 'ok' : 'error', text || '');
   }
 
   function _setSharedTileServerConfig(enabled, url) {
@@ -7104,7 +7145,7 @@
       switchTab('map');
       toggleSensePanel(true);
       switchSenseNet('mt');
-      showToast('MT route', escHtml(meta.detail), 'node', `mt-route-${msgId}`);
+      showToast('Route updated', meta.detail, 'node', `mt-route-${msgId}`);
     }
   }
 
@@ -7170,7 +7211,7 @@
     _mtRefreshSenseRouteSelection();
     const targetPos = _nodeLatLon(fromId, radioId || activeRadioId);
     if (targetPos && leafletMap) leafletMap.panTo(targetPos);
-    if (!drewRoute && entry) showToast('MT route', 'No sender/local position is available for this packet path yet.', 'node', `mt-sense-route-${fromId}`);
+    if (!drewRoute && entry) showToast('Route unavailable', 'No sender/local position is available for this packet path yet.', 'node', `mt-sense-route-${fromId}`);
     if (entry) _showMtSenseEntryDetail(entry, entryKey || routeKey);
   }
 
@@ -7369,6 +7410,7 @@
   function setAutoCacheTiles(val) {
     _autoCacheTiles = val;
     localStorage.setItem('om_autocache', val ? '1' : '0');
+    setStatus(document.getElementById('tile-autocache-status'), 'ok', val ? 'Saved. Auto-cache on.' : 'Saved. Auto-cache off.');
   }
 
   function saveThunderforestKey() {
@@ -7377,7 +7419,7 @@
     if (!input) return;
     const key = input.value.trim();
     localStorage.setItem('thunderforestApiKey', key);
-    if (status) { status.textContent = key ? 'Saved. Select a TF layer on the map to apply.' : 'Key cleared.'; status.style.color = 'var(--accent)'; setTimeout(() => { if (status) status.textContent = ''; }, 3000); }
+    setStatus(status, 'ok', key ? 'Saved. Select a TF layer on the map to apply.' : 'Key cleared.');
   }
 
   function saveMapTilerKey() {
@@ -7386,7 +7428,7 @@
     if (!input) return;
     const key = input.value.trim();
     localStorage.setItem('mapTilerApiKey', key);
-    if (status) { status.textContent = key ? 'Saved. Select Satellite Hybrid on the map to apply.' : 'Key cleared.'; status.style.color = 'var(--accent)'; setTimeout(() => { if (status) status.textContent = ''; }, 3000); }
+    setStatus(status, 'ok', key ? 'Saved. Select Satellite Hybrid on the map to apply.' : 'Key cleared.');
   }
 
   function saveCartoKey() {
@@ -7395,7 +7437,7 @@
     if (!input) return;
     const key = input.value.trim();
     localStorage.setItem('cartoApiKey', key);
-    if (status) { status.textContent = key ? 'Saved. Select Voyager, Positron or Dark Matter on the map to apply.' : 'Key cleared.'; status.style.color = 'var(--accent)'; setTimeout(() => { if (status) status.textContent = ''; }, 3000); }
+    setStatus(status, 'ok', key ? 'Saved. Select Voyager, Positron or Dark Matter on the map to apply.' : 'Key cleared.');
   }
 
   function saveStadiaKey() {
@@ -7404,7 +7446,7 @@
     if (!input) return;
     const key = input.value.trim();
     localStorage.setItem('stadiaApiKey', key);
-    if (status) { status.textContent = key ? 'Saved. Select Toner, Stamen Terrain or Stadia Outdoors on the map to apply.' : 'Key cleared.'; status.style.color = 'var(--accent)'; setTimeout(() => { if (status) status.textContent = ''; }, 3000); }
+    setStatus(status, 'ok', key ? 'Saved. Select Toner, Stamen Terrain or Stadia Outdoors on the map to apply.' : 'Key cleared.');
   }
 
   // ---- Offline Tile Cache (IndexedDB, no external deps) ----
@@ -7576,7 +7618,6 @@
 
     bar.style.width = '100%';
     txt.textContent = `Done: ${saved} saved, ${skipped} already cached, ${failed} failed`;
-    btnFeedback(btn, '✓ Saved');
     } catch (err) {
       txt.textContent = `Save failed: ${err.message}`;
       btn.disabled = false;
@@ -7592,7 +7633,6 @@
         saveRegions(loadRegions().map(r => ({ ...r, tiles: 0 })));
         renderRegionList();
         refreshTileCacheInfo();
-        btnFeedback(btn, '✓ Cleared');
       }).catch(() => {
         document.getElementById('tile-cache-count').textContent = 'Clear failed. Try refreshing';
       });
@@ -8015,7 +8055,7 @@
       const title = inside ? `${entity.network} entered geofence` : `${entity.network} left geofence`;
       const body = `<b>${escHtml(entity.name || entity.id || '?')}</b> ${inside ? 'entered' : 'left'} <b>${escHtml(def.name || 'geofence')}</b>`;
       if (gf.notify_app !== false) {
-        showToast(title, body, 'node-return', `geofence-${entityKey}-${def.id}-${inside ? 'in' : 'out'}`, {persistent: true});
+        showToast(title, body, 'node-return', `geofence-${entityKey}-${def.id}-${inside ? 'in' : 'out'}`, {persistent: true, html: true});
         playNotificationSound('geofence');
         _logAlert('geofence', title, `${escHtml(entity.name || entity.id || '?')} ${inside ? 'entered' : 'left'} ${escHtml(def.name || 'geofence')}`);
       }
@@ -8547,7 +8587,6 @@
     _mapLayerDraft.finished = false;
     _renderMapLayerDraft();
     renderOverlayPanel();
-    btnFeedback(btn, '✓ Deleted');
   }
 
   function deleteSelectedMapLayerVertex(btn) {
@@ -8557,7 +8596,6 @@
     _mapLayerDraft.finished = false;
     _renderMapLayerDraft();
     renderOverlayPanel();
-    btnFeedback(btn, '✓ Deleted');
   }
 
   function finishMapLayerDraft() {
@@ -8582,7 +8620,7 @@
     if (!def) return;
     const features = _mapLayerFeatureList(def.data);
     if (features.length < 2) {
-      showAlert('That overlay is already a single feature.');
+      showAlert('That overlay is already a single feature.', { title: 'Notice' });
       return;
     }
     const safeBase = def.name || 'Overlay';
@@ -8643,7 +8681,6 @@
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok || data.error) throw new Error(data.error || r.status);
-      btnFeedback(btn, '✓ Saved');
       cancelMapLayerDraft();
       await loadMapLayers({silent: true});
     } catch (e) {
@@ -8810,7 +8847,7 @@
           : sources.context === 'sense'
             ? 'Select MT or MC in Sense to show a signal heatmap.'
             : 'Enable the MT or MC map pill to show a signal heatmap.';
-        showToast('Signal Heatmap', sourceMsg, 'node');
+        showToast('Heatmap empty', sourceMsg, 'node');
         return;
       }
       _addSignalHeatmapLayer(mtPoints, 'mt');
@@ -9053,7 +9090,6 @@
       const fileEl = document.getElementById('map-layer-file');
       if (fileEl) fileEl.value = '';
       statusEl.textContent = `Saved layer "${data.layer?.name || name}".`;
-      btnFeedback(btn, '✓ Saved');
       await loadMapLayers({silent: true});
     } catch (e) {
       statusEl.textContent = `Save failed: ${e.message || e}`;
@@ -9817,7 +9853,7 @@
             return;   // keep the dialog open so the failure is visible
           }
         }
-        if (status) { status.style.color='var(--green)'; status.textContent='Saved!'; }
+        if (status) { status.style.color='var(--green)'; status.textContent='Saved.'; }
         setTimeout(closeModal, 800);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent=data.error||'Save failed'; }
@@ -9968,7 +10004,7 @@
       const data = await res.json().catch(() => ({}));
       if (data.ok) {
         _editNoteId = null;
-        if (status) { status.style.color='var(--green)'; status.textContent='Saved!'; }
+        if (status) { status.style.color='var(--green)'; status.textContent='Saved.'; }
         setTimeout(closeModal, 800);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent=data.error||'Save failed'; }
@@ -10000,7 +10036,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (data.ok) {
-        if (status) { status.style.color='var(--green)'; status.textContent = 'Sent!'; }
+        if (status) { status.style.color='var(--green)'; status.textContent = 'Sent.'; }
         setTimeout(closeModal, 1000);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent = data.error || 'Send failed'; }
@@ -10191,19 +10227,23 @@
   const _rebcastTimers = {};
   async function rebroadcastWaypoint(wp_id) {
     const btn = document.getElementById(`wp-rebcast-${wp_id}`);
-    if (btn) { btn.textContent = 'Sending…'; btn.disabled = true; }
-    const resetBtn = () => { if (btn) { btn.textContent = 'Re-broadcast'; btn.style.color = ''; btn.disabled = false; } delete _rebcastTimers[wp_id]; };
+    const endBusy = btnBusy(btn, 'Sending…');
     try {
       const res = await fetch(BASE_PATH + `/api/waypoints/${wp_id}/rebroadcast`, {method: 'POST'});
       const data = await res.json().catch(() => ({}));
       if (btn) {
-        btn.textContent = data.ok ? 'Sent ✓' : (data.error || 'Failed');
+        btnBusy(btn, data.ok ? 'Sent.' : (data.error || 'Failed'));
         btn.style.color = data.ok ? 'var(--green)' : 'var(--red)';
-        clearTimeout(_rebcastTimers[wp_id]);
-        _rebcastTimers[wp_id] = setTimeout(resetBtn, 2000);
       }
+      clearTimeout(_rebcastTimers[wp_id]);
+      _rebcastTimers[wp_id] = setTimeout(() => { endBusy(); if (btn) btn.style.color = ''; delete _rebcastTimers[wp_id]; }, 2000);
     } catch(e) {
-      if (btn) { btn.textContent = 'Error'; btn.style.color = 'var(--red)'; clearTimeout(_rebcastTimers[wp_id]); _rebcastTimers[wp_id] = setTimeout(resetBtn, 2000); }
+      if (btn) {
+        btnBusy(btn, 'Failed.');
+        btn.style.color = 'var(--red)';
+      }
+      clearTimeout(_rebcastTimers[wp_id]);
+      _rebcastTimers[wp_id] = setTimeout(() => { endBusy(); if (btn) btn.style.color = ''; delete _rebcastTimers[wp_id]; }, 2000);
     }
   }
 
@@ -10344,7 +10384,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (data.ok) {
-        if (status) { status.style.color='var(--green)'; status.textContent = 'Saved!'; }
+        if (status) { status.style.color='var(--green)'; status.textContent = 'Saved.'; }
         _editWpId = null;
         setTimeout(closeModal, 800);
       } else {
@@ -11228,19 +11268,29 @@
     if (save) saveBotConfig();
   }
 
-  function testMotd() {
+  let _botSaveSeq = 0;
+
+  // Test MOTD is a SEND button (no confirmation): busy while in flight, one
+  // inline result, child markup preserved and restored (S542 OM-X2 item 1/2).
+  function testMotd(btn) {
+    btn = btn || document.getElementById('motd-test-btn');
     const status = document.getElementById('motd-test-status');
-    status.textContent = 'Sending…';
+    if (btn && btn.disabled) return;
+    const endBusy = btnBusy(btn);
+    setStatus(status, 'saving', 'Sending…');
     const rid = _botRadioId();
     fetch(BASE_PATH + '/api/bot/motd/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(rid ? { radio_id: rid } : {})
     })
-      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(d => { status.textContent = d.ok ? 'Sent!' : (d.error || 'Failed'); })
-      .catch(() => { status.textContent = 'Error'; });
-    setTimeout(() => { document.getElementById('motd-test-status').textContent = ''; }, 4000);
+      .then(r => r.ok ? r.json() : r.json().then(d => { throw new Error((d && d.error) || ('HTTP ' + r.status)); }))
+      .then(d => {
+        if (d && d.error) throw new Error(d.error);
+        setStatus(status, 'ok', 'MOTD sent.');
+      })
+      .catch(e => setStatus(status, 'error', (e && e.message) || 'Could not send MOTD.'))
+      .finally(endBusy);
   }
 
   function saveBotConfig() {
@@ -11278,11 +11328,24 @@
       document.querySelectorAll('#motd-channels input[type=checkbox]:checked')
     ).map(el => parseInt(el.value));
 
+    // Fully instant-save: every control ends here, one inline status, one POST.
+    const statusEl = document.getElementById('bot-save-status');
+    const seq = ++_botSaveSeq;
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + '/api/bot/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...botConfig, radio_id: _botRadioId() })
-    }).catch(e => console.error('saveBotConfig failed', e));
+    }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error((d && d.error) || ('HTTP ' + r.status)); }))
+      .then(d => {
+        if (seq !== _botSaveSeq) return;
+        if (d && d.error) throw new Error(d.error);
+        setStatus(statusEl, 'ok', 'Saved.');
+      })
+      .catch(e => {
+        if (seq !== _botSaveSeq) return;
+        setStatus(statusEl, 'error', (e && e.message) || 'Could not save.');
+      });
     renderBotStatus();
   }
 
@@ -11785,7 +11848,6 @@
         clearInterval(_settingsUpdatePoll);
         _settingsUpdatePoll = null;
       }
-      if (fetchRemote && checkBtn) btnFeedback(checkBtn, '✓ Checked', 2000);
     } catch(e) {
       _renderUpdateStatus({error: String(e.message || e)});
       if (checkBtn) { checkBtn.textContent = 'Check'; checkBtn.disabled = false; }
@@ -11932,7 +11994,7 @@
       // never be deleted even if it somehow made it into the list.
       .filter(c => !(c.network === 'mc' && mcFavs[c.id]));
     if (!chosen.length) {
-      showAlert(mode === 'all' ? 'There is nothing to delete.' : 'Nothing is selected.');
+      showAlert(mode === 'all' ? 'There is nothing to delete.' : 'Nothing is selected.', { title: 'Notice' });
       return;
     }
     const n = chosen.length;
@@ -12013,7 +12075,7 @@
       });
       _nodeCleanupBusy = false;
       restoreButtons();
-      showToast('Node cleanup', removed ? `Removed ${removed} node${removed === 1 ? '' : 's'}.` : 'Nothing was removed.', 'node');
+      showToast('Cleanup complete', removed ? `Removed ${removed} node${removed === 1 ? '' : 's'}.` : 'Nothing was removed.', 'node');
       closeNodeCleanupModal();
       loadLive();
       renderLive();
@@ -12035,10 +12097,7 @@
   }
 
   function omManualPosStatus(text, ok = null) {
-    const el = document.getElementById('om-pos-status');
-    if (!el) return;
-    el.textContent = text || '';
-    el.style.color = ok == null ? 'var(--muted)' : ok ? 'var(--accent)' : 'var(--red)';
+    setStatus(document.getElementById('om-pos-status'), ok == null ? 'muted' : ok ? 'ok' : 'error', text || '');
   }
 
   function _applyOmManualInputs() {
@@ -12072,30 +12131,18 @@
 
   function settingsSetSharedTileServer(enabled) {
     _setSharedTileServerConfig(enabled, _sharedTileServerUrl);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({shared_tile_server_enabled: !!enabled})
-    }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || `HTTP ${r.status}`); }))
-      .then(() => {
-        if (enabled) loadMapAppTileLayers({force: true});
-      })
-      .catch(e => _sharedTileStatus(String(e.message || e), false));
+    _postAppSettings({shared_tile_server_enabled: !!enabled},
+      document.getElementById('shared-tile-server-status'), 'Saved.')
+      .then(() => { if (enabled) loadMapAppTileLayers({force: true}); });
   }
 
   function settingsSetSharedTileServerUrl(url) {
     const nextUrl = String(url || '').trim().replace(/\/+$/, '') || _defaultSharedTileServerUrl();
     _setSharedTileServerConfig(_sharedTileServerEnabled, nextUrl);
     _mapAppTileLayersLoaded = false;
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({shared_tile_server_url: nextUrl})
-    }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || `HTTP ${r.status}`); }))
-      .then(() => {
-        if (_sharedTileServerEnabled) loadMapAppTileLayers({force: true});
-      })
-      .catch(e => _sharedTileStatus(String(e.message || e), false));
+    _postAppSettings({shared_tile_server_url: nextUrl},
+      document.getElementById('shared-tile-server-status'), 'Saved.')
+      .then(() => { if (_sharedTileServerEnabled) loadMapAppTileLayers({force: true}); });
   }
 
   function saveOmManualPosition(btn) {
@@ -12120,7 +12167,6 @@
         _setOmManualPos(coords.lat, coords.lon);
         _applyOmManualInputs();
         omManualPosStatus('Saved. OM will use this position when GPS has no live fix.', true);
-        btnFeedback(btn, '✓ Saved');
       })
       .catch(e => omManualPosStatus(String(e.message || e), false));
   }
@@ -12137,7 +12183,6 @@
           _setOmManualPos(null, null);
           _applyOmManualInputs();
           omManualPosStatus('Cleared. OM will fall back to GPS or radio positions.', true);
-          btnFeedback(btn, '✓ Cleared');
         })
         .catch(e => omManualPosStatus(String(e.message || e), false));
     }, { title: 'Clear manual position', verb: 'Clear', danger: true });
@@ -12425,7 +12470,7 @@
     const push_interval = Math.max(10, parseInt(document.getElementById('gps-push-interval-val').value || 30)
                           * parseInt(document.getElementById('gps-push-interval-unit').value || 1));
     const statusEl   = document.getElementById('gps-status');
-    statusEl.textContent = 'Saving…';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + '/api/settings/gps', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -12435,11 +12480,11 @@
                             precision, precision_meters: precMeters, push_interval}),
     }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || `HTTP ${r.status}`); }))
       .then((d) => {
-        statusEl.textContent = d.warning || '✓ Saved';
-        if (!d.warning) setTimeout(() => { statusEl.textContent = ''; }, 2000);
+        if (d.error) { setStatus(statusEl, 'error', d.error); return; }
+        setStatus(statusEl, d.warning ? 'error' : 'ok', d.warning || 'Saved.');
         loadGpsSettings();
       })
-      .catch(e => { statusEl.textContent = `✗ ${escHtml(String(e))}`; loadGpsSettings(); });
+      .catch(e => { setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'); loadGpsSettings(); });
   }
 
   function fillPositionFromGps(btn) {
@@ -12448,7 +12493,7 @@
       .then(r => r.json())
       .then(d => {
         if (!d.fix || d.lat == null || d.lon == null) {
-          if (statusEl) statusEl.textContent = '✗ No GPS fix available';
+          setStatus(statusEl, 'error', 'No GPS fix available.');
           return;
         }
         const cb = document.getElementById('node-cfg-fixed-pos');
@@ -12456,10 +12501,9 @@
         document.getElementById('node-cfg-fixed-lat').value = d.lat.toFixed(6);
         document.getElementById('node-cfg-fixed-lon').value = d.lon.toFixed(6);
         if (d.alt != null) document.getElementById('node-cfg-fixed-alt').value = d.alt;
-        if (statusEl) statusEl.textContent = `✓ Filled from GPS (${d.sats ?? 0} sats). Review and Save`;
-        btnFeedback(btn, '✓ Filled');
+        setStatus(statusEl, 'ok', `Filled from GPS (${d.sats ?? 0} sats). Review and Save.`);
       })
-      .catch(() => { if (statusEl) statusEl.textContent = '✗ Failed to read GPS data'; });
+      .catch(() => setStatus(statusEl, 'error', 'Failed to read GPS data.'));
   }
 
   // S529: "Share with MT/MC now" is a QUESTION first. These two buttons may share the
@@ -12544,9 +12588,9 @@
     const statusEl = document.getElementById('gps-push-status');
     const net = network === 'mc' ? 'mc' : 'mt';
     if (!_gpsSharePosition()) {
-      if (statusEl) statusEl.textContent = _omPosSource === 'manual'
-        ? '✗ No hand-picked position: pick one on the map first.'
-        : '✗ No GPS fix: cannot share a position.';
+      setStatus(statusEl, 'error', _omPosSource === 'manual'
+        ? 'No hand-picked position: pick one on the map first.'
+        : 'No GPS fix: cannot share a position.');
       return;
     }
     _gpsShareNetwork = net;
@@ -12565,7 +12609,7 @@
     const statusEl = document.getElementById('gps-push-status');
     _gpsShareCleanup();
     closeModal();
-    if (statusEl) statusEl.textContent = 'Sending…';
+    setStatus(statusEl, 'saving', 'Sending…');
     fetch(BASE_PATH + '/api/gps/push', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -12574,14 +12618,13 @@
       .then(r => r.json().then(d => ({ok: r.ok, d})))
       .then(({ok, d}) => {
         if (!ok) {
-          if (statusEl) statusEl.textContent = `✗ ${escHtml(d.error || 'Request failed')}`;
+          setStatus(statusEl, 'error', d.error || 'Could not share position.');
           return;
         }
         const what = chosen === 'radio' ? 'radio only' : chosen === 'local' ? 'advert local' : 'advert flood';
-        if (statusEl) statusEl.textContent = `✓ Sent to connected ${_gpsShareNetworkName(network)} radios (${what})`;
-        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
+        setStatus(statusEl, 'ok', `Sent to connected ${_gpsShareNetworkName(network)} radios (${what}).`);
       })
-      .catch(e => { if (statusEl) statusEl.textContent = `✗ ${escHtml(String(e))}`; });
+      .catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not share position.'));
   }
 
   // O3: the user asked for this explicit click only. It changes the saved radio setting;
@@ -12607,14 +12650,13 @@
           }
         });
         _gpsShareRender();
-        if (failed) {
-          const err = document.getElementById('gps-share-policy-status');
-          if (err) err.textContent = 'Could not turn it on for every radio.';
-        }
+        const err = document.getElementById('gps-share-policy-status');
+        if (failed) setStatus(err, 'error', 'Could not turn it on for every radio.');
+        else setStatus(err, 'ok', 'Turned on.');
       })
       .catch(e => {
-        const err = document.getElementById('gps-share-policy-status');
-        if (err) err.textContent = `Could not turn it on: ${escHtml(String(e && e.message || e))}`;
+        setStatus(document.getElementById('gps-share-policy-status'), 'error',
+          `Could not turn it on: ${(e && e.message) || e}`);
       });
   }
 
@@ -12715,8 +12757,8 @@
     const label = name || lastStatus[id]?.name || id;
     showConfirm(
       enable
-        ? `Turn ${escHtml(label)} on? The radio starts scanning and connecting again.`
-        : `Turn ${escHtml(label)} off? It disconnects and stops scanning until you enable it again.`,
+        ? `Turn ${label} on? The radio starts scanning and connecting again.`
+        : `Turn ${label} off? It disconnects and stops scanning until you enable it again.`,
       () => {
         fetch(BASE_PATH + `/api/settings/nodes/${id}/set_enabled`, {
           method: 'POST',
@@ -12736,7 +12778,7 @@
   }
 
   function settingsRemoveNode(id, name) {
-    showConfirm(`Remove radio "${escHtml(name)}"?`, () => {
+    showConfirm(`Remove radio "${name}"?`, () => {
       fetch(BASE_PATH + `/api/settings/nodes/${id}/remove`, {method: 'POST'})
         .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(data => {
           if (data.error) { showAlert(data.error); return; }
@@ -12746,7 +12788,7 @@
   }
 
   function settingsDeleteNode(id, name) {
-    showConfirm(`DELETE "${escHtml(name)}" and wipe all message history? This cannot be undone.`, () => {
+    showConfirm(`DELETE "${name}" and wipe all message history? This cannot be undone.`, () => {
       fetch(BASE_PATH + `/api/settings/nodes/${id}/delete`, {method: 'POST'})
         .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(data => {
           if (data.error) { showAlert(data.error); return; }
@@ -12761,12 +12803,12 @@
     const channels = [...new Set((nodeList || []).map(n => n.channel).filter(c => c != null))].sort();
     let opts = `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="mtclrch" value="all" checked> All messages</label>`;
     for (const ch of channels) {
-      opts += `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="mtclrch" value="${ch}"> Channel ${ch}</label>`;
+      opts += `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="mtclrch" value="${escHtml(ch)}"> Channel ${escHtml(ch)}</label>`;
     }
     // Always show at least channels 0–7 as options
     if (!channels.length) {
       for (let i = 0; i <= 7; i++) {
-        opts += `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="mtclrch" value="${i}"> Channel ${i}</label>`;
+        opts += `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="mtclrch" value="${escHtml(i)}"> Channel ${escHtml(i)}</label>`;
       }
     }
     showConfirm(`<b>Clear history for ${escHtml(name)}</b><br><br>${opts}`, () => {
@@ -12779,7 +12821,7 @@
         .then(r => r.json())
         .then(d => { if (d.error) showAlert(d.error); })
         .catch(e => console.error('clearMtHistory failed:', e));
-    }, { title: 'Clear MT radio history', verb: 'Clear', danger: true });
+    }, { title: 'Clear MT radio history', verb: 'Clear', danger: true, html: true });
   }
 
   // ============================================================
@@ -14876,7 +14918,7 @@
       } catch (e) {
         showAlert(`Clearing the path failed: ${e.message || e}`);
       }
-    }, { title: 'Clear DM path', verb: 'Clear path', danger: true });
+    }, { title: 'Clear DM path', verb: 'Clear path', danger: true, html: true });
   }
 
   // True when the DM path row on screen belongs to this contact on this radio.
@@ -18955,11 +18997,11 @@
           } else if (d) {
             tocLoad();
           }
-          if (d) showToast('TOC Log', `Imported shared ${payload.category || 'Log'} entry from MC.`, 'node', `omlog-${key}`);
+          if (d) showToast('Log entry imported', `Imported shared ${payload.category || 'Log'} entry from MC.`, 'node', `omlog-${key}`);
         })
         .catch(e => {
           console.warn('OM Log share import failed:', e);
-          showToast('TOC Log', `Shared Log import failed: ${e.message}`, 'node');
+          showToast('Import failed', `Shared Log import failed: ${e.message}`, 'warning');
         })
         .finally(() => _omLogShareImporting.delete(key));
     });
@@ -20097,7 +20139,7 @@
       if (out) out.innerHTML = '<span style="color:var(--red)">Enter channel name and base64 key</span>';
       return;
     }
-    showConfirm(`Set channel ${escHtml(idx)} to "${escHtml(name)}" on this RPTR?`, async () => {
+    showConfirm(`Set channel ${idx} to "${name}" on this RPTR?`, async () => {
       try {
         const data = await mcRemoteRunCommand(`set channel ${idx} ${name} ${key}`, 'mc-remote-quick-result');
         if (data?.reply?.text?.toLowerCase().includes('ok')) {
@@ -20527,10 +20569,10 @@
       save: { title: 'Save region settings to RPTR', verb: 'Save', danger: false },
     }[kind] || { title: 'Apply region changes', verb: 'Apply', danger: false };
     const message = kind === 'custom-remove'
-      ? `Remove region ${escHtml(custom)} from this RPTR?`
+      ? `Remove region ${custom} from this RPTR?`
       : kind === 'save'
         ? 'Save the region settings to the RPTR flash?'
-        : `${escHtml(label)}: send ${commands.length} command${commands.length === 1 ? '' : 's'} to this RPTR?`;
+        : `${label}: send ${commands.length} command${commands.length === 1 ? '' : 's'} to this RPTR?`;
     showConfirm(message, async () => {
       try { await _mcRemoteRunRegionCommands(commands, label); } catch (e) { fail(e); }
     }, meta);
@@ -21900,7 +21942,7 @@
       const panel = document.getElementById('mc-statusreq-panel');
       const title = document.getElementById('mc-statusreq-title');
       const body  = document.getElementById('mc-statusreq-body');
-      if (!panel) { showAlert(JSON.stringify(contacts)); return; }
+      if (!panel) { showAlert(JSON.stringify(contacts), { title: 'Notice' }); return; }
       panel.dataset.detailKind = 'mc-neighbors';
 
       const filters = [
@@ -22203,8 +22245,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const label = name || mcLastStatus[id]?.name || mcLastStatus[id]?.node_name || id;
     showConfirm(
       enable
-        ? `Turn ${escHtml(label)} on? The radio starts scanning and connecting again.`
-        : `Turn ${escHtml(label)} off? It disconnects and stops scanning until you enable it again.`,
+        ? `Turn ${label} on? The radio starts scanning and connecting again.`
+        : `Turn ${label} off? It disconnects and stops scanning until you enable it again.`,
       () => {
         fetch(BASE_PATH + `/api/settings/mc_nodes/${encodeURIComponent(id)}/set_enabled`, {
           method: 'POST',
@@ -22220,7 +22262,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   }
 
   function settingsMcRemoveNode(id, name) {
-    showConfirm(`Remove MC radio "${escHtml(name)}"?`, () => {
+    showConfirm(`Remove MC radio "${name}"?`, () => {
       fetch(BASE_PATH + `/api/settings/mc_nodes/${encodeURIComponent(id)}/remove`, {method: 'POST'})
         .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(data => {
           if (data.error) { showAlert(data.error); return; }
@@ -22240,7 +22282,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           ...channels.map(c => ({label: `${escHtml(c.name)} (ch ${c.idx})`, value: c.idx}))
         ];
         const sel = opts.map((o, i) =>
-          `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="clrch" value="${o.value}"${i===0?' checked':''}> ${o.label}</label>`
+          `<label style="display:block;margin:4px 0;cursor:pointer"><input type="radio" name="clrch" value="${escHtml(o.value)}"${i===0?' checked':''}> ${o.label}</label>`
         ).join('');
         showConfirm(
           `<b>Clear history for ${escHtml(name)}</b><br><br>${sel}`,
@@ -22255,12 +22297,12 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
               .then(d => { if (d.error) showAlert(d.error); })
               .catch(e => console.error('clearMcHistory failed:', e));
           },
-          { title: 'Clear MC radio history', verb: 'Clear', danger: true }
+          { title: 'Clear MC radio history', verb: 'Clear', danger: true, html: true }
         );
       })
       .catch(() => {
         // Fallback: just clear all
-        showConfirm(`Clear all message history for "${escHtml(name)}"?`, () => {
+        showConfirm(`Clear all message history for "${name}"?`, () => {
           fetch(BASE_PATH + `/api/mc/${encodeURIComponent(id)}/messages`, {method: 'DELETE'})
             .catch(e => console.error('clearMcHistory failed:', e));
         }, { title: 'Clear MC radio history', verb: 'Clear', danger: true });
@@ -22272,11 +22314,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       fetch(BASE_PATH + `/api/mc/${encodeURIComponent(id)}/contacts/all`, {method: 'DELETE'})
         .then(r => r.json())
         .then(d => {
-          if (d.error) { showAlert(d.error); return; }
-          showAlert(`Contacts cleared: ${d.removed || 0} removed${d.errors ? ', ' + d.errors + ' errors' : ''}.`);
+          if (d.error) { showAlert(d.error, { title: 'Could not save' }); return; }
+          showToast('Contacts cleared', `Removed ${d.removed || 0} contact${(d.removed || 0) === 1 ? '' : 's'}${d.errors ? ' · ' + d.errors + ' errors' : ''}.`, 'message', 'mc-contacts-cleared');
         })
         .catch(e => console.error('clearMcContacts failed:', e));
-    }, { title: 'Clear MC contacts', verb: 'Clear', danger: true });
+    }, { title: 'Clear MC contacts', verb: 'Clear', danger: true, html: true });
   }
 
   // ---- MC Node Settings ----
@@ -22443,7 +22485,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (!radioId) return;
     const wasDefault = _mcScope.default_scope === name;
     showConfirm(
-      `Remove known region "${escHtml(name)}" from this radio?` + (wasDefault ? ' It is the default scope, so that is cleared too.' : ''),
+      `Remove known region "${name}" from this radio?` + (wasDefault ? ' It is the default scope, so that is cleared too.' : ''),
       () => {
         const regions = _mcScope.regions.filter(r => r !== name);
         // if the removed region was the default, clear it too
@@ -22784,32 +22826,27 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const cr   = parseInt(document.getElementById('mc-radio-cr').value);
     const statusEl = document.getElementById('mc-radio-status');
     if (!freq || isNaN(freq) || isNaN(bw) || isNaN(sf) || isNaN(cr)) {
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Invalid values.</span>'; return;
+      setStatus(statusEl, 'error', 'Invalid values.'); return;
     }
     const s = mcLastStatus[radioId] || {};
     const name = s.name || s.node_name || radioId;
     const changed = Number(s.freq) !== freq || Number(s.bw) !== bw || Number(s.sf) !== sf || Number(s.cr) !== cr;
     const apply = () => {
-      if (statusEl) statusEl.textContent = 'Saving…';
+      setStatus(statusEl, 'saving', 'Saving…');
       fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/radio`, {
         method: 'POST', headers: {'Content-Type':'application/json'},
         body: JSON.stringify({freq, bw, sf, cr}),
       }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
         .then(d => {
-          if (d.ok) {
-            if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
-            Object.assign(mcLastStatus[radioId], {freq, bw, sf, cr});
-            if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Saved. Reboot may be needed.</span>';
-            btnFeedback(btn, '✓ Saved');
-          } else {
-            if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
-          }
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
-        }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+          if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+          if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
+          Object.assign(mcLastStatus[radioId], {freq, bw, sf, cr});
+          setStatus(statusEl, 'ok', 'Saved. Reboot may be needed.');
+        }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'));
     };
     if (!changed) { apply(); return; }
     showConfirm(
-      `Change radio frequency, bandwidth, spreading factor or coding rate on "${escHtml(name)}"? It can disconnect the radio and stop transmitting.`,
+      `Change radio frequency, bandwidth, spreading factor or coding rate on "${name}"? It can disconnect the radio and stop transmitting.`,
       apply,
       { title: 'Change MC radio parameters', verb: 'Apply', danger: true }
     );
@@ -22821,32 +22858,27 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const val = parseInt(document.getElementById('mc-tx-power').value);
     const statusEl = document.getElementById('mc-radio-status');
     if (isNaN(val) || val < 1) {
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Invalid TX power.</span>'; return;
+      setStatus(statusEl, 'error', 'Invalid TX power.'); return;
     }
     const s = mcLastStatus[radioId] || {};
     const name = s.name || s.node_name || radioId;
     const changed = Number(s.tx_power) !== val;
     const apply = () => {
-      if (statusEl) statusEl.textContent = 'Saving…';
+      setStatus(statusEl, 'saving', 'Saving…');
       fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/tx_power`, {
         method: 'POST', headers: {'Content-Type':'application/json'},
         body: JSON.stringify({tx_power: val}),
       }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
         .then(d => {
-          if (d.ok) {
-            if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
-            mcLastStatus[radioId].tx_power = val;
-            if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Saved.</span>';
-            btnFeedback(btn, '✓ Saved');
-          } else {
-            if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
-          }
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
-        }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+          if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+          if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
+          mcLastStatus[radioId].tx_power = val;
+          setStatus(statusEl, 'ok', 'Saved.');
+        }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'));
     };
     if (!changed) { apply(); return; }
     showConfirm(
-      `Change TX power on "${escHtml(name)}" to ${val} dBm? It can disconnect the radio or stop transmitting.`,
+      `Change TX power on "${name}" to ${val} dBm? It can disconnect the radio or stop transmitting.`,
       apply,
       { title: 'Change MC TX power', verb: 'Apply', danger: true }
     );
@@ -22859,10 +22891,10 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (!radioId || !sel) return;
     const requested = parseInt(sel.value);
     if (!Number.isFinite(requested) || requested < 0 || requested > 2) {
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Invalid path mode.</span>';
+      setStatus(statusEl, 'error', 'Invalid path mode.');
       return;
     }
-    if (statusEl) statusEl.textContent = 'Saving...';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/settings/mc_nodes/${encodeURIComponent(radioId)}/path_hash_mode`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -22876,14 +22908,13 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         sel.value = String(applied);
         loadMcSettingsNodes();
         const label = _mcPathHashModeLabel(applied);
-        const suffix = d.fallback
-          ? ` ${d.warning || `Selected mode unavailable; using ${label}.`}`
-          : ` Saved ${label}.`;
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--accent)">${escHtml(suffix)}</span>`;
-        btnFeedback(btn, '✓ Saved');
-        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 5000);
+        if (d.fallback) {
+          setStatus(statusEl, 'error', d.warning || `Selected mode unavailable; using ${label}.`);
+        } else {
+          setStatus(statusEl, 'ok', `Saved ${label}.`);
+        }
       }).catch(e => {
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`;
+        setStatus(statusEl, 'error', (e && e.message) || 'Could not save.');
       });
   }
 
@@ -22891,7 +22922,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-force-flood-status');
     if (!radioId) return;
-    if (statusEl) statusEl.textContent = 'Saving...';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/settings/mc_nodes/${encodeURIComponent(radioId)}/force_flood`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -22902,14 +22933,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
         mcLastStatus[radioId].force_flood = !!d.force_flood;
         loadMcSettingsNodes();
-        if (statusEl) {
-          statusEl.innerHTML = `<span style="color:var(--accent)">${d.force_flood ? 'Flood routing forced for MC DMs and pings.' : 'Stored/learned MC routes allowed again.'}</span>`;
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 5000);
-        }
+        setStatus(statusEl, 'ok', d.force_flood ? 'Flood routing forced for MC DMs and pings.' : 'Stored/learned MC routes allowed again.');
       }).catch(e => {
         const cb = document.getElementById('mc-force-flood');
         if (cb) cb.checked = !enabled;
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`;
+        setStatus(statusEl, 'error', (e && e.message) || 'Could not save.');
       });
   }
 
@@ -22917,7 +22945,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-auto-add-status');
     if (!radioId) return;
-    if (statusEl) statusEl.textContent = 'Saving...';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/settings/mc_nodes/${encodeURIComponent(radioId)}/auto_add_contacts`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -22932,16 +22960,13 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         loadMcSettingsNodes();
         const cb = document.getElementById('mc-auto-add-contacts');
         if (cb) cb.checked = !!d.auto_add_contacts;
-        if (statusEl) {
-          statusEl.innerHTML = d.auto_add_contacts
-            ? '<span style="color:var(--accent)">Auto-add is on. The radio stores every contact it hears.</span>'
-            : '<span style="color:var(--accent)">Manual approval is on. This radio will only store contacts you approve ("Add to radio") in the Contacts list.</span>';
-          setTimeout(() => { if (statusEl) statusEl.innerHTML = _mcAutoAddStatusHtml(radioId); }, 5000);
-        }
+        setStatus(statusEl, 'ok', d.auto_add_contacts
+          ? 'Saved. Auto-add is on; the radio stores every contact it hears.'
+          : 'Saved. Manual approval is on; the radio stores only contacts you approve.');
       }).catch(e => {
         const cb = document.getElementById('mc-auto-add-contacts');
         if (cb) cb.checked = !enabled;
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`;
+        setStatus(statusEl, 'error', (e && e.message) || 'Could not save.');
       });
   }
 
@@ -22978,7 +23003,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-passive-collection-status');
     if (!radioId) return;
-    if (statusEl) statusEl.textContent = 'Saving...';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/settings/mc_nodes/${encodeURIComponent(radioId)}/passive_collection`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -22991,35 +23016,28 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         loadMcSettingsNodes();
         const cb = document.getElementById('mc-passive-collection');
         if (cb) cb.checked = !!d.passive_collection;
-        if (statusEl) {
-          statusEl.innerHTML = `<span style="color:var(--accent)">${d.passive_collection ? 'Passive collection enabled.' : 'Passive collection disabled.'}</span>`;
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 5000);
-        }
+        setStatus(statusEl, 'ok', d.passive_collection ? 'Saved. Passive collection enabled.' : 'Saved. Passive collection disabled.');
       }).catch(e => {
         const cb = document.getElementById('mc-passive-collection');
         if (cb) cb.checked = !enabled;
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`;
+        setStatus(statusEl, 'error', (e && e.message) || 'Could not save.');
       });
   }
 
   function mcResetAllPaths(btn) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-reset-all-paths-status');
-    if (!radioId) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">No MC radio selected.</span>'; return; }
+    if (!radioId) { setStatus(statusEl, 'error', 'No MC radio selected.'); return; }
     showConfirm('Reset ALL stored contact routes on this MC radio? This includes manually-set paths.', () => {
-    if (statusEl) statusEl.textContent = 'Resetting…';
-    btnFeedback(btn, '…');
+    setStatus(statusEl, 'saving', 'Resetting…');
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/reset_all_paths`, {method: 'POST'})
       .then(r => r.json().then(d => ({ok: r.ok, d})))
       .then(({ok, d}) => {
         if (!ok || d.error) throw new Error(d.error || 'Request failed.');
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--accent)">Cleared ${d.cleared} contact routes.</span>`;
-        btnFeedback(btn, '✓ Done');
-        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 8000);
+        setStatus(statusEl, 'ok', `Cleared ${d.cleared} contact routes.`);
         if (currentTab === 'nodes') renderLive();
       }).catch(e => {
-        if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`;
-        btnFeedback(btn, '✗ Failed');
+        setStatus(statusEl, 'error', (e && e.message) || 'Could not reset paths.');
       });
     }, { title: 'Reset all MC paths', verb: 'Reset all', danger: true });
   }
@@ -23029,23 +23047,18 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (!radioId) return;
     const name = (document.getElementById('mc-device-name-input').value || '').trim();
     const statusEl = document.getElementById('mc-actions-status');
-    if (!name) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Name required.</span>'; return; }
-    if (statusEl) statusEl.textContent = 'Saving…';
+    if (!name) { setStatus(statusEl, 'error', 'Name required.'); return; }
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/device_name`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({name}),
     }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
       .then(d => {
-        if (d.ok) {
-          if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
-          mcLastStatus[radioId].node_name = name;
-          if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Renamed.</span>';
-          btnFeedback(btn, '✓ Saved');
-        } else {
-          if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
-        }
-        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
-      }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+        if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+        if (!mcLastStatus[radioId]) mcLastStatus[radioId] = {};
+        mcLastStatus[radioId].node_name = name;
+        setStatus(statusEl, 'ok', 'Renamed.');
+      }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not rename.'));
   }
 
   function saveMcCoords(btn) {
@@ -23055,7 +23068,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     let lon = parseFloat(document.getElementById('mc-coords-lon').value);
     const statusEl = document.getElementById('mc-actions-status');
     if (isNaN(lat) || isNaN(lon)) {
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Valid lat/lon required.</span>'; return;
+      setStatus(statusEl, 'error', 'Valid lat/lon required.'); return;
     }
     // Apply privacy blur before sending
     const precMeters = parseInt(document.getElementById('mc-coords-precision')?.value || 0);
@@ -23064,18 +23077,15 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       lat = Math.round(lat / step) * step;
       lon = Math.round(lon / step) * step;
     }
-    if (statusEl) statusEl.textContent = 'Setting…';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/coords`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({lat, lon}),
     }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
       .then(d => {
-        if (statusEl) statusEl.innerHTML = d.ok
-          ? '<span style="color:var(--accent)">Coords set.</span>'
-          : `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
-        if (d.ok) btnFeedback(btn, '✓ Saved');
-        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
-      }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+        if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+        setStatus(statusEl, 'ok', 'Coordinates set.');
+      }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not set coordinates.'));
   }
 
   function toggleMcAdvertLoc(btn) {
@@ -23084,40 +23094,33 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const current = parseInt(btn.dataset.policy ?? '0');
     const newPolicy = current === 1 ? 0 : 1;
     const statusEl = document.getElementById('mc-actions-status');
-    if (statusEl) statusEl.textContent = 'Saving…';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/loc_policy`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({policy: newPolicy}),
     }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
       .then(d => {
-        if (d.ok) {
-          btn.dataset.policy = String(newPolicy);
-          btn.textContent = newPolicy === 1 ? 'Enabled' : 'Disabled';
-          btn.style.color = newPolicy === 1 ? 'var(--accent)' : '';
-          if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Position sharing updated.</span>';
-        } else {
-          if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
-        }
-        setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
-      }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+        if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+        btn.dataset.policy = String(newPolicy);
+        btn.textContent = newPolicy === 1 ? 'Enabled' : 'Disabled';
+        btn.style.color = newPolicy === 1 ? 'var(--accent)' : '';
+        setStatus(statusEl, 'ok', 'Position sharing updated.');
+      }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'));
   }
 
   function rebootMcNode(btn) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     if (!radioId) return;
     const name = mcLastStatus[radioId]?.name || radioId;
-    showConfirm(`Reboot MC device "${escHtml(name)}"?`, () => {
+    showConfirm(`Reboot MC device "${name}"?`, () => {
       const statusEl = document.getElementById('mc-device-actions-status') || document.getElementById('mc-actions-status');
-      if (statusEl) statusEl.textContent = 'Rebooting…';
+      setStatus(statusEl, 'saving', 'Rebooting…');
       fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/reboot`, {method: 'POST'})
         .then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
         .then(d => {
-          if (statusEl) statusEl.innerHTML = d.ok
-            ? '<span style="color:var(--accent)">Reboot sent.</span>'
-            : `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
-          if (d.ok) btnFeedback(btn, '✓ Rebooting…', 3000);
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
-        }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+          if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+          setStatus(statusEl, 'ok', 'Reboot sent.');
+        }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not reboot.'));
     }, { title: 'Reboot MC device', verb: 'Reboot', danger: true });
   }
 
@@ -23157,23 +23160,22 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const keyType  = document.getElementById('mc-ch-key-type').value;
     const keyHex   = (document.getElementById('mc-ch-key-hex').value || '').trim().toLowerCase();
     const statusEl = document.getElementById('mc-channels-status');
-    if (!name) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Channel name required.</span>'; return; }
+    if (!name) { setStatus(statusEl, 'error', 'Channel name required.'); return; }
     if (keyType === 'custom' && (keyHex.length !== 32 || !/^[0-9a-f]+$/.test(keyHex))) {
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Key must be exactly 32 hex characters.</span>'; return;
+      setStatus(statusEl, 'error', 'Key must be exactly 32 hex characters.'); return;
     }
-    if (statusEl) statusEl.textContent = 'Saving…';
+    setStatus(statusEl, 'saving', 'Saving…');
     const body = {name, key_type: keyType};
     if (keyType === 'custom') body.key = keyHex;
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/channels/${idx}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
     }).then(r => r.json().then(d => ({ok: r.ok, d}))).then(({ok, d}) => {
-      if (!ok || d.error) { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Save failed.')}</span>`; return; }
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Saved.</span>';
-      btnFeedback(btn, '✓ Saved');
+      if (!ok || d.error) { setStatus(statusEl, 'error', d.error || 'Save failed.'); return; }
+      setStatus(statusEl, 'ok', 'Saved.');
       loadMcChannelsList(radioId);
       closeMcChEdit();
-    }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+    }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'));
   }
 
   function removeMcChannel(btn) {
@@ -23183,24 +23185,18 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const name = (document.getElementById('mc-ch-name').value || '').trim() || `CH${idx}`;
     showConfirm(`Remove channel "${name}"? This clears the slot on the device and removes its chat history.`, () => {
       const statusEl = document.getElementById('mc-channels-remove-status');
-      if (statusEl) { statusEl.textContent = `Removing channel ${idx}…`; statusEl.style.color = 'var(--muted)'; }
+      setStatus(statusEl, 'saving', `Removing channel ${idx}…`);
       fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/channels/${idx}`, {method: 'DELETE'})
         .then(r => r.json())
         .then(d => {
-          if (statusEl) {
-            statusEl.textContent = d.error ? `✗ ${escHtml(d.error)}` : `✓ Channel ${idx} removed.`;
-            statusEl.style.color = d.error ? 'var(--red)' : 'var(--accent)';
-            setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
-          }
-          if (!d.error) {
-            mcMessages = mcMessages.filter(m => !(m.radio_id === radioId && parseInt(m.channel ?? 0) === idx && m.subtype !== 'dm'));
-            _saveMcMessages();
-            if (activeMcRadioId === radioId) renderMcMessages();
-            btnFeedback(btn, '✓ Removed');
-            closeMcChEdit();
-            loadMcChannelsList(radioId);
-          }
-        }).catch(e => { if (statusEl) { statusEl.textContent = `✗ ${escHtml(String(e))}`; statusEl.style.color = 'var(--red)'; } });
+          if (d.error) { setStatus(statusEl, 'error', d.error); return; }
+          setStatus(statusEl, 'ok', `Channel ${idx} removed.`);
+          mcMessages = mcMessages.filter(m => !(m.radio_id === radioId && parseInt(m.channel ?? 0) === idx && m.subtype !== 'dm'));
+          _saveMcMessages();
+          if (activeMcRadioId === radioId) renderMcMessages();
+          closeMcChEdit();
+          loadMcChannelsList(radioId);
+        }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not remove channel.'));
     }, { title: 'Remove MC channel', verb: 'Remove', danger: true });
   }
 
@@ -23224,17 +23220,15 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       _clearUnreadCount(mcUnreadCounts, `chan:${idx}`);
       if (activeMcRadioId === radioId) renderMcMessages();
       updateUnreadDots();
-      if (statusEl) statusEl.innerHTML = `<span style="color:var(--accent)">Deleted ${removed} saved message${removed === 1 ? '' : 's'}.</span>`;
+      setStatus(statusEl, 'ok', `Deleted ${removed} saved message${removed === 1 ? '' : 's'}.`);
       fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/messages/channel/${idx}`, { method: 'DELETE' })
         .then(r => r.ok ? r.json() : null)
         .then(d => {
-          if (d?.removed_db != null && statusEl) {
-            statusEl.innerHTML = `<span style="color:var(--accent)">Deleted ${removed} browser message${removed === 1 ? '' : 's'} and ${d.removed_db} local archive message${d.removed_db === 1 ? '' : 's'}.</span>`;
+          if (d?.removed_db != null) {
+            setStatus(statusEl, 'ok', `Deleted ${removed} browser message${removed === 1 ? '' : 's'} and ${d.removed_db} local archive message${d.removed_db === 1 ? '' : 's'}.`);
           }
         })
         .catch(e => console.warn('MC archive clear failed:', e));
-      btnFeedback(btn, '✓ Cleared');
-      setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
     }, { title: 'Delete MC channel history', verb: 'Delete', danger: true });
   }
 
@@ -23242,16 +23236,16 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-device-actions-status') || document.getElementById('mc-actions-status');
     const btn = document.getElementById('mc-debug-btn');
-    if (!radioId) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">No MC radio selected.</span>'; return; }
+    if (!radioId) { setStatus(statusEl, 'error', 'No MC radio selected.'); return; }
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/debug_events`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({duration: 60}),
     }).then(r => r.json()).then(d => {
-      if (!d.ok) { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error||'Failed')}</span>`; return; }
+      if (!d.ok) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
       // Say it in the panel: the user cannot see the server log from here, and
       // the old "silent {ok:true}" left them guessing (EST-83 H4). The ticker
       // below clears it again after 60s.
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Logging serial events for 60 s… (see the server log)</span>';
+      setStatus(statusEl, 'ok', 'Logging serial events for 60 s… (see the server log)');
       if (btn) btn.disabled = true;
       let remaining = 60;
       const t = setInterval(() => {
@@ -23263,32 +23257,30 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           if (statusEl) statusEl.textContent = '';
         }
       }, 1000);
-    }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+    }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Failed'));
   }
 
   function importMcContact(btn) {
     const radioId = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-import-status');
-    if (!radioId) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">No MC radio selected.</span>'; return; }
+    if (!radioId) { setStatus(statusEl, 'error', 'No MC radio selected.'); return; }
     const link = (document.getElementById('mc-import-link').value || '').trim();
-    if (!link) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Paste a meshcore:// share link first.</span>'; return; }
-    if (statusEl) statusEl.textContent = 'Importing…';
+    if (!link) { setStatus(statusEl, 'error', 'Paste a meshcore:// share link first.'); return; }
+    setStatus(statusEl, 'saving', 'Importing…');
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/import_contact`, {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({link}),
     }).then(r => r.ok ? r.json() : r.json().then(d => { throw new Error(d.error || 'HTTP ' + r.status); }))
       .then(d => {
         if (d.ok) {
-          if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Contact imported.</span>';
-          btnFeedback(btn, '✓ Imported');
+          setStatus(statusEl, 'ok', 'Contact imported.');
           document.getElementById('mc-import-link').value = '';
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 15000);
           // Refresh contacts so the new entry appears in Nodes with full_key populated
           setTimeout(() => _refreshMcContactsForNotification(radioId), 1500);
         } else {
-          if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`;
+          setStatus(statusEl, 'error', d.error || 'Failed');
         }
-      }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+      }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not import contact.'));
   }
 
   function parseMcChannelLink() {
@@ -23301,46 +23293,45 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       const url    = new URL(link.replace(/^meshcore:\/\//, 'https://meshcore/'));
       const name   = url.searchParams.get('name')   || '';
       const secret = url.searchParams.get('secret') || '';
-      if (!name) { preview.style.display = 'none'; if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">No channel name found in link.</span>'; return; }
+      if (!name) { preview.style.display = 'none'; setStatus(statusEl, 'error', 'No channel name found in link.'); return; }
       document.getElementById('mc-import-ch-name-preview').textContent   = name;
       document.getElementById('mc-import-ch-secret-preview').textContent = secret ? secret.slice(0, 8) + '…' : '(auto-derive from name)';
       preview.style.display = '';
     } catch(e) {
       preview.style.display = 'none';
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Invalid link format.</span>';
+      setStatus(statusEl, 'error', 'Invalid link format.');
     }
   }
 
   function importMcChannel() {
     const radioId  = mcSettingsRadioId || activeMcRadioId;
     const statusEl = document.getElementById('mc-import-channel-status');
-    if (!radioId) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">No MC radio selected.</span>'; return; }
+    if (!radioId) { setStatus(statusEl, 'error', 'No MC radio selected.'); return; }
     const link = (document.getElementById('mc-import-channel-link').value || '').trim();
     const slot = parseInt(document.getElementById('mc-import-ch-slot').value);
     // MC channel slots are a single byte; the device's real max_channels is
     // enforced by the backend (ERA-3 has 40, not 16). GH #20.
-    if (isNaN(slot) || slot < 0 || slot > 255) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Slot must be 0–255.</span>'; return; }
+    if (isNaN(slot) || slot < 0 || slot > 255) { setStatus(statusEl, 'error', 'Slot must be 0–255.'); return; }
     let name, secret;
     try {
       const url = new URL(link.replace(/^meshcore:\/\//, 'https://meshcore/'));
       name   = url.searchParams.get('name')   || '';
       secret = url.searchParams.get('secret') || '';
-    } catch(e) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Invalid link.</span>'; return; }
-    if (!name) { if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">No channel name in link.</span>'; return; }
-    if (statusEl) statusEl.textContent = 'Importing…';
+    } catch(e) { setStatus(statusEl, 'error', 'Invalid link.'); return; }
+    if (!name) { setStatus(statusEl, 'error', 'No channel name in link.'); return; }
+    setStatus(statusEl, 'saving', 'Importing…');
     const body = {name, key_type: secret ? 'custom' : 'auto'};
     if (secret) body.key = secret;
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/channels/${slot}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
     }).then(r => r.json().then(d => ({ok: r.ok, d}))).then(({ok, d}) => {
-      if (!ok || d.error) { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Failed')}</span>`; return; }
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent)">Channel imported.</span>';
+      if (!ok || d.error) { setStatus(statusEl, 'error', d.error || 'Failed'); return; }
+      setStatus(statusEl, 'ok', 'Channel imported.');
       document.getElementById('mc-import-channel-link').value = '';
       document.getElementById('mc-import-channel-preview').style.display = 'none';
       loadMcChannelsList(radioId);
-      setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
-    }).catch(e => { if (statusEl) statusEl.innerHTML = `<span style="color:var(--red)">${escHtml(e.message)}</span>`; });
+    }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not import channel.'));
   }
 
   // ---- Map container height (Leaflet needs explicit pixel height) ----
@@ -24039,10 +24030,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   function settingsSetSenseCooldown(val) {
     val = parseInt(val);
     document.getElementById('settings-sense-cooldown-display').textContent = senseCooldownSettingLabel(val);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({sense_cooldown: val})
-    }).catch(e => console.error('settingsSetSenseCooldown failed:', e));
+    _postAppSettings({sense_cooldown: val}, document.getElementById('app-general-status'));
   }
 
   // ── Accent colour ──────────────────────────────────────────────────────────
@@ -24111,17 +24099,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   function settingsSetAccentColor(hex) {
     applyAccentColor(hex);
     _syncAccentSwatch();
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({accent_color: hex})
-    }).catch(e => console.error('settingsSetAccentColor failed:', e));
+    _postAppSettings({accent_color: hex}, document.getElementById('app-general-status'));
   }
 
   function settingsResetAccentColor(btn) {
-    const def = '#4ade80';
-    settingsSetAccentColor(def);
-    btnFeedback(btn, '✓ Reset');
+    settingsSetAccentColor('#4ade80');
   }
 
   function _syncAccentSwatch() {
@@ -24134,11 +24116,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
 
   function settingsSetZoom(val) {
     settingsApplyZoom(val);
-    fetch(BASE_PATH + '/api/settings/app', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({zoom: parseInt(val)})
-    }).catch(e => console.error('settingsSetZoom failed:', e));
+    _postAppSettings({zoom: parseInt(val)}, document.getElementById('app-general-status'));
   }
 
   function settingsApplyZoom(val) {
@@ -24334,11 +24312,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   }
 
   function nodeCfgStatus(key, msg, ok) {
-    const el = document.getElementById(`node-cfg-${key}-status`);
-    if (!el) return;
-    el.textContent = msg;
-    el.style.color = ok ? 'var(--accent)' : 'var(--red)';
-    setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 4000);
+    const state = ok && /^(Saving|Removing|Deleting|Rebooting|Shutting|Clearing)/.test(String(msg || '')) ? 'saving' : (ok ? 'ok' : 'error');
+    setStatus(document.getElementById(`node-cfg-${key}-status`), state, msg);
   }
 
   function saveNodeOwner(btn) {
@@ -24357,8 +24332,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       body: JSON.stringify({long_name, short_name})
     }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
       nodeCfgStatus('owner', d.error || 'Saved.', !d.error);
-      if (!d.error) btnFeedback(btn, '✓ Saved');
-    }).catch(e => nodeCfgStatus('owner', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('owner', 'Error: ' + ((e && e.message) || e), false));
   }
 
   function saveNodeDevice(btn) {
@@ -24372,9 +24346,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       body: JSON.stringify({role, led_heartbeat_disabled})
     }).then(r => { if (!r.ok) return _cfgFail(r); return r.json(); }).then(d => {
       nodeCfgStatus('device', d.error || 'Saved. Reboot may be needed.', !d.error);
-      if (!d.error) btnFeedback(btn, '✓ Saved');
       if (!d.error) cfgVerifyAfterSave('device', 'device', {role, led_heartbeat_disabled}, 'Saved.');
-    }).catch(e => nodeCfgStatus('device', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('device', 'Error: ' + ((e && e.message) || e), false));
   }
 
   function saveNodeLora(btn) {
@@ -24400,7 +24373,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         body: JSON.stringify(payload)
       }).then(r => { if (!r.ok) return _cfgFail(r); return r.json(); }).then(d => {
         nodeCfgStatus('lora', d.error || 'Saved. Reboot node to apply region/preset.', !d.error);
-        if (!d.error) btnFeedback(btn, '✓ Saved');
         if (!d.error) cfgVerifyAfterSave('lora', 'lora', payload, 'Saved.');
         if (!d.error) {
           _nodeCfgData = Object.assign({}, _nodeCfgData || {}, {
@@ -24408,7 +24380,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
             lora_ok_to_mqtt: ok_to_mqtt, lora_ignore_mqtt: ignore_mqtt,
           });
         }
-      }).catch(e => nodeCfgStatus('lora', 'Error: ' + escHtml(String(e)), false));
+      }).catch(e => nodeCfgStatus('lora', 'Error: ' + ((e && e.message) || e), false));
     };
     if (!rfChanged) { apply(); return; }
     showConfirm(
@@ -24429,7 +24401,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         if (st) st.innerHTML = r.ok
           ? '<span style="color:var(--green)">Reboot command sent.</span>'
           : `<span style="color:#f87171">${escHtml(d.error)}</span>`;
-        if (r.ok) btnFeedback(btn, '✓ Rebooting…', 3000);
       } catch(e) {
         if (st) st.innerHTML = `<span style="color:#f87171">Error: ${escHtml(e.message)}</span>`;
       }
@@ -24447,7 +24418,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         if (st) st.innerHTML = r.ok
           ? '<span style="color:var(--green)">Shutdown command sent.</span>'
           : `<span style="color:#f87171">${escHtml(d.error)}</span>`;
-        if (r.ok) btnFeedback(btn, '✓ Shutting down…', 3000);
       } catch(e) {
         if (st) st.innerHTML = `<span style="color:#f87171">Error: ${escHtml(e.message)}</span>`;
       }
@@ -24468,7 +24438,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           ? `<span style="color:var(--green)">Cleared ${escHtml(String(d.removed_db ?? 0))} saved node${(d.removed_db ?? 0) !== 1 ? 's' : ''}.</span>`
           : `<span style="color:#f87171">${escHtml(d.error || 'Reset failed.')}</span>`;
         if (r.ok) {
-          btnFeedback(btn, '✓ Reset');
           loadLive();
           loadHistory();
         }
@@ -24485,7 +24454,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       try {
         const r = await fetch(BASE_PATH + '/api/db/gps_history/clear', {method:'POST'});
         const d = await r.json();
-        if (r.ok) btnFeedback(btn, '✓ Cleared');
         if (st) st.innerHTML = r.ok
           ? '<span style="color:var(--green)">GPS history cleared.</span>'
           : `<span style="color:#f87171">${escHtml(d.error || 'Failed.')}</span>`;
@@ -24579,7 +24547,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const val = (document.getElementById('node-cfg-ch-key-display') || {}).value || '';
     if (!val) return;
     navigator.clipboard.writeText(val).catch(() => {});
-    if (btn) { const orig = btn.textContent; btn.textContent = '✓ Copied'; btn.disabled = true; setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500); }
+    if (btn) { const end = btnBusy(btn, 'Copied.'); setTimeout(end, 1500); }
   }
 
   function parseMtChannelLink() {
@@ -24723,11 +24691,10 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     }).then(r => r.json().then(d => ({ok: r.ok, d}))).then(({ok, d}) => {
       if (!ok || d.error) { nodeCfgStatus('channels', d.error || 'Save failed.', false); return; }
       nodeCfgStatus('channels', 'Saved.', true);
-      btnFeedback(btn, '✓ Saved');
       loadNodeChannels();
       closeChEdit();
       initChat();   // refresh chat tab tabs too
-    }).catch(e => nodeCfgStatus('channels', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('channels', 'Error: ' + ((e && e.message) || e), false));
   }
 
   function removeNodeChannel(index, btn) {
@@ -24737,23 +24704,18 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   function _doRemoveNodeChannel(index, btn) {
     const radioId  = _selectedNodeId;
     const statusEl = document.getElementById('node-cfg-channels-remove-status');
-    if (statusEl) { statusEl.textContent = `Removing channel ${index}…`; statusEl.style.color = 'var(--muted)'; }
+    setStatus(statusEl, 'saving', `Removing channel ${index}…`);
     fetch(BASE_PATH + `/api/radio/${encodeURIComponent(radioId)}/channels/${index}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({role: 0})
     }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(d => {
-        if (statusEl) {
-          statusEl.textContent = d.error ? `✗ ${escHtml(d.error)}` : `✓ Channel ${index} removed.`;
-          statusEl.style.color = d.error ? 'var(--red)' : 'var(--accent)';
-          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
-        }
-        if (!d.error) { btnFeedback(btn, '✓ Removed'); loadNodeChannels(); initChat(); }
+        if (d.error) { setStatus(statusEl, 'error', d.error); return; }
+        setStatus(statusEl, 'ok', `Channel ${index} removed.`);
+        loadNodeChannels(); initChat();
       })
-      .catch(e => {
-        if (statusEl) { statusEl.textContent = `✗ ${escHtml(String(e))}`; statusEl.style.color = 'var(--red)'; }
-      });
+      .catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not remove channel.'));
   }
 
   function clearNodeChannelHistory(index, btn) {
@@ -24774,9 +24736,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         renderChannelTabs();
         updateUnreadDots();
         nodeCfgStatus('channels', `Deleted ${d.removed_db ?? 0} saved message${(d.removed_db ?? 0) === 1 ? '' : 's'}.`, true);
-        btnFeedback(btn, '✓ Cleared');
       } catch (e) {
-        nodeCfgStatus('channels', 'Error: ' + escHtml(String(e)), false);
+        nodeCfgStatus('channels', 'Error: ' + ((e && e.message) || e), false);
       }
     }, { title: 'Delete MT channel history', verb: 'Delete', danger: true });
   }
@@ -24860,7 +24821,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     document.body.classList.add('map-pick-mode');
     _mapPickEscHandler = e => { if (e.key === 'Escape') cancelMapPick(); };
     document.addEventListener('keydown', _mapPickEscHandler);
-    btnFeedback(btn, '✓ Picking…', 3000);
   }
 
   function startMcMapPick() {
@@ -24959,8 +24919,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         {gps_mode, pos_broadcast_secs: position_broadcast_secs, pos_precision: position_precision,
          fixed_position, smart_position: smart_position_enabled,
          lat: fixed_position ? fixed_lat : null, lon: fixed_position ? fixed_lon : null, alt: fixed_alt}, 'Saved.');
-      if (!d.error) btnFeedback(btn, '✓ Saved');
-    }).catch(e => nodeCfgStatus('position', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('position', 'Error: ' + ((e && e.message) || e), false));
   }
 
   function removeNodePosition(btn) {
@@ -24976,13 +24935,12 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         nodeCfgStatus('position', d.error || 'Position removed. GPS will resume.', !d.error);
         if (!d.error) cfgVerifyAfterSave('position', 'position', {fixed_position: false}, 'Position removed.');
         if (!d.error) {
-          btnFeedback(btn, '✓ Removed');
           document.getElementById('node-cfg-fixed-pos').checked = false;
           document.getElementById('node-cfg-fixed-coords').style.display = 'none';
           document.getElementById('node-cfg-fixed-lat').value = '';
           document.getElementById('node-cfg-fixed-lon').value = '';
         }
-      }).catch(e => nodeCfgStatus('position', 'Error: ' + escHtml(String(e)), false));
+      }).catch(e => nodeCfgStatus('position', 'Error: ' + ((e && e.message) || e), false));
     }, { title: 'Clear fixed position', verb: 'Clear', danger: true });
   }
 
@@ -25000,8 +24958,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       nodeCfgStatus('power', d.error || 'Saved.', !d.error);
       if (!d.error) cfgVerifyAfterSave('power', 'power',
         {power_saving: is_power_saving, shutdown_after_secs: on_battery_shutdown_after_secs}, 'Saved.');
-      if (!d.error) btnFeedback(btn, '✓ Saved');
-    }).catch(e => nodeCfgStatus('power', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('power', 'Error: ' + ((e && e.message) || e), false));
   }
 
   // ── Display ─────────────────────────────────────────────────────────────────
@@ -25027,8 +24984,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       nodeCfgStatus('display', d.error || 'Saved.', !d.error);
       if (!d.error) cfgVerifyAfterSave('display', 'display',
         {screen_on_secs, flip_screen, display_units: units}, 'Saved.');
-      if (!d.error) btnFeedback(btn, '✓ Done');
-    }).catch(e => nodeCfgStatus('display', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('display', 'Error: ' + ((e && e.message) || e), false));
   }
 
   // ── Telemetry ───────────────────────────────────────────────────────────────
@@ -25045,8 +25001,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       nodeCfgStatus('telemetry', d.error || 'Saved.', !d.error);
       if (!d.error) cfgVerifyAfterSave('telemetry', 'telemetry',
         {tel_device: device_update_interval, tel_env: environment_update_interval}, 'Saved.');
-      if (!d.error) btnFeedback(btn, '✓ Saved');
-    }).catch(e => nodeCfgStatus('telemetry', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('telemetry', 'Error: ' + ((e && e.message) || e), false));
   }
 
   // ── MQTT ────────────────────────────────────────────────────────────────────
@@ -25082,12 +25037,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
          mqtt_map: map_reporting, mqtt_map_location: map_location,
          mqtt_map_interval: map_interval, mqtt_map_precision: map_precision,
          mqtt_root: root_topic}, 'Saved.');
-      if (!d.error) btnFeedback(btn, '✓ Saved');
       if (!d.error && password) {
         document.getElementById('node-cfg-mqtt-password').value = '';
         document.getElementById('node-cfg-mqtt-password').placeholder = '(set, leave blank to keep)';
       }
-    }).catch(e => nodeCfgStatus('mqtt', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('mqtt', 'Error: ' + ((e && e.message) || e), false));
   }
 
   function togglePwdVis(inputId, btnId) {
@@ -25115,6 +25069,9 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       }).catch(() => {});
   }
 
+  // The switch and the days value are ONE instant-save model (I18): both
+  // controls save on change, one inline status, no Save button, no duplicate
+  // button feedback.
   function saveMtCleanup(btn) {
     const radioId = _selectedNodeId;
     if (!radioId) return;
@@ -25122,19 +25079,16 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     let days = parseInt(document.getElementById('mt-cleanup-days')?.value) || 30;
     days = Math.max(7, Math.min(365, days));
     const statusEl = document.getElementById('mt-cleanup-status');
-    if (statusEl) statusEl.textContent = 'Saving…';
+    setStatus(statusEl, 'saving', 'Saving…');
     fetch(BASE_PATH + `/api/settings/mt_node_cleanup/${encodeURIComponent(radioId)}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({enabled, days})
     }).then(r => r.json()).then(d => {
-      if (d.error) { if (statusEl) statusEl.textContent = d.error; return; }
-      if (statusEl) {
-        statusEl.textContent = d.auto_cleanup
-          ? `On - nodes not heard for ${d.auto_cleanup_days}+ days are purged from this radio and OM (check runs roughly every 6 h).`
-          : 'Off - MT node DBs self-bound (~80-100 entries); nothing auto-removed.';
-      }
-      if (btn) btnFeedback(btn, '✓ Saved');
-    }).catch(e => { if (statusEl) statusEl.textContent = 'Error: ' + escHtml(String(e)); });
+      if (d.error) { setStatus(statusEl, 'error', d.error); return; }
+      setStatus(statusEl, 'ok', d.auto_cleanup
+        ? `Saved. Nodes not heard for ${d.auto_cleanup_days}+ days are purged from this radio and OM.`
+        : 'Saved. Off - nothing auto-removed.');
+    }).catch(e => setStatus(statusEl, 'error', (e && e.message) || 'Could not save.'));
   }
 
   function btModeChange() {
@@ -25161,8 +25115,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     }).then(d => {
       nodeCfgStatus('bluetooth', d.error || 'Saved. Reboot to apply.', !d.error);
       if (!d.error) cfgVerifyAfterSave('bluetooth', 'bluetooth', {bt_enabled, bt_mode, bt_fixed_pin}, 'Saved.');
-      if (!d.error) btnFeedback(btn, '✓ Saved');
-    }).catch(e => nodeCfgStatus('bluetooth', 'Error: ' + escHtml(String(e)), false));
+    }).catch(e => nodeCfgStatus('bluetooth', 'Error: ' + ((e && e.message) || e), false));
   }
 
   function saveNodeNetwork(btn) {
@@ -25193,7 +25146,6 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
         nodeCfgStatus('network', d.error || `Saved. Reboot to apply.${_ign}`, !d.error);
         if (!d.error) cfgVerifyAfterSave('network', 'network', payload, 'Saved.');
         if (!d.error) {
-          btnFeedback(btn, '✓ Saved');
           _nodeCfgData = Object.assign({}, _nodeCfgData || {}, {
             wifi_enabled, wifi_ssid,
             wifi_psk_set: !!wifi_psk.trim() || !!_nodeCfgData?.wifi_psk_set,
@@ -25205,7 +25157,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           const eye = document.getElementById('node-cfg-wifi-psk-eye');
           if (eye) eye.style.opacity = '0.5';
         }
-      }).catch(e => nodeCfgStatus('network', 'Error: ' + escHtml(String(e)), false));
+      }).catch(e => nodeCfgStatus('network', 'Error: ' + ((e && e.message) || e), false));
     };
     if (!changed) { apply(); return; }
     showConfirm(
@@ -26550,7 +26502,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   function tocAttachLocalPosition() {
     const line = _tocLocalPositionLine();
     if (!line) {
-      showToast('TOC Log', 'No local/manual position available.', 'node');
+      showToast('No position', 'No local or manual position available.', 'warning');
       return;
     }
     _tocAppendToBody(line);
@@ -26564,7 +26516,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (!m) return false;
     const line = _tocLocalPositionLine();
     if (!line) {
-      showToast('TOC Log', 'No local/manual position available.', 'node');
+      showToast('No position', 'No local or manual position available.', 'warning');
       return true;
     }
     const start = cursor - 4;
@@ -27583,7 +27535,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     _tocShareViaMcSend(entry, targetId)
       .then(count => {
         closeModal();
-        showToast('TOC Log', `Shared Log entry to ${label} as ${count} MC DM${count === 1 ? '' : 's'}.`, 'node');
+        showToast('Log shared', `Sent Log entry to ${label} as ${count} MC DM${count === 1 ? '' : 's'}.`, 'node');
       })
       .catch(e => {
         if (status) status.innerHTML = `<span style="color:var(--red)">Failed: ${escHtml(String(e?.message || e || 'MC Log share failed.'))}</span>`;
@@ -27772,13 +27724,13 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       }).then(r => r.json().then(d => ({ok: r.ok, d})))
         .then(({ok, d}) => {
           if (!ok || d.error) throw new Error(d.error || 'Import failed.');
-          showToast('TOC Log', `Imported ${d.imported || 0} entries.`, 'node');
+          showToast('Log imported', `Imported ${d.imported || 0} entries.`, 'node');
           tocLoad();
         })
-        .catch(e => showToast('TOC Log', `Import failed: ${e.message}`, 'node'))
+        .catch(e => showToast('Import failed', `Import failed: ${e.message}`, 'warning'))
         .finally(() => { input.value = ''; });
     }).catch(e => {
-      showToast('TOC Log', `Import failed: ${e.message}`, 'node');
+      showToast('Import failed', `Import failed: ${e.message}`, 'warning');
       input.value = '';
     });
   }

@@ -1068,7 +1068,7 @@ def _build_mt_hop_info(packet):
         return ""
     if hops < 0:
         return ""
-    return " [RF] direct" if hops == 0 else f" [RF] hops {hops}"
+    return " | direct" if hops == 0 else f" | hops {hops}"
 
 
 def _mc_hop_label(msg):
@@ -1240,7 +1240,7 @@ def _mc_scope_suffix(msg, config_id):
 def _build_mc_ping_info(msg):
     """MC ping keeps ONLY the hop label (no bytes, no scope, no SNR/RSSI)."""
     hop = _mc_hop_label(msg)
-    return f" [RF] {hop}" if hop else ""
+    return f" | {hop}" if hop else ""
 
 
 def _build_mc_rf_info(msg, config_id=None):
@@ -1253,7 +1253,7 @@ def _build_mc_rf_info(msg, config_id=None):
     scope_suffix = _mc_scope_suffix(msg, config_id)
     if not hop and not scope_suffix:
         return ""
-    return f" [RF] {hop}{scope_suffix}" if hop else f" [RF]{scope_suffix}"
+    return f" | {hop}{scope_suffix}" if hop else f" |{scope_suffix}"
 
 
 def _mc_msg_path_hash_size(msg, path_hex="", hop_len=None, default=1):

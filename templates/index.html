@@ -160,7 +160,7 @@
 <div id="alert-modal" class="modal-overlay" onclick="if(event.target===this)alertClose()">
   <div class="modal-box" style="width:320px">
     <div class="modal-header">
-      <span class="modal-title">Notice</span>
+      <span class="modal-title" id="alert-title">Notice</span>
       <button class="modal-close" onclick="alertClose()" title="Close" aria-label="Close">&times;</button>
     </div>
     <div class="modal-body">
@@ -672,10 +672,10 @@
         </div>
         <div style="display:flex;align-items:center;gap:10px;margin-top:10px">
           <span style="font-size:13px;color:var(--muted);white-space:nowrap">[</span>
-          <input type="text" id="bot-label" maxlength="40" class="bot-field" style="flex:1" placeholder="OM Bot">
+          <input type="text" id="bot-label" maxlength="40" class="bot-field" style="flex:1" placeholder="OM Bot" onchange="saveBotConfig()">
           <span style="font-size:13px;color:var(--muted);white-space:nowrap">]</span>
-          <button class="map-popup-btn" onclick="saveBotConfig()" style="padding:4px 12px;font-size:12px">Save</button>
         </div>
+        <div id="bot-save-status" class="st-status" role="status" aria-live="polite"></div>
       </div>
 
       <div class="bot-settings-section">
@@ -737,13 +737,12 @@
           <div>
             <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Custom message:</div>
             <div style="display:flex;gap:8px">
-              <input id="motd-message" type="text" maxlength="100" class="bot-field" style="flex:1" placeholder="[your message]">
-              <button class="map-popup-btn" onclick="saveBotConfig()" style="padding:4px 12px;font-size:12px" title="Save bot configuration">Save</button>
-  </div>
+              <input id="motd-message" type="text" maxlength="100" class="bot-field" style="flex:1" placeholder="[your message]" onchange="saveBotConfig()">
+            </div>
           </div>
           <div style="font-size:11px;color:var(--muted)">Broadcast format: Bot active | N nodes online | [your message]</div>
           <div style="display:flex;align-items:center;gap:10px">
-            <button class="map-popup-btn" onclick="testMotd()" style="padding:6px 14px;font-size:12px" title="Send MOTD broadcast immediately on all connected radios">Test now</button>
+            <button class="map-popup-btn" id="motd-test-btn" onclick="testMotd(this)" style="padding:6px 14px;font-size:12px" title="Send MOTD broadcast immediately on all connected radios">Test now</button>
             <span id="motd-test-status" style="font-size:12px;color:var(--muted)"></span>
           </div>
         </div>
@@ -1458,9 +1457,8 @@
             <div class="st-row" style="margin-top:8px;padding-left:40px">
               <div>
                 <label class="settings-label">Purge after <span class="st-unit">days</span></label>
-                <input id="mt-cleanup-days" class="settings-input" type="number" min="7" max="365" value="30" style="width:80px" title="Nodes not heard for this many days are removed">
+                <input id="mt-cleanup-days" class="settings-input" type="number" min="7" max="365" value="30" style="width:80px" title="Nodes not heard for this many days are removed" onchange="saveMtCleanup(this)">
               </div>
-              <button class="btn" onclick="saveMtCleanup(this)" title="Save node DB hygiene settings for this radio">Save cleanup</button>
             </div>
             <div id="mt-cleanup-status" class="st-status" style="padding-left:40px"></div>
 
@@ -1731,13 +1729,12 @@
           <div class="st-row">
             <div>
               <label class="settings-label">Path hash size</label>
-              <select id="mc-path-hash-mode" class="settings-select" title="Preferred MeshCore path hash size for stored routes and firmware default when supported">
+              <select id="mc-path-hash-mode" class="settings-select" onchange="saveMcPathHashMode(this)" title="Preferred MeshCore path hash size for stored routes and firmware default when supported">
                 <option value="0">1B/hop - legacy compatible</option>
                 <option value="1">2B/hop - balanced</option>
                 <option value="2">3B/hop - most specific</option>
               </select>
             </div>
-            <button class="btn btn-net-mc" onclick="saveMcPathHashMode(this)" title="Save preferred MeshCore path hash mode">Save path size</button>
           </div>
           <p class="st-hint">OM applies this to the radio when supported and uses it when saving contact routes. If the radio rejects it, OM falls back to the highest mode it can apply.</p>
           <div id="mc-path-hash-status" class="st-status"></div>
@@ -1958,6 +1955,7 @@
           <span class="st-unit" style="margin:0">· minimum time between Sense alerts for the same node</span>
         </div>
       </div>
+      <div id="app-general-status" class="st-status"></div>
     </div>
 
     <!-- Notifications -->
@@ -2000,6 +1998,7 @@
           <label class="st-notif-item"><span class="bot-toggle"><input type="checkbox" id="alert-log-rc-new-node" onchange="saveAlertLogPrefs()"><span class="bot-toggle-slider"></span></span>RC new node detected</label>
         </div>
       </div>
+      <div id="app-notif-status" class="st-status"></div>
     </div>
 
     <!-- OM Position: ONE source, chosen by hand; hand-picked by default; sharing with radios separate (S471) -->
@@ -2165,6 +2164,7 @@
             <span id="tile-cache-count" style="color:var(--muted);font-size:12px">-</span>
             <button class="btn btn-mini" onclick="clearTileCache(this)" title="Delete all cached map tiles from browser storage">Clear cache</button>
           </div>
+          <div id="tile-autocache-status" class="st-status" style="padding-left:46px"></div>
 
           <div class="st-sub st-sub-gap">Save current map view</div>
           <p class="st-hint" style="margin-top:0">On the Map tab, move to the area you want, then come back and save. Layer: <span id="tile-save-layer-label" style="color:var(--text)">OpenStreetMap</span></p>
@@ -2340,7 +2340,14 @@
         <summary><span class="st-group-title">Login</span><span class="st-group-hint">optional username/password, off by default</span></summary>
         <div class="st-group-body">
           <label class="st-notif-item"><span class="bot-toggle"><input type="checkbox" id="auth-enabled-toggle" onchange="saveAuthEnabled(this.checked)"><span class="bot-toggle-slider"></span></span>Require login</label>
-          <p class="st-hint" style="margin-top:2px">Set credentials before enabling.</p>
+          <p class="st-hint" style="margin-top:2px">Set credentials in Login credentials below before enabling.</p>
+          <div id="auth-settings-status" class="st-status"></div>
+        </div>
+      </details>
+
+      <details class="st-group" data-key="app-auth-credentials" open>
+        <summary><span class="st-group-title">Login credentials</span><span class="st-group-hint">username and password, saved together</span></summary>
+        <div class="st-group-body">
           <div class="st-row" style="margin-top:8px">
             <div>
               <label class="settings-label">Username</label>
@@ -2352,7 +2359,7 @@
             </div>
             <button class="btn" onclick="saveAuthCredentials()">Save credentials</button>
           </div>
-          <div id="auth-settings-status" class="st-status"></div>
+          <div id="auth-credentials-status" class="st-status"></div>
         </div>
       </details>
 

@@ -121,6 +121,7 @@ const makeSave = new Function([
   'function metersToBit() { return 32; }',
   'function escHtml(x) { return x; }',
   'function loadGpsSettings() {}',
+  'function setStatus() {}',
   'const vals = {"gps-source-select": "usb", "gps-port-select": "/dev/ttyS3", "gps-precision-slider": "0",',
   '  "gps-push-interval-val": "30", "gps-push-interval-unit": "1"};',
   'const document = { getElementById: id => ({ value: vals[id], checked: false, textContent: "" }) };',

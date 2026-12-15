@@ -41,6 +41,7 @@ function make() {
     'function escHtml(s) { return String(s); }',
     'function openModal(title, body) { modal = {title, body, open: true}; }',
     'function closeModal() { modal.open = false; _gpsShareCleanup(); }',
+    'function setStatus() {}',
     'const document = {',
     '  addEventListener: (ev, f) => { listeners[ev] = f; },',
     '  removeEventListener: (ev, f) => { if (listeners[ev] === f) delete listeners[ev]; },',

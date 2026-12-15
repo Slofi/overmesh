@@ -356,18 +356,18 @@ class McBotScopeInfoTests(unittest.TestCase):
 
     def test_mc_ping_info_is_hop_only(self):
         got = bot._build_mc_ping_info(self._msg())
-        want = " [RF] 2 hops"
+        want = " | 2 hops"
         self.assertEqual(got, want, f"got {got!r}, want {want!r}")
         self.assertNotIn("B/hop", got)
         self.assertNotIn("si", got)
         self.assertNotIn("scope", got)
         for banned in ("SNR", "RSSI", "dBm", " dB"):
             self.assertFalse(banned in got, f"ping info contains {banned!r}: {got!r}")
-        self.assertEqual(bot._build_mc_ping_info(self._msg(path_len=0)), " [RF] direct")
+        self.assertEqual(bot._build_mc_ping_info(self._msg(path_len=0)), " | direct")
 
     def test_mc_ack_info_hops_bytes_scope_no_rf_metrics(self):
         got = bot._build_mc_rf_info(self._msg(), self.RADIO)
-        want = " [RF] 2 hops · 2B/hop si"
+        want = " | 2 hops · 2B/hop si"
         self.assertEqual(got, want, f"got {got!r}, want {want!r}")
         for banned in ("SNR", "RSSI", "dBm", " dB"):
             self.assertFalse(banned in got, f"ack info contains {banned!r}: {got!r}")
@@ -375,10 +375,10 @@ class McBotScopeInfoTests(unittest.TestCase):
     def test_mc_ack_info_scope_variants(self):
         cases = [
             (self._msg(transport_code=_firmware_transport_code("unlisted", 5, self.PAYLOAD) + "0000"),
-             " [RF] 2 hops · 2B/hop scope ?"),
-            (self._msg(route_type="FLOOD"), " [RF] 2 hops · 2B/hop no scope"),
-            (self._msg(route_type="DIRECT", path_len=0), " [RF] direct · 2B/hop"),
-            (self._msg(route_type=None), " [RF] 2 hops · 2B/hop"),
+             " | 2 hops · 2B/hop scope ?"),
+            (self._msg(route_type="FLOOD"), " | 2 hops · 2B/hop no scope"),
+            (self._msg(route_type="DIRECT", path_len=0), " | direct · 2B/hop"),
+            (self._msg(route_type=None), " | 2 hops · 2B/hop"),
         ]
         for msg, want in cases:
             got = bot._build_mc_rf_info(msg, self.RADIO)
@@ -411,9 +411,9 @@ class McBotScopeInfoTests(unittest.TestCase):
 
     def test_mc_replies_end_to_end(self):
         ping = self._run_mc(self._msg(text="ping", pubkey_pre="aabbcc", channel_idx=0))
-        self.assertEqual(ping, "[OM Bot] 🏓PONG | LINE [RF] 2 hops", f"got {ping!r}")
+        self.assertEqual(ping, "[OM Bot] 🏓PONG | LINE | 2 hops", f"got {ping!r}")
         ack = self._run_mc(self._msg(text="ack", pubkey_pre="aabbcc", channel_idx=0))
-        self.assertEqual(ack, "[OM Bot] ✋LINE [RF] 2 hops · 2B/hop si", f"got {ack!r}")
+        self.assertEqual(ack, "[OM Bot] ✋LINE | 2 hops · 2B/hop si", f"got {ack!r}")
         test = self._run_mc(self._msg(
             text="test", pubkey_pre="aabbcc", channel_idx=0,
             path="aa00bb00", path_len=2, path_hash_size=2))
@@ -433,8 +433,8 @@ class MtBotHopInfoTests(unittest.TestCase):
 
     def test_mt_hop_count_from_hop_start_minus_hop_limit(self):
         cases = [
-            ({"hopStart": 3, "hopLimit": 1}, " [RF] hops 2"),
-            ({"hopStart": 2, "hopLimit": 2}, " [RF] direct"),
+            ({"hopStart": 3, "hopLimit": 1}, " | hops 2"),
+            ({"hopStart": 2, "hopLimit": 2}, " | direct"),
             ({}, ""),
             ({"hopStart": 1, "hopLimit": 3}, ""),
             ({"hopStart": "x", "hopLimit": 1}, ""),
@@ -472,9 +472,9 @@ class MtBotHopInfoTests(unittest.TestCase):
 
     def test_mt_ping_ack_test_hop_part_and_no_snr_rssi(self):
         cases = [
-            ("ping", "[OM Bot] 🏓PONG | LINE [RF] hops 2"),
-            ("ack", "[OM Bot] ✋LINE [RF] hops 2"),
-            ("test", "[OM Bot] 🎙LINE [RF] hops 2"),
+            ("ping", "[OM Bot] 🏓PONG | LINE | hops 2"),
+            ("ack", "[OM Bot] ✋LINE | hops 2"),
+            ("test", "[OM Bot] 🎙LINE | hops 2"),
         ]
         for cmd, want in cases:
             got = self._run_mt(cmd, {"hopStart": 3, "hopLimit": 1})
@@ -484,7 +484,7 @@ class MtBotHopInfoTests(unittest.TestCase):
 
     def test_mt_direct_and_unknown_hops(self):
         direct = self._run_mt("ping", {"hopStart": 2, "hopLimit": 2})
-        self.assertEqual(direct, "[OM Bot] 🏓PONG | LINE [RF] direct", f"got {direct!r}")
+        self.assertEqual(direct, "[OM Bot] 🏓PONG | LINE | direct", f"got {direct!r}")
         unknown = self._run_mt("ack", {})
         self.assertEqual(unknown, "[OM Bot] ✋LINE", f"got {unknown!r}")
 

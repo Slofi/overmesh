@@ -370,7 +370,7 @@ function makeDialog() {
   d.api.showConfirm('Delete channel 3?', () => { ran++; },
     { title: 'Delete channel', verb: 'Delete', danger: true });
   assert(d.els['confirm-title'].textContent === 'Delete channel', 'title names the action');
-  assert(d.els['confirm-msg'].innerHTML === 'Delete channel 3?', 'message is set');
+  assert(d.els['confirm-msg'].textContent === 'Delete channel 3?', 'message is set');
   assert(d.els['confirm-ok'].textContent === 'Delete', 'verb is the caller verb');
   assert(d.els['confirm-ok'].classList.contains('confirm-danger'), 'danger paints the verb red');
   assert(!d.els['confirm-ok'].classList.contains('confirm-warn'), 'danger is not warn');
@@ -386,7 +386,7 @@ function makeDialog() {
   assert(d.els['confirm-title'].textContent === 'Update OverMesh', 'object form title');
   assert(d.els['confirm-ok'].textContent === 'Update', 'object form verb');
   assert(!d.els['confirm-ok'].classList.contains('confirm-danger'), 'object form accent when not destructive');
-  assert(d.els['confirm-msg'].innerHTML === 'Update now?', 'object form message');
+  assert(d.els['confirm-msg'].textContent === 'Update now?', 'object form message');
   d.api.confirmOk();
   assert(ranObj === 1, 'object form onOk runs');
 
@@ -411,14 +411,14 @@ function makeDialog() {
   const calls = [];
   const env = new Function(
     'document', 'fetch', 'BASE_PATH', 'showConfirm', 'confirmOk', 'confirmCancel',
-    'renderLive', 'updateMapMarkers', 'loadHistory', 'console',
+    'renderLive', 'updateMapMarkers', 'loadHistory', 'console', 'escHtml',
     [
       'let allNodes = []; let leafletMap = null; let senseMarkers = {};',
       extractFunction(src, 'deleteNode'),
       'return deleteNode;',
     ].join('\n')
   )(d.document, (url) => { calls.push(url); return pending; }, '', d.api.showConfirm, d.api.confirmOk, d.api.confirmCancel,
-    () => {}, () => {}, () => {}, console);
+    () => {}, () => {}, () => {}, console, s => String(s));
   env('n1', 'Node One');
   assert(d.els['confirm-title'].textContent === 'Delete node', 'A opens with its own title');
   d.api.confirmOk();               // A's request is now in flight
@@ -600,7 +600,7 @@ for (const [fnName, title, verb, danger] of [
   const sc = spy();
   const fetches = [];
   const els = { 'mc-tx-power': makeEl({ value: '20' }), 'mc-radio-status': makeEl() };
-  const api = new Function('document', 'mcLastStatus', 'showConfirm', 'fetch', 'BASE_PATH', 'btnFeedback', 'escHtml', 'setTimeout', [
+  const api = new Function('document', 'mcLastStatus', 'showConfirm', 'fetch', 'BASE_PATH', 'setStatus', 'escHtml', 'setTimeout', [
     'const mcSettingsRadioId = "r1"; const activeMcRadioId = "r1";',
     extractFunction(src, 'saveMcTxPower'),
     'return { saveMcTxPower };',
@@ -632,11 +632,13 @@ assert(/const changed = !!loaded\.wifi_enabled !== wifi_enabled/.test(extractFun
 {
   const sc = spy();
   let posted = 0;
-  const api = new Function('showConfirm', 'fetch', 'BASE_PATH', '_setDistanceUnit', 'console', [
+  const api = new Function('showConfirm', 'fetch', 'BASE_PATH', '_setDistanceUnit', 'console', 'document', 'setStatus', [
     'let _appSettings = {};',
+    extractFunction(src, '_postAppSettings'),
     extractFunction(src, 'saveDistanceUnit'),
     'return saveDistanceUnit;',
-  ].join('\n'))(sc, () => { posted++; return Promise.resolve({ ok: true }); }, '', () => {}, console);
+  ].join('\n'))(sc, () => { posted++; return Promise.resolve({ ok: true, json: async () => ({}) }); }, '', () => {}, console,
+    { getElementById: () => null }, () => {});
   api('mi');
   assert(sc.calls.length === 0, 'a harmless format preference must not ask');
   assert(posted === 1, 'the harmless preference still saves immediately');

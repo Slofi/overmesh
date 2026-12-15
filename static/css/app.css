@@ -233,6 +233,7 @@
     .toast.toast-node { border-left-color: var(--accent); }
     .toast.toast-node-return { border-left-color: #f59e0b; }
     .toast.toast-message { border-left-color: var(--mc-color); }
+    .toast.toast-warning { border-left-color: var(--yellow); }
     /* Update-available banner — a YELLOW strip across the top, in the style of
        the Mesh-Torry web app (EST-83 Q3). It replaces the old corner toast
        (still dismissed per remote commit). Fixed strip + body padding, the same

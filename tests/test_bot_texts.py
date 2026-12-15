@@ -60,8 +60,8 @@ CHANNEL_SENDER = "X" * 32 + ": "       # MeshCore puts "<sender>: " in front of 
 SCOPE_NAME_WORST = "x" * 30            # MeshCore RegionMap name[31]: 30 chars + NUL
 # S542 round J: no SNR/RSSI. Worst-case info suffixes (longest hop count 63, widest
 # hash 3B, longest region name, one resolved 1-hop entry in the MC test hop list).
-MC_PING_WORST = " [RF] 63 hops"
-MC_ACK_WORST = " [RF] 63 hops · 3B/hop " + SCOPE_NAME_WORST
+MC_PING_WORST = " | 63 hops"
+MC_ACK_WORST = " | 63 hops · 3B/hop " + SCOPE_NAME_WORST
 MC_TEST_WORST = " | Hops(1): AA0 | 3byte " + SCOPE_NAME_WORST
 
 

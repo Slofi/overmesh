@@ -146,6 +146,7 @@ function makeApp(seed = {}) {
     'function clearMcPathLines(){}',
     'function _clearMcRxLines(){}',
     'function _syncSenseMapFocus(){}',
+    'function renderMtNeighborLinks(){}',
     'function _scheduleSignalHeatmapRefresh(){}',
     'let _mcRxTracesOn = false;',
     'let _mcHoverLines = [];',

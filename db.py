@@ -15,6 +15,11 @@ from state import connections, connections_lock, waypoints_cache, waypoints_lock
 
 log = logging.getLogger(__name__)
 
+# S543 OM-MT2: how long a NeighborInfo report is shown. A report older than
+# this is hidden from the popup and the map (the DB row stays until the same
+# node sends a newer report, which replaces it). Rule: 24 h.
+NEIGHBOR_REPORT_MAX_AGE_SECS = 24 * 3600
+
 
 # ---------------------------------------------------------------------------
 # DB connection helpers
@@ -706,6 +711,37 @@ def init_prefs_db():
         c.execute('''CREATE INDEX IF NOT EXISTS idx_pos_hist_node
                      ON node_position_history (node_id, radio_id, ts DESC)''')
 
+        # S543 OM-MT2: NeighborInfo reports — ONE row per reporting node per
+        # radio, replaced by every newer report from that node (no history,
+        # no stale neighbours). reports older than NEIGHBOR_REPORT_MAX_AGE_SECS
+        # are hidden by the API/UI. CREATE IF NOT EXISTS + guarded ALTERs so
+        # existing prefs DBs upgrade in place.
+        c.execute('''CREATE TABLE IF NOT EXISTS neighbor_reports (
+            radio_id                 TEXT NOT NULL,
+            reporter_id              TEXT NOT NULL,
+            reporter_num             INTEGER,
+            last_sent_by_id          INTEGER,
+            broadcast_interval_secs  INTEGER,
+            neighbors_json           TEXT NOT NULL DEFAULT '[]',
+            received_ts              INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (radio_id, reporter_id)
+        )''')
+        for col, defn in [
+            ("reporter_num", "INTEGER"),
+            ("last_sent_by_id", "INTEGER"),
+            ("broadcast_interval_secs", "INTEGER"),
+            ("neighbors_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("received_ts", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            try:
+                c.execute(f"ALTER TABLE neighbor_reports ADD COLUMN {col} {defn}")
+            except sqlite3.OperationalError:
+                pass
+        # Index last: a table migrated in place only has received_ts after the
+        # guarded ALTERs above.
+        c.execute('''CREATE INDEX IF NOT EXISTS idx_neighbor_reports_ts
+                     ON neighbor_reports (received_ts DESC)''')
+
         # Migrations for existing tables
         for col, defn in [("channel_index",  "INTEGER DEFAULT 0"),
                           ("destination_id",  "TEXT DEFAULT NULL"),
@@ -994,6 +1030,86 @@ def get_position_history(node_id, hours=24):
             (node_id, since),
         ).fetchall()
     return [{"lat": r[0], "lon": r[1], "ts": r[2]} for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# NeighborInfo reports (S543 OM-MT2)
+# ---------------------------------------------------------------------------
+
+def save_neighbor_report(radio_id, report):
+    """Store one NeighborInfo report for (radio, reporter), replacing the old one.
+
+    Replace semantics are the point: the row is keyed by (radio_id,
+    reporter_id), so a newer report from the same node overwrites the previous
+    neighbour list instead of appending to it. That keeps stale neighbours out
+    of the popup and the map.
+    """
+    if not radio_id or not report:
+        return False
+    reporter_id = report.get("reporter_id")
+    if not reporter_id:
+        return False
+    neighbors = report.get("neighbors")
+    if not isinstance(neighbors, list):
+        neighbors = []
+    received_ts = report.get("received_ts")
+    try:
+        received_ts = int(received_ts) if received_ts is not None else int(time.time())
+    except (TypeError, ValueError):
+        received_ts = int(time.time())
+    with get_prefs_db() as conn:
+        conn.execute(
+            '''INSERT OR REPLACE INTO neighbor_reports
+               (radio_id, reporter_id, reporter_num, last_sent_by_id,
+                broadcast_interval_secs, neighbors_json, received_ts)
+               VALUES (?,?,?,?,?,?,?)''',
+            (
+                str(radio_id),
+                str(reporter_id),
+                report.get("reporter_num"),
+                report.get("last_sent_by_id"),
+                report.get("broadcast_interval_secs"),
+                json.dumps(neighbors, separators=(",", ":")),
+                received_ts,
+            ),
+        )
+    return True
+
+
+def load_neighbor_reports(radio_id=None, max_age_secs=None, now=None):
+    """Load stored NeighborInfo reports, newest first.
+
+    With max_age_secs the query drops reports whose received_ts is older than
+    the cutoff (the 24 h display rule). Parsed neighbour lists are returned
+    under "neighbors"; corrupt JSON yields an empty list rather than raising.
+    """
+    sql = ("SELECT radio_id, reporter_id, reporter_num, last_sent_by_id, "
+           "broadcast_interval_secs, neighbors_json, received_ts "
+           "FROM neighbor_reports")
+    where, params = [], []
+    if radio_id:
+        where.append("radio_id=?")
+        params.append(radio_id)
+    if max_age_secs is not None:
+        cutoff = int(now if now is not None else time.time()) - int(max_age_secs)
+        where.append("received_ts >= ?")
+        params.append(cutoff)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY received_ts DESC"
+    with get_prefs_db() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(sql, params).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        try:
+            neighbors = json.loads(item.pop("neighbors_json", "[]") or "[]")
+        except (TypeError, ValueError):
+            neighbors = []
+        item["neighbors"] = neighbors if isinstance(neighbors, list) else []
+        out.append(item)
+    return out
 
 
 def save_traceroute(node_id, node_name, radio_id, tr):

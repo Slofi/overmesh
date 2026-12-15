@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request
 from config import BASE_DIR, CONFIG, CONFIG_LOCK, DATA_DIR, save_config
 from db import get_auth_setting, set_auth_setting
 from helpers import _as_bool, push_to_sse
-from mesh import connect_node, get_mt_radio_info
+from mesh import connect_node, get_mt_neighbor_info_config, get_mt_radio_info
 from state import chat_lock, chat_messages, connections, connections_lock, mc_connections, mc_connections_lock
 import logging
 log = logging.getLogger(__name__)
@@ -637,6 +637,7 @@ def api_settings_nodes():
     with connections_lock:
         statuses = {k: v.get("status", "disconnected") for k, v in connections.items()}
         radio_infos = {}
+        neighbor_infos = {}
         for k, v in connections.items():
             info = dict(v.get("radio_info") or {})
             # Refresh from the live iface while connected: DeviceMetadata can
@@ -652,9 +653,19 @@ def api_settings_nodes():
                     info = fresh
                     v["radio_info"] = info
             radio_infos[k] = info
+            # Own radio's Neighbor Info module config (read-only): live read
+            # while connected, else the snapshot cached at connect.
+            ni = get_mt_neighbor_info_config(v.get("iface")) if v.get("iface") is not None else {}
+            if not ni.get("readable"):
+                cached = v.get("neighbor_info") or {}
+                ni = cached if cached.get("readable") else ni
+            if ni.get("readable"):
+                v["neighbor_info"] = ni
+            neighbor_infos[k] = ni
     nodes = []
     for n in CONFIG["nodes"]:
         info = radio_infos.get(n["id"]) or {}
+        ni = neighbor_infos.get(n["id"]) or {}
         nodes.append({
             "id":               n["id"],
             "name":             n["name"],
@@ -666,6 +677,10 @@ def api_settings_nodes():
             "firmware_version": info.get("firmware_version") or "unknown",
             "hardware_model":   info.get("hardware_model") or "unknown",
             "radio_role":       info.get("role") or "unknown",
+            # Own Neighbor Info module config (read-only; None when unreadable).
+            "neighbor_info_readable": bool(ni.get("readable")),
+            "neighbor_info_enabled":  ni.get("enabled"),
+            "neighbor_info_interval": ni.get("update_interval"),
         })
     return jsonify({"nodes": nodes})
 

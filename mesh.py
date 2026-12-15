@@ -5,6 +5,7 @@ import gc
 import glob
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -17,7 +18,7 @@ from pubsub import pub
 from bot import handle_bot_command
 from config import CONFIG, CONFIG_LOCK, DATA_DIR, save_config
 import lora_log
-from db import get_prefs_db, init_msgs_db, load_messages, save_message, update_message_status
+from db import get_prefs_db, init_msgs_db, load_messages, save_message, save_neighbor_report, update_message_status
 from bridge import publish_inbound_message
 from helpers import _next_msg_id, _radio_id_for_iface, get_node_name, mt_channel_name, push_to_sse
 from hw_models import hw_model_name
@@ -92,6 +93,142 @@ def _node_num_from_id(node_id):
         return int(node_id)
     except (TypeError, ValueError):
         return None
+
+
+# ---------------------------------------------------------------------------
+# Neighbor Info (portnum NEIGHBORINFO_APP) — S543 OM-MT2
+# ---------------------------------------------------------------------------
+
+def _mt_node_id_str(value):
+    """Normalise a node number / id to the NodeDB form '!xxxxxxxx'."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        if raw.startswith("!"):
+            try:
+                return f"!{int(raw[1:], 16) & 0xFFFFFFFF:08x}"
+            except (TypeError, ValueError):
+                return raw
+        try:
+            return f"!{int(raw) & 0xFFFFFFFF:08x}"
+        except (TypeError, ValueError):
+            return raw
+    try:
+        return f"!{int(value) & 0xFFFFFFFF:08x}"
+    except (TypeError, ValueError):
+        return None
+
+
+def _dict_any(d, *keys):
+    if not isinstance(d, dict):
+        return None
+    for key in keys:
+        if key in d and d[key] is not None:
+            return d[key]
+    return None
+
+
+def _proto_int(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _proto_float(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def parse_neighbor_info(decoded, packet=None, now=None):
+    """Parse a decoded NEIGHBORINFO_APP packet into one stored report.
+
+    Verified against the installed meshtastic protobufs (mesh_pb2.pyi):
+      NeighborInfo: node_id, last_sent_by_id, node_broadcast_interval_secs,
+                    neighbors (repeated Neighbor)
+      Neighbor:     node_id, snr, last_rx_time, node_broadcast_interval_secs
+    The library registers NEIGHBORINFO_APP with protocol name "neighborinfo"
+    (meshtastic/__init__.py:281) and puts MessageToDict(...) under
+    decoded["neighborinfo"], whose keys are camelCase (nodeId, lastSentById,
+    nodeBroadcastIntervalSecs, lastRxTime); snake_case is accepted too.
+
+    Returns None when there is no NeighborInfo payload or no reporter id.
+    Never transmits anything — this is a pure read of what arrived.
+    """
+    if not isinstance(decoded, dict):
+        return None
+    nb = decoded.get("neighborinfo")
+    if nb is None:
+        nb = decoded.get("neighborInfo")
+    if not isinstance(nb, dict):
+        return None
+    packet = packet if isinstance(packet, dict) else {}
+
+    reporter_raw = _dict_any(nb, "nodeId", "node_id")
+    reporter_num = _proto_int(reporter_raw)
+    reporter_id = _mt_node_id_str(packet.get("fromId"))
+    if reporter_id is None:
+        reporter_id = _mt_node_id_str(reporter_num)
+    if not reporter_id:
+        return None
+    if reporter_num is None:
+        reporter_num = _node_num_from_id(reporter_id)
+
+    last_sent_by = _proto_int(_dict_any(nb, "lastSentById", "last_sent_by_id"))
+    interval = _proto_int(_dict_any(nb, "nodeBroadcastIntervalSecs",
+                                    "node_broadcast_interval_secs"))
+
+    neighbors = []
+    raw_neighbors = _dict_any(nb, "neighbors") or []
+    if isinstance(raw_neighbors, (list, tuple)):
+        for item in raw_neighbors:
+            if not isinstance(item, dict):
+                continue
+            nid = _mt_node_id_str(_dict_any(item, "nodeId", "node_id"))
+            if not nid:
+                continue
+            neighbors.append({
+                "node_id": nid,
+                "snr": _proto_float(_dict_any(item, "snr")),
+                "last_rx_time": _proto_int(_dict_any(item, "lastRxTime", "last_rx_time")),
+                "node_broadcast_interval_secs": _proto_int(
+                    _dict_any(item, "nodeBroadcastIntervalSecs", "node_broadcast_interval_secs")
+                ),
+            })
+
+    try:
+        received_ts = int(now if now is not None else time.time())
+    except (TypeError, ValueError):
+        received_ts = int(time.time())
+    return {
+        "reporter_id": reporter_id,
+        "reporter_num": reporter_num,
+        "last_sent_by_id": last_sent_by,
+        "broadcast_interval_secs": interval,
+        "neighbors": neighbors,
+        "received_ts": received_ts,
+    }
+
+
+def store_neighbor_info(decoded, packet, radio_id, now=None):
+    """Parse + persist a NeighborInfo packet for this radio (replace-per-reporter)."""
+    report = parse_neighbor_info(decoded, packet, now=now)
+    if not report:
+        return None
+    report["radio_id"] = radio_id
+    if radio_id:
+        save_neighbor_report(radio_id, report)
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +451,49 @@ def get_mt_radio_info(iface):
         "firmware_version": firmware or "unknown",
         "hardware_model": hardware,
         "role": role,
+    }
+
+
+_NEIGHBOR_INFO_UNREADABLE = {
+    "readable": False,
+    "enabled": None,
+    "update_interval": None,
+    "transmit_over_lora": None,
+}
+
+
+def get_mt_neighbor_info_config(iface):
+    """Read-only state of the OWN radio's Neighbor Info module config.
+
+    The module config lives in iface.localNode.moduleConfig.neighbor_info
+    (LocalModuleConfig field `neighbor_info`; protobuf fields enabled,
+    update_interval, transmit_over_lora). Only reads in-memory state from the
+    config handshake — never requests or writes anything over the air.
+    Unreadable (no iface / no protobuf moduleConfig) -> readable False.
+    """
+    try:
+        node = getattr(iface, "localNode", None) if iface is not None else None
+        mc = getattr(node, "moduleConfig", None) if node is not None else None
+        ni = getattr(mc, "neighbor_info", None) if mc is not None else None
+    except Exception:
+        ni = None
+    if ni is None:
+        return dict(_NEIGHBOR_INFO_UNREADABLE)
+    enabled = getattr(ni, "enabled", None)
+    interval = getattr(ni, "update_interval", None)
+    lora = getattr(ni, "transmit_over_lora", None)
+    # Reject Mock/arbitrary objects: protobuf bool is a real bool, int a real int.
+    if not isinstance(enabled, bool):
+        return dict(_NEIGHBOR_INFO_UNREADABLE)
+    if isinstance(interval, bool) or not isinstance(interval, int):
+        interval = None
+    if not isinstance(lora, bool):
+        lora = None
+    return {
+        "readable": True,
+        "enabled": enabled,
+        "update_interval": interval,
+        "transmit_over_lora": lora,
     }
 
 
@@ -586,6 +766,24 @@ def on_text_receive(packet, interface):
                         push_to_sse(json.dumps({"type": "waypoint", "waypoint": wp_entry}))
             except Exception as e:
                 log.warning(f"Mark parse: {e}")
+            return
+
+        # Neighbor Info report (report-only: store what arrived, never request
+        # or transmit anything). One row per (radio, reporter); a newer report
+        # replaces the previous one.
+        if portnum == "NEIGHBORINFO_APP":
+            try:
+                nrid = _radio_id_for_iface(interface)
+                report = store_neighbor_info(decoded, packet, nrid)
+                if report:
+                    push_to_sse(json.dumps({
+                        "type": "neighbor_report",
+                        "radio_id": nrid,
+                        "reporter_id": report["reporter_id"],
+                        "received_ts": report["received_ts"],
+                    }))
+            except Exception as e:
+                log.warning(f"NeighborInfo store error: {e}")
             return
 
         if portnum != "TEXT_MESSAGE_APP":
@@ -920,11 +1118,13 @@ def connect_node(node_cfg):
         # The library fills iface.metadata during the config handshake; anything
         # it did not report is "unknown".
         radio_info = get_mt_radio_info(iface)
+        neighbor_info_cfg = get_mt_neighbor_info_config(iface)
         with connections_lock:
             connections[node_id]["iface"] = iface
             connections[node_id]["status"] = "connected"
             connections[node_id]["status_ts"] = time.time()
             connections[node_id]["radio_info"] = radio_info
+            connections[node_id]["neighbor_info"] = neighbor_info_cfg
             if msgs_db:
                 connections[node_id]["msgs_db"] = msgs_db
         push_to_sse(json.dumps({"type": "node_status", "radio_id": node_id,

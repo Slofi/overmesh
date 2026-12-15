@@ -16,7 +16,7 @@ from helpers import (
     push_to_sse,
     remember_fixed_node_position,
 )
-from mesh import DEVICE_ROLES, LORA_REGIONS, MODEM_PRESETS, get_iface_by_radio, get_mt_radio_info
+from mesh import DEVICE_ROLES, LORA_REGIONS, MODEM_PRESETS, get_iface_by_radio, get_mt_neighbor_info_config, get_mt_radio_info
 from state import chat_lock, chat_messages, connections, connections_lock
 from routes.mc import _qr_svg
 import logging
@@ -166,9 +166,13 @@ def api_radio_config_get(radio_id):
         # Read-only; "unknown" for anything the radio did not report. The
         # editable `role` below is still the LocalConfig device role.
         radio_info = get_mt_radio_info(iface)
+        # Read-only state of the own radio's Neighbor Info module (from the
+        # config handshake; nothing is requested or written over the air).
+        neighbor_info = get_mt_neighbor_info_config(iface)
         with connections_lock:
             if connections.get(radio_id):
                 connections[radio_id]["radio_info"] = radio_info
+                connections[radio_id]["neighbor_info"] = neighbor_info
 
         return jsonify({
             "long_name":    user.get("longName",  ""),
@@ -179,6 +183,12 @@ def api_radio_config_get(radio_id):
             "firmware_version": radio_info["firmware_version"],
             "hardware_model":   radio_info["hardware_model"],
             "radio_role":       radio_info["role"],
+            # own Neighbor Info module state (read-only)
+            "neighbor_info":               neighbor_info,
+            "neighbor_info_readable":      neighbor_info["readable"],
+            "neighbor_info_enabled":       neighbor_info["enabled"],
+            "neighbor_info_interval":      neighbor_info["update_interval"],
+            "neighbor_info_transmit_lora": neighbor_info["transmit_over_lora"],
             # device
             "role":                  role,
             "led_heartbeat_disabled": led_heartbeat_disabled,

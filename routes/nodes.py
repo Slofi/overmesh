@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, request
 from pubsub import pub
 from meshtastic.protobuf import mesh_pb2, portnums_pb2
 from config import CONFIG, _valid_node_id
-from db import get_db_nodes, get_position_history, get_prefs_db, get_traceroute_history, save_message, save_traceroute, delete_channel_messages, delete_mt_all_messages, set_node_note, get_mc_note, set_mc_note, get_all_mc_notes, get_favorites, get_ignored
+from db import get_db_nodes, get_position_history, get_prefs_db, get_traceroute_history, save_message, save_traceroute, delete_channel_messages, delete_mt_all_messages, set_node_note, get_mc_note, set_mc_note, get_all_mc_notes, get_favorites, get_ignored, load_neighbor_reports, NEIGHBOR_REPORT_MAX_AGE_SECS
 from helpers import (
     _as_bool, _format_last_heard, _next_msg_id, _node_ts, _radio_id_for_iface,
     get_node_data, get_node_name, push_to_sse,
@@ -134,6 +134,75 @@ def api_nodes():
     if radio_id:
         nodes = [n for n in nodes if n.get("radio_id") == radio_id]
     return jsonify(nodes)
+
+
+@bp.route("/api/mt/neighbors")
+def api_mt_neighbors():
+    """Neighbor Info reports (S543 OM-MT2): read-only, fresh (<= 24 h) only.
+
+    One report per (radio, reporter) — replaced by each newer report from the
+    same node. `heard_by` is the reverse lookup: for each neighbour node id,
+    the reporters whose current report lists it. Reports older than
+    NEIGHBOR_REPORT_MAX_AGE_SECS (24 h) are dropped here and again in the UI.
+    OM never sends a Neighbor Info request; this only shows what arrived.
+    """
+    now_ts = int(time.time())
+    max_age = NEIGHBOR_REPORT_MAX_AGE_SECS
+    stored = load_neighbor_reports(max_age_secs=max_age, now=now_ts)
+    with connections_lock:
+        radio_names = {
+            rid: ((state.get("config") or {}).get("name") or rid)
+            for rid, state in connections.items()
+        }
+    reports = []
+    heard_by = {}
+    for rep in stored:
+        reporter_id = rep.get("reporter_id")
+        reporter_name = get_node_name(reporter_id) if reporter_id else reporter_id
+        radio_id = rep.get("radio_id")
+        received_ts = int(rep.get("received_ts") or 0)
+        age_secs = max(0, now_ts - received_ts)
+        neighbors = []
+        for nb in rep.get("neighbors") or []:
+            if not isinstance(nb, dict):
+                continue
+            nid = nb.get("node_id")
+            if not nid:
+                continue
+            name = get_node_name(nid) or nid
+            neighbors.append({
+                "node_id": nid,
+                "name": name,
+                "snr": nb.get("snr"),
+                "last_rx_time": nb.get("last_rx_time"),
+                "node_broadcast_interval_secs": nb.get("node_broadcast_interval_secs"),
+            })
+            heard_by.setdefault(nid, []).append({
+                "radio_id": radio_id,
+                "reporter_id": reporter_id,
+                "reporter_name": reporter_name,
+                "snr": nb.get("snr"),
+                "received_ts": received_ts,
+                "age_secs": age_secs,
+            })
+        reports.append({
+            "radio_id": radio_id,
+            "radio_name": radio_names.get(radio_id, radio_id),
+            "reporter_id": reporter_id,
+            "reporter_num": rep.get("reporter_num"),
+            "reporter_name": reporter_name,
+            "last_sent_by_id": rep.get("last_sent_by_id"),
+            "broadcast_interval_secs": rep.get("broadcast_interval_secs"),
+            "received_ts": received_ts,
+            "age_secs": age_secs,
+            "neighbors": neighbors,
+        })
+    return jsonify({
+        "max_age_secs": max_age,
+        "now": now_ts,
+        "reports": reports,
+        "heard_by": heard_by,
+    })
 
 
 def _node_user_pubkey_hex(user):

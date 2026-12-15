@@ -475,6 +475,16 @@
   let allNodes      = [];
   let mapShowMt     = localStorage.getItem('mapShowMt') !== '0';
   let mapShowMc     = localStorage.getItem('mapShowMc') !== '0';
+  // S543 OM-MT2: Neighbour links map overlay — off by default, a view control
+  // (X1: instant local toggle, persisted per browser; no send, no round-trip).
+  let mapShowNeighborLinks = (() => {
+    try { return localStorage.getItem('mapNeighborLinks') === '1'; } catch(e) { return false; }
+  })();
+  // Latest NeighborInfo reports from /api/mt/neighbors. Reports older than
+  // max_age_secs (24 h rule) are hidden in the popup and on the map.
+  let mtNeighborData = { reports: [], heard_by: {}, max_age_secs: 86400, loaded_at: 0 };
+  let mtNeighborLoadPromise = null;
+  let mtNeighborLines = [];   // Leaflet polylines currently drawn for Neighbour links
   // Node grouping distance for the map (shared MT+MC), in metres. Two nodes
   // share a cluster badge when connected by a chain of distances <= this.
   // 0 = only exact-same coordinates group. Default 10m ≈ the old ~11m grid.
@@ -2387,6 +2397,12 @@
       }
       if (data.type === 'silent_mode') {
         _updateSilentUi(!!data.active);
+        return;
+      }
+      if (data.type === 'neighbor_report') {
+        // A NeighborInfo report arrived — reload (throttled path bypassed) so
+        // the node popup and the Neighbour links map overlay stay current.
+        loadMtNeighbors(true);
         return;
       }
       if (data.type === 'node_last_heard') {
@@ -4871,6 +4887,7 @@
       allNodes = nodes.filter(n => !n.id).concat(Object.values(_nodeById));
       renderLive();
       updateMapMarkers(allNodes);
+      loadMtNeighbors();
       updateHeaderNodeCount(allNodes);
       updatePipMarkers(allNodes);
       if (_showPolarGrid && !_polarGridLayer) _drawPolarGrid();
@@ -5196,6 +5213,7 @@
     ];
     openModal('MT Node Details', `
       <div id="mt-detail-rows">${_detailRows(localRows)}</div>
+      <div id="mt-detail-neighbors">${_mtNeighborSectionsHtml(n.id, n.radio_id || '')}</div>
       <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
         <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Meshtastic share data</div>
         <div id="mt-share-qr-area" class="modal-loading" style="padding:10px 0;text-align:left">Preparing contact details…</div>
@@ -9971,6 +9989,18 @@
         custBtn.onmouseleave = () => { custBtn.style.color = 'var(--muted)'; };
         L.DomEvent.on(custBtn, 'click', (e) => { L.DomEvent.stopPropagation(e); openPolarCustomize(); });
 
+        // Neighbour links toggle (MT Neighbor Info) — off by default, a view
+        // control: instant local redraw (X1), persisted per browser.
+        const nbOpt = L.DomUtil.create('button', 'map-layer-opt map-neighbor-links-btn', panel);
+        nbOpt.id = 'map-neighbor-links-btn';
+        nbOpt.type = 'button';
+        nbOpt.setAttribute('aria-label', 'Neighbour links');
+        nbOpt.setAttribute('aria-pressed', mapShowNeighborLinks ? 'true' : 'false');
+        nbOpt.title = 'Draw Neighbour Info links between MT nodes that both have positions';
+        nbOpt.textContent = 'Neighbour links';
+        if (mapShowNeighborLinks) nbOpt.classList.add('active');
+        L.DomEvent.on(nbOpt, 'click', (e) => { L.DomEvent.stopPropagation(e); toggleNeighborLinks(); });
+
         // ── Node grouping distance (GH #23) ──
         const groupSep = L.DomUtil.create('div', 'map-layer-sep', panel);
         const groupSection = L.DomUtil.create('div', 'map-group-section', panel);
@@ -11520,6 +11550,213 @@
   function battStr(b) { return b != null ? (b === 101 ? '⚡' : `${b}%`) : '-'; }
   function snrStr(s)  { return s != null ? `${s} dB` : '-'; }
 
+  // ── Neighbour Info (S543 OM-MT2) ─────────────────────────────────────────
+  // Read-only view of NeighborInfo reports that arrived over the air. Nothing
+  // here sends a request: other nodes only report when THEIR module is on.
+  function _mtNeighborMaxAgeSecs() {
+    const v = Number(mtNeighborData && mtNeighborData.max_age_secs);
+    return Number.isFinite(v) && v > 0 ? v : 86400;   // 24 h display rule
+  }
+
+  function _mtNeighborAgeLabel(ts) {
+    const t = Number(ts || 0);
+    return t > 0 ? senseTimeAgo(t) : 'unknown age';
+  }
+
+  function _mtNeighborName(nodeId, fallbackName) {
+    const nodes = Array.isArray(allNodes) ? allNodes : [];
+    const hit = nodes.find(n => n && n.id === nodeId);
+    if (hit && hit.long_name && hit.long_name !== 'Unknown' && hit.long_name !== '-') return hit.long_name;
+    if (fallbackName && fallbackName !== nodeId && fallbackName !== '?') return fallbackName;
+    return nodeId || '?';
+  }
+
+  function _mtNeighborFresh(rep) {
+    const ts = Number(rep && rep.received_ts || 0);
+    if (!ts) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    return (nowSec - ts) <= _mtNeighborMaxAgeSecs();
+  }
+
+  function _mtFreshNeighborReports() {
+    return ((mtNeighborData && mtNeighborData.reports) || []).filter(_mtNeighborFresh);
+  }
+
+  function _mtNeighborReportFor(nodeId, radioId = '') {
+    if (!nodeId) return null;
+    const matches = _mtFreshNeighborReports()
+      .filter(r => r && r.reporter_id === nodeId && (!radioId || !r.radio_id || r.radio_id === radioId))
+      .sort((a, b) => Number(b.received_ts || 0) - Number(a.received_ts || 0));
+    return matches[0] || null;
+  }
+
+  function _mtHeardByFor(nodeId, radioId = '') {
+    if (!nodeId) return [];
+    const out = [];
+    // Reverse lookup is by node id: any fresh report that lists this node
+    // counts, regardless of which connected radio received the report.
+    _mtFreshNeighborReports().forEach(r => {
+      (r.neighbors || []).forEach(nb => {
+        if (nb && nb.node_id === nodeId) out.push({ report: r, neighbor: nb });
+      });
+    });
+    out.sort((a, b) => Number(b.report.received_ts || 0) - Number(a.report.received_ts || 0));
+    return out;
+  }
+
+  function _mtNeighborSnrHtml(snr) {
+    if (snr == null || !Number.isFinite(Number(snr))) return '<span class="snr-bad">?</span>';
+    return `<span class="${snrClass(Number(snr))}">${escHtml(String(Number(snr)))} dB</span>`;
+  }
+
+  function _mtNeighborSectionsHtml(nodeId, radioId = '') {
+    const rep = _mtNeighborReportFor(nodeId, radioId);
+    let hearsHtml;
+    if (!rep) {
+      hearsHtml = `<div class="mt-neighbor-empty" style="color:var(--muted);font-size:11px;margin-top:2px">No neighbour report from this node (its Neighbor Info module is off or it has not reported yet)</div>`;
+    } else if (!(rep.neighbors || []).length) {
+      hearsHtml = `<div class="mt-neighbor-empty" style="color:var(--muted);font-size:11px;margin-top:2px">Neighbour report received ${escHtml(_mtNeighborAgeLabel(rep.received_ts))}, but it lists no neighbours</div>`;
+    } else {
+      const items = rep.neighbors.map(nb => {
+        const nm = _mtNeighborName(nb.node_id, nb.name);
+        return `<li><span class="mt-neighbor-name">${escHtml(nm)}</span> · ${_mtNeighborSnrHtml(nb.snr)}</li>`;
+      }).join('');
+      hearsHtml = `<div style="color:var(--muted);font-size:10px;margin-top:2px">Report ${escHtml(_mtNeighborAgeLabel(rep.received_ts))}</div>
+        <ul class="mt-neighbor-list" style="margin:3px 0 0;padding-left:16px">${items}</ul>`;
+    }
+    const heardBy = _mtHeardByFor(nodeId, radioId);
+    let heardByHtml;
+    if (heardBy.length) {
+      const items = heardBy.map(({ report, neighbor }) => {
+        const nm = _mtNeighborName(report.reporter_id, report.reporter_name);
+        return `<li><span class="mt-neighbor-name">${escHtml(nm)}</span> · ${_mtNeighborSnrHtml(neighbor.snr)} <span style="color:var(--muted)">(${escHtml(_mtNeighborAgeLabel(report.received_ts))})</span></li>`;
+      }).join('');
+      heardByHtml = `<ul class="mt-neighbor-heardby" style="margin:3px 0 0;padding-left:16px">${items}</ul>`;
+    } else {
+      heardByHtml = `<div class="mt-neighbor-empty" style="color:var(--muted);font-size:11px;margin-top:2px">No fresh neighbour report lists this node</div>`;
+    }
+    return `
+      <div class="mt-neighbor-section" style="margin-top:6px;border-top:1px solid var(--border);padding-top:4px">
+        <div style="font-weight:600;font-size:11px">Hears directly</div>
+        ${hearsHtml}
+        <div style="font-weight:600;font-size:11px;margin-top:5px">Heard directly by</div>
+        ${heardByHtml}
+      </div>`;
+  }
+
+  function _mtNeighborLinkSnrStyle(snr) {
+    if (snr == null || !Number.isFinite(Number(snr))) return { color: '#8b949e', opacity: 0.4, weight: 1.5 };
+    const v = Number(snr);
+    if (v >= 5)  return { color: '#3fb950', opacity: 0.9,  weight: 2.5 };  // app snr-good
+    if (v >= -5) return { color: '#d29922', opacity: 0.65, weight: 2 };    // app snr-ok
+    return { color: '#f85149', opacity: 0.45, weight: 1.5 };               // app snr-bad
+  }
+
+  function _mtNeighborNodeFor(nodeId, radioId = '') {
+    if (!nodeId) return null;
+    const nodes = Array.isArray(allNodes) ? allNodes : [];
+    return nodes.find(n => n && n.id === nodeId && (!radioId || !n.radio_id || n.radio_id === radioId))
+        || nodes.find(n => n && n.id === nodeId)
+        || null;
+  }
+
+  function _mtNeighborHasPos(n) {
+    return !!n && n.latitude != null && n.longitude != null
+      && Number.isFinite(Number(n.latitude)) && Number.isFinite(Number(n.longitude));
+  }
+
+  function _clearMtNeighborLines() {
+    mtNeighborLines.forEach(line => {
+      try { if (leafletMap && line && leafletMap.removeLayer) leafletMap.removeLayer(line); } catch(e) {}
+    });
+    mtNeighborLines = [];
+  }
+
+  function renderMtNeighborLinks() {
+    if (!leafletMap) { mtNeighborLines = []; return; }
+    // Off by default: nothing is drawn unless the map layer toggle is on AND
+    // MT is the visible network (MT/MC visibility pills / Sense focus).
+    if (!mapShowNeighborLinks || !_effectiveMapShowMt()) { _clearMtNeighborLines(); return; }
+    _clearMtNeighborLines();
+    if (typeof L === 'undefined' || !L.polyline) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const links = new Map();   // reporter|neighbour -> newest report pair
+    _mtFreshNeighborReports().forEach(rep => {
+      (rep.neighbors || []).forEach(nb => {
+        if (!nb || !nb.node_id || nb.node_id === rep.reporter_id) return;
+        const key = `${rep.reporter_id}|${nb.node_id}`;
+        const prev = links.get(key);
+        if (!prev || Number(rep.received_ts || 0) > Number(prev.report.received_ts || 0)) {
+          links.set(key, { report: rep, neighbor: nb });
+        }
+      });
+    });
+    links.forEach(({ report, neighbor }) => {
+      const a = _mtNeighborNodeFor(report.reporter_id, report.radio_id);
+      const b = _mtNeighborNodeFor(neighbor.node_id, report.radio_id);
+      // Both endpoints must have a position; otherwise no line.
+      if (!_mtNeighborHasPos(a) || !_mtNeighborHasPos(b)) return;
+      if (a.is_ignored || b.is_ignored) return;
+      // Respect the same MQTT filter the Nodes list and map markers use.
+      if (!mqttFilterPass(a) || !mqttFilterPass(b)) return;
+      const style = _mtNeighborLinkSnrStyle(neighbor.snr);
+      const nameA = _mtNeighborName(report.reporter_id, report.reporter_name);
+      const nameB = _mtNeighborName(neighbor.node_id, neighbor.name);
+      const snrText = (neighbor.snr == null || !Number.isFinite(Number(neighbor.snr)))
+        ? 'SNR ?' : `SNR ${Number(neighbor.snr)} dB`;
+      const ageMin = Math.max(0, Math.floor((nowSec - Number(report.received_ts || nowSec)) / 60));
+      const tip = `${nameA} hears ${nameB}: ${snrText}, ${ageMin} min ago`;
+      const line = L.polyline([[a.latitude, a.longitude], [b.latitude, b.longitude]], {
+        color: style.color, opacity: style.opacity, weight: style.weight, className: 'mt-neighbor-link',
+      });
+      if (line.bindTooltip) line.bindTooltip(tip);
+      if (line.addTo) line.addTo(leafletMap);
+      line._mtNeighborTip = tip;
+      mtNeighborLines.push(line);
+    });
+  }
+
+  function toggleNeighborLinks(force) {
+    mapShowNeighborLinks = force !== undefined ? !!force : !mapShowNeighborLinks;
+    try { localStorage.setItem('mapNeighborLinks', mapShowNeighborLinks ? '1' : '0'); } catch(e) {}
+    const btn = document.getElementById('map-neighbor-links-btn');
+    if (btn) {
+      btn.classList.toggle('active', mapShowNeighborLinks);
+      if (btn.setAttribute) btn.setAttribute('aria-pressed', mapShowNeighborLinks ? 'true' : 'false');
+    }
+    renderMtNeighborLinks();
+    if (mapShowNeighborLinks) loadMtNeighbors(true);
+  }
+
+  function loadMtNeighbors(force) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!force && mtNeighborData && mtNeighborData.loaded_at && (nowSec - mtNeighborData.loaded_at) < 60) {
+      return Promise.resolve(mtNeighborData);
+    }
+    if (mtNeighborLoadPromise && !force) return mtNeighborLoadPromise;
+    const p = fetch(BASE_PATH + '/api/mt/neighbors')
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(data => {
+        if (data && Array.isArray(data.reports)) {
+          mtNeighborData = {
+            reports: data.reports,
+            heard_by: data.heard_by || {},
+            max_age_secs: Number(data.max_age_secs) > 0 ? Number(data.max_age_secs) : 86400,
+            loaded_at: Math.floor(Date.now() / 1000),
+          };
+          renderMtNeighborLinks();
+          if (leafletMap && _effectiveMapShowMt() && Array.isArray(allNodes) && allNodes.length) {
+            updateMapMarkers(allNodes);   // refresh popups with the new reports
+          }
+        }
+        return mtNeighborData;
+      })
+      .catch(e => { console.error('loadMtNeighbors failed:', e); return mtNeighborData; })
+      .finally(() => { if (mtNeighborLoadPromise === p) mtNeighborLoadPromise = null; });
+    mtNeighborLoadPromise = p;
+    return p;
+  }
+
   function nodePopupHtml(n) {
     const distanceText = _mtNodeDistanceLabel(n);
     const relayViaHtml = _mtRelayViaHtml(n.relay_node, n.radio_id || '');
@@ -11530,6 +11767,7 @@
       <div><b>Hops:</b> ${n.hops_away ?? '-'} &nbsp; <b>Distance:</b> ${escHtml(distanceText)}</div>
       <div><b>Last seen:</b> <span class="map-popup-lh" data-ts="${n.last_heard_ts || 0}">${n.last_heard_ts ? senseTimeAgo(n.last_heard_ts) : '-'}</span>${relayViaHtml}</div>
       <div style="color:var(--muted);font-size:11px;margin-top:2px">${n.latitude.toFixed(5)}, ${n.longitude.toFixed(5)}</div>
+      ${_mtNeighborSectionsHtml(n.id, n.radio_id || '')}
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
         <button class="map-popup-btn" title="Show in Nodes list" onclick="showNodeInList('${jsSafe(n.id)}')">List</button>
         ${!n.is_local ? `<button class="map-popup-btn" title="Send direct message" onclick="openMapDM('${jsSafe(n.id)}','${jsSafe(n.long_name)}')">DM</button>` : ''}
@@ -11551,6 +11789,8 @@
       clusterMarkers = {};
       // Sense markers are MT-specific — hide them too (keep dict for restore)
       Object.values(senseMarkers).forEach(m => { try { leafletMap.removeLayer(m); } catch(e){} });
+      // Neighbour links are MT-specific too — never drawn while MT is hidden.
+      _clearMtNeighborLines();
       return;
     }
     // MT is visible — restore any sense markers that were removed
@@ -11761,6 +12001,7 @@
     applyMapSearch();
     _refreshAllGeofences();
     _scheduleSignalHeatmapRefresh();
+    renderMtNeighborLinks();
   }
 
   // ── Bot ────────────────────────────────────────────────────────────────────
@@ -13308,6 +13549,16 @@
         const fw = n.firmware_version || 'unknown';
         const hw = n.hardware_model || 'unknown';
         const role = n.radio_role || 'unknown';
+        // Own Neighbor Info module state — read-only, from the radio's config
+        // handshake. Other nodes only report if THEIR module is on.
+        const niReadable = !!n.neighbor_info_readable;
+        const niEnabled = n.neighbor_info_enabled;
+        const niInterval = Number(n.neighbor_info_interval);
+        const niIntervalText = Number.isFinite(niInterval) && niInterval > 0
+          ? `every ${niInterval} s` : 'interval default';
+        const niState = !niReadable
+          ? 'unknown (radio did not report its module config)'
+          : `${niEnabled ? 'enabled' : 'disabled'} · ${niIntervalText}`;
         return `<div class="radio-row" data-radio-id="${escHtml(n.id)}">
           <span class="status-dot ${dot}"></span>
           <span class="radio-row-name">${escHtml(n.name)}</span>
@@ -13327,6 +13578,9 @@
             onclick="settingsDeleteNode('${jsSafe(n.id)}','${jsSafe(n.name)}')">Delete</button>
           <div class="radio-row-meta" style="flex-basis:100%;font-size:11px;color:var(--muted);padding-left:18px">
             Firmware <span class="radio-row-firmware">${escHtml(fw)}</span> · Hardware <span class="radio-row-hardware">${escHtml(hw)}</span> · Role <span class="radio-row-role">${escHtml(role)}</span>
+          </div>
+          <div class="radio-row-neighbor" style="flex-basis:100%;font-size:11px;color:var(--muted);padding-left:18px">
+            Neighbor Info module: <span class="radio-row-neighbor-state">${escHtml(niState)}</span><span class="radio-row-neighbor-hint"> — read-only; other nodes only report if their Neighbor Info module is on</span>
           </div>
         </div>`;
       }).join('');
@@ -16675,6 +16929,7 @@
     // here: while Sense is open its network decides the focus, and closing Sense restores the operator's Map filters
     // (toggleSensePanel(false)). Writing them here is what left his map empty after a reload (EST-248).
     _syncSenseMapFocus();
+    renderMtNeighborLinks();
     _scheduleSignalHeatmapRefresh(0);
     // Pair back to Chat when the Sense pill was the one clicked (a caller may pass syncChat:false to
     // avoid a loop). Same choice either way, so both pills always agree.

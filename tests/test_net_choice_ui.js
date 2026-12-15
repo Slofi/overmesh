@@ -119,6 +119,7 @@ const STUBS = [
   // the effective-visibility path is a no-op — which is exactly the "Sense closed" case this test is about.
   'function _isSensePanelOpen(){ return false; }',
   'function _syncSenseMapFocus(){}',
+  'function renderMtNeighborLinks(){}',
   'let _lastMcMapCount = 0;',
 ];
 

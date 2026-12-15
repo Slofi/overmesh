@@ -13404,6 +13404,8 @@
     }
     let changed = false;
     let counted = false;
+    const addedIds = new Set();
+    const addedKeys = new Set();
     (incoming || []).forEach(raw => {
       if (!raw) return;
       const msg = { ...raw, type: raw.type || 'mc_message', network: raw.network || 'mc' };
@@ -13418,6 +13420,8 @@
       seen.add(key);
       mcMessages.push(msg);
       changed = true;
+      if (msg.id) addedIds.add(msg.id);
+      else addedKeys.add(key);
       if (opts.catchUp) {
         const rid = msg.radio_id || '';
         // No held rows for this radio means no window to compare against, so it
@@ -13433,6 +13437,22 @@
     _chatSeenNote('mc', incoming);
     mcMessages.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (mcMessages.length > 500) mcMessages.splice(0, mcMessages.length - 500);
+    // S543 OM-C: count incoming rows that are NEW and STILL PRESENT after the
+    // trim, not the store length delta. At the 500 cap a live row evicts one
+    // older row, so length - before is 0 even though a real new row arrived;
+    // and a row trimmed away at once (older than the 500 newest) never arrived.
+    // Updates of an existing id are not new, so they stay 0.
+    let addedCount = 0;
+    if (addedIds.size || addedKeys.size) {
+      for (const m of mcMessages) {
+        if (!m) continue;
+        if (m.id) {
+          if (addedIds.delete(m.id)) addedCount++;
+        } else if (addedKeys.delete(_mcMessageKey(m))) {
+          addedCount++;
+        }
+      }
+    }
     if (counted) updateUnreadDots();
     if (changed || mcMessages.length !== before) {
       _mcRebuildMessageTabs();
@@ -13440,7 +13460,7 @@
       _omLogShareProcessMessages();
       if (!opts.silent && currentTab === 'chat' && chatNetwork === 'mc') renderMcMessages();
     }
-    return mcMessages.length - before;
+    return addedCount;
   }
   function _mtMarkCatchUpUnread(raw, floorTs) {
     if (!raw || raw.sent) return;
@@ -13489,7 +13509,7 @@
     const floorTs = catchUp && chatMsgs.length
       ? Math.max(...chatMsgs.map(m => m.ts || 0))
       : Infinity;
-    let added = 0;
+    const newIds = [];
     (rows || []).forEach(raw => {
       if (!raw || !raw.id) return;
       const existing = chatMsgs.find(m => m.id === raw.id);
@@ -13498,13 +13518,17 @@
       // Not a catch-up = the fresh page's first open: count against what this
       // browser received last time (S541). No record = Infinity = nothing.
       _mtMarkCatchUpUnread(raw, catchUp ? floorTs : _chatSeenFloor('mt', raw.radio_id));
-      added++;
+      newIds.push(raw.id);
     });
     _chatSeenNote('mt', rows);
     if (!catchUp) _mtPruneRestoredUnread();
-    if (!added) return 0;
+    if (!newIds.length) return 0;
     chatMsgs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     if (chatMsgs.length > 500) chatMsgs.splice(0, chatMsgs.length - 500);
+    // S543 OM-C: only new rows still present after the trim count as added.
+    const presentIds = new Set(chatMsgs.map(m => m.id));
+    const added = newIds.reduce((n, id) => n + (presentIds.has(id) ? 1 : 0), 0);
+    if (!added) return 0;
     renderChannelTabs();
     if (currentTab === 'chat' && chatNetwork === 'mt') renderMessages();
     return added;

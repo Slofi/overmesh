@@ -2,13 +2,13 @@
 //
 // Drives the REAL static/js/app.js in a tiny DOM/Leaflet sandbox with a fake
 // connected MC radio + SELF_INFO (public_key, node_name, lat/lon):
-//  - the own node row appears in the MC Nodes list marked as own (YOU), pinned
-//    above normal contacts, and is found by the Nodes search;
+//  - the own node row appears in the MC Nodes list by its real name only (no
+//    YOU badge after OM-L), pinned like MT's local row, and is found by search;
 //  - the map gets ONE own marker only when lat/lon are set (non-zero), marked
 //    like the MT local node (blue pulse) with a YOU popup; no duplicate green
 //    radio marker at the same spot;
 //  - the header Contacts count excludes it (radio truth);
-//  - History shows the own row marked YOU and offers no Delete;
+//  - History shows the own row by its real name only and offers no Delete;
 //  - no DM / Route / Ping / Manage / Add-to-radio / Delete actions on it;
 //    Share uses the OM-D self share route; popup hides the same actions;
 //  - disconnected -> the own node is absent from list/history/map;
@@ -281,7 +281,8 @@ const failures = runScenario(COMMON_SETUP + `
   const ownRow = rowFor(liveHtml, OWN_ID);
   const otherRow = rowFor(liveHtml, OTHER_ID);
   check(!!ownRow, 'MC own node missing from Nodes');
-  check(/mc-own-badge/.test(ownRow) && />YOU</.test(ownRow), 'own node row must be marked as own (YOU badge)');
+  check(ownRow.includes('ERA-3 Škocjan') && !/mc-own-badge/.test(ownRow) && !/>YOU</.test(ownRow),
+        'own node row must show its real name only, no YOU badge (OM-L)');
   check(/openMcSelfShare\\('era3'\\)/.test(ownRow) && />Share</.test(ownRow),
         'Share on the own node must use OM-D self share (openMcSelfShare(era3))');
   check(!/doMcDm\\(/.test(ownRow), 'own node row must not offer DM');
@@ -326,7 +327,8 @@ const failures = runScenario(COMMON_SETUP + `
   const histHtml = document.getElementById('history-tbody').innerHTML;
   const histOwn = histRowFor(histHtml, 'ERA-3 Škocjan');
   check(!!histOwn, 'own node must appear in History while connected');
-  check(/mc-own-badge/.test(histOwn) && />YOU</.test(histOwn), 'History own row must be marked YOU');
+  check(histOwn.includes('ERA-3 Škocjan') && !/mc-own-badge/.test(histOwn) && !/>YOU</.test(histOwn),
+        'History own row must show its real name only, no YOU badge (OM-L)');
   check(!/deleteMcContact\\(/.test(histOwn), 'History own row must not offer Delete');
 
   // 5. Map marker only when lat/lon are set, marked like MT local, one marker
@@ -360,10 +362,11 @@ const failures = runScenario(COMMON_SETUP + `
   check(mcMapMarkers.length === 1, 'the ordinary contact marker stays; expected 1, got ' + mcMapMarkers.length);
   mcLastStatus.era3.lat = 46.05; mcLastStatus.era3.lon = 14.5;
 
-  // 6. Contact popup on the own node: YOU, Share, no DM/Ping/Manage
+  // 6. Contact popup on the own node: name only (no YOU), Share, no DM/Ping/Manage
   showMcContactPopup({ stopPropagation() {}, clientX: 10, clientY: 10 }, OWN_ID, 'era3', 'ERA-3 Škocjan');
   const popupHtml = document.getElementById('mc-contact-popup').innerHTML;
-  check(popupHtml.includes('YOU'), 'own contact popup must show YOU');
+  check(popupHtml.includes('ERA-3 Škocjan') && !popupHtml.includes('YOU'),
+        'own contact popup must show its real name only, no YOU badge (OM-L)');
   check(popupHtml.includes("openMcSelfShare('era3')"), 'own contact popup must offer Share (self share)');
   check(!popupHtml.includes('doMcDm') && !popupHtml.includes('doMcPing') && !popupHtml.includes('openMcRemoteManage'),
         'own contact popup must not offer DM/Ping/Manage');

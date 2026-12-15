@@ -4290,6 +4290,8 @@
         if (col === '_dist') return c._dist;
         return null;
       };
+      // MT's sortedLive() pins its local node too (then favourites, then the
+      // rest), so the MC own row follows the same rule — not an MC-only pin.
       const _pinMcLocal = (arr) => [...arr.filter(c => c.is_local), ...arr.filter(c => !c.is_local)];
       const _sortMc = (arr) => {
         arr.sort((a, b) => {
@@ -4317,8 +4319,8 @@
         const cid    = c.id || c.full_key || '';
         const isFav  = !!mcFavs[cid];
         const isLocal = !!c.is_local;
-        const name   = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid)
-          + (isLocal ? ' <span class="mc-own-badge" title="This radio\'s own node">YOU</span>' : '');
+        // Same as the MT local node: its real name only, no YOU badge.
+        const name   = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
         const sname  = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
         const path   = c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-';
         const last   = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
@@ -4493,15 +4495,18 @@
   function _renderHistoryRows(mtNodes) {
     const tbody = document.getElementById('history-tbody');
 
-    // MC contacts — filter by ignored state, then sort fav-first if enabled
+    // MC contacts — filter by ignored state, then sort like MT History: last
+    // heard first, favourites grouped first when enabled, no local-node pin
+    // (MT's get_db_nodes() does not pin is_local either).
     const allMcContacts = historyShowMc ? _mcDedupeContacts({ onlyConnected: false }) : [];
     const mcFiltered = allMcContacts.filter(c => {
       const key = c.id || c.full_key || '';
       return mcShowIgnored ? mcIgnored.has(key) : !mcIgnored.has(key);
     });
-    const mcSorted = dbFavFirst
-      ? [...mcFiltered.filter(c => mcFavs[c.id || c.full_key]), ...mcFiltered.filter(c => !mcFavs[c.id || c.full_key])]
-      : mcFiltered;
+    const mcSorted = [...mcFiltered].sort((a, b) => _mcContactSeenTs(b) - _mcContactSeenTs(a));
+    if (dbFavFirst) {
+      mcSorted.sort((a, b) => (mcFavs[b.id || b.full_key] ? 1 : 0) - (mcFavs[a.id || a.full_key] ? 1 : 0));
+    }
 
     if (!mtNodes.length && !mcSorted.length) {
       tbody.innerHTML = '<tr><td colspan="11" class="no-data">No nodes in database yet</td></tr>';
@@ -4545,8 +4550,8 @@
         const isFav     = !!mcFavs[cid];
         const isLocal   = !!c.is_local;
         const isIgnored = mcIgnored.has(cid);
-        const name      = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid)
-          + (isLocal ? ' <span class="mc-own-badge" title="This radio\'s own node">YOU</span>' : '');
+        // Same as the MT local node: its real name only, no YOU badge.
+        const name      = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
         const sname     = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
         const path      = c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-';
         const last      = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
@@ -15916,7 +15921,7 @@
     const btnsHtml = btns.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btns.join('')}</div>` : '';
     panel.innerHTML = `
       <button class="surface-close" type="button" onclick="_closeFloatingById('mc-contact-popup')" title="Close" aria-label="Close" style="position:absolute;top:2px;right:2px">&times;</button>
-      <div style="font-weight:600;color:var(--mc-color);margin-bottom:2px">${escHtml(name)}${isLocal ? ' <span class="mc-own-badge">YOU</span>' : ''}</div>
+      <div style="font-weight:600;color:var(--mc-color);margin-bottom:2px">${escHtml(name)}</div>
       ${c?.id ? `<div style="color:var(--muted);font-size:10px;margin-bottom:6px">${escHtml(c.id)}</div>` : ''}
       ${meta ? `<div style="color:var(--muted);font-size:10px;margin-bottom:6px">${escHtml(meta)}</div>` : ''}
       <div style="color:var(--muted)">${escHtml(hopStr)}</div>

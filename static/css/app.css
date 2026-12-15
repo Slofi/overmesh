@@ -1542,11 +1542,6 @@
     }
     .map-popup-name { font-size: 13px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
     .map-popup-local { font-size: 10px; color: var(--muted); margin-left: 4px; }
-    .mc-own-badge {
-      font-size: 10px; font-weight: 600; color: #3b82f6; background: rgba(59,130,246,0.15);
-      border: 1px solid rgba(59,130,246,0.35); border-radius: 3px; padding: 1px 4px;
-      margin-left: 4px; vertical-align: 1px;
-    }
 
     /* Placeholder panels */
     .coming-soon {

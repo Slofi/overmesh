@@ -94,6 +94,7 @@ function makeEnv(source, seed, tab = 'chan:0') {
     'function _mcMarkNotified(k) { _mcNotifiedMsgKeys.add(k); }',
     'function _mcFindContact() { return null; }',
     'function _mcTouchContactActivity() {}',
+    'function _mcNoteReceivedMessageOnContact() {}',
     'function _mcRefreshDmContactNames() {}',
     'function _chatSeenFloor() { return Infinity; }',
     'function _chatSeenNote() {}',

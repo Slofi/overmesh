@@ -4283,7 +4283,9 @@
           return t || null;
         }
         if (col === 'hops_away') {
-          const p = c.out_path_len;
+          // Last-heard hop count (how the last packet from this contact arrived),
+          // not the stored outgoing route (stored route has its own indicator).
+          const p = _mcLastHeardPathLen(c);
           if (p == null || p < 0) return null; // flood/unknown — no hop count
           return p;
         }
@@ -4322,7 +4324,8 @@
         // Same as the MT local node: its real name only, no YOU badge.
         const name   = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
         const sname  = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
-        const path   = c.always_flood ? 'flood (forced)' : (c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-');
+        const lastRxHops = _mcLastHeardPathLen(c);
+        const path   = c.always_flood ? 'flood (forced)' : (lastRxHops != null ? mcPathHopLabel(lastRxHops, true) : '-');
         const last   = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
         const shortKey = (c.full_key || c.id || '').slice(0, 12);
         const connectedRadios = Object.values(mcLastStatus).filter(s => s?.status === 'connected').length;
@@ -4553,7 +4556,8 @@
         // Same as the MT local node: its real name only, no YOU badge.
         const name      = mcContactNameHtml(c, c.long_name || c.name || c.id || '?', c._rid);
         const sname     = escHtml((c.short_name || '?').slice(0,4).toUpperCase());
-        const path      = c.always_flood ? 'flood (forced)' : (c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '-');
+        const lastRxHops = _mcLastHeardPathLen(c);
+        const path      = c.always_flood ? 'flood (forced)' : (lastRxHops != null ? mcPathHopLabel(lastRxHops, true) : '-');
         const last      = c.last_heard_ts ? senseTimeAgo(c.last_heard_ts) : escHtml(c.last_seen || '-');
         const shortKey  = (c.full_key || c.id || '').slice(0, 12);
         const radioName = connectedRadios > 1 ? (mcLastStatus[c._rid]?.name || mcLastStatus[c._rid]?.node_name || '') : '';
@@ -13993,7 +13997,10 @@
             // Merge — don't wipe. If backend returns empty (TTLP still loading flash),
             // keep whatever was already cached. _retry_contacts_async will push via SSE.
             if (!mcContacts[data.radio_id]) mcContacts[data.radio_id] = {};
-            (cd.contacts || []).forEach(c => { mcContacts[data.radio_id][c.id] = c; });
+            (cd.contacts || []).forEach(c => {
+              const prev = mcContacts[data.radio_id][c.id] || {};
+              mcContacts[data.radio_id][c.id] = _mergeMcContactRecord(prev, c);
+            });
             _mcKnownFirstList(data.radio_id, cd.contacts);
             // Update any DM tab names that are still showing the raw prefix
             _mcRefreshDmContactNames(data.radio_id);
@@ -14025,7 +14032,10 @@
             .then(cd => {
               if (!cd) return;
               mcContacts[data.radio_id] = {};
-              (cd.contacts || []).forEach(c => { mcContacts[data.radio_id][c.id] = c; });
+              (cd.contacts || []).forEach(c => {
+                const prev = mcContacts[data.radio_id][c.id] || {};
+                mcContacts[data.radio_id][c.id] = _mergeMcContactRecord(prev, c);
+              });
               _mcRefreshDmContactNames(data.radio_id);
               renderMcMapMarkers();
               if (currentTab === 'nodes') renderLive();
@@ -14256,33 +14266,9 @@
       return;
     }
     if (data.type === 'mc_message') {
-      // If from_id is missing/unknown, try to touch the contact by name from embedded "Name: text"
-      if ((!data.from_id || data.from_id === '?') && data.text) {
-        const colon = data.text.indexOf(': ');
-        if (colon > 0 && colon < 50) {
-          const embName = data.text.slice(0, colon);
-          const fc = _mcFindContact(data.radio_id, null, embName);
-          if (fc) {
-            const now = Math.floor(Date.now() / 1000);
-            fc.last_heard_ts = now;
-            fc.last_seen_ts  = now;
-            fc.last_seen = 'just now';
-            if (data.path_len != null) fc.out_path_len = data.path_len;
-            if (data.path      != null) fc.out_path     = data.path;
-            if (data.path_hash_mode != null) fc.out_path_hash_mode = data.path_hash_mode;
-            if (data.path_hash_size != null) fc.out_path_hash_size = data.path_hash_size;
-            if (data.rx_snr    != null) fc.snr          = data.rx_snr;
-          }
-        }
-      }
-      _mcTouchContactActivity(data.radio_id, data.from_id, {
-        out_path_len: data.path_len,
-        out_path: data.path,
-        out_path_hash_mode: data.path_hash_mode,
-        out_path_hash_size: data.path_hash_size,
-        snr: data.rx_snr,
-        rssi: data.rx_rssi,
-      });
+      // S543 OM-N: a received message's path is how we last HEARD the contact
+      // (sender -> us), never the contact's stored outgoing route (out_path*).
+      _mcNoteReceivedMessageOnContact(data);
       // A sent row updated in place (heard repeats) already exists under its id.
       const existingMcRow = !!(data.id && mcMessages.some(m => m.id === data.id));
       const addedMcMessage = _mcMergeMessages([data], { silent: true });
@@ -14478,6 +14464,38 @@
     const m = Number(mode);
     if (Number.isFinite(m) && m >= 0 && m <= 2) return m + 1;
     return 1;
+  }
+
+  // S543 OM-N: last_rx_* is how we last HEARD this contact (the path a received
+  // DM/ping arrived on, sender -> us). out_path* is the radio's STORED outgoing
+  // route only (us -> contact) and is never written from a received packet.
+  function _mcLastHeardPathLen(contact) {
+    if (!contact) return null;
+    const raw = contact.last_rx_path_len;
+    if (raw === null || raw === undefined || raw === '') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function _mcLastHeardHashChars(contact) {
+    const size = _mcPathHashSize(contact?.last_rx_path_hash_size, contact?.last_rx_path_hash_mode);
+    return Math.max(2, size * 2);
+  }
+
+  // The received path runs sender -> us. Slicing it gives the hops in that order;
+  // reversing gives us -> sender, the order the radio stores and the editor shows.
+  // Only fills the editor: the user still presses Save.
+  function _mcLastHeardRouteHopPrefixes(contact) {
+    const hopCount = _mcLastHeardPathLen(contact);
+    const pathHex = String(contact?.last_rx_path || '');
+    if (!contact || hopCount == null || hopCount <= 0 || hopCount === 255 || !pathHex) return [];
+    const hashChars = _mcLastHeardHashChars(contact);
+    const hops = [];
+    for (let i = 0; i < hopCount; i++) {
+      const hop = pathHex.slice(i * hashChars, (i + 1) * hashChars);
+      if (hop) hops.push(hop);
+    }
+    return hops.reverse();
   }
 
   function _mcPreferredPathHashMode(radioId, contact = null) {
@@ -14781,7 +14799,14 @@
     const st = _mcRouteEditor;
     const locked = !!(st.saving || st.alwaysFlood);
     const saveLabel = st.saving ? 'Saving…' : st.selected.length === 0 ? 'Set Direct Only' : 'Save route';
+    const contact = (mcContacts[st.radioId] || {})[st.contactId];
+    const rxLen = Number(contact && contact.last_rx_path_len);
+    const hasLastHeard = !!(contact && contact.last_rx_path && rxLen > 0 && rxLen !== 255);
+    const lastHeardBtn = hasLastHeard && !st.alwaysFlood
+      ? `<button class="btn" ${locked ? 'disabled' : ''} title="Fill the editor with the reverse of the last path heard from this contact (sender → us becomes us → sender). Nothing is saved until you press Save." onclick="mcRouteUseLastHeardPath()">Use last heard path (reversed)</button>`
+      : '';
     el.innerHTML = `
+      ${lastHeardBtn}
       <button class="btn" ${locked ? 'disabled' : ''} onclick="mcRouteClearPath()">Clear path</button>
       <button class="btn btn-net-mc active" ${locked ? 'disabled' : ''} onclick="saveMcRouteEditor(false)">${saveLabel}</button>`;
   }
@@ -15107,12 +15132,31 @@
     _mcRouteRefresh();
   }
 
+  // Convenience only: a received path runs sender -> us, the stored route runs
+  // us -> sender. This fills the editor with the reversed last-heard hops and
+  // saves nothing: the user still reviews it and presses Save (S543 OM-N).
+  function mcRouteUseLastHeardPath() {
+    const st = _mcRouteEditor;
+    if (!st || st.saving || st.alwaysFlood) return;
+    const contact = (mcContacts[st.radioId] || {})[st.contactId];
+    const hops = _mcLastHeardRouteHopPrefixes(contact);
+    if (!hops.length) return;
+    st.selected = hops;
+    st.pickTarget = null;
+    st.pickSource = null;
+    st.statusMessage = 'Last heard path loaded (reversed). Press Save to store it.';
+    st.statusKind = '';
+    _mcRouteRefresh();
+  }
+
   // Store a contact the route API returned and repaint what shows its path:
   // map markers, the Nodes list, and the DM path bar.
   function _mcApplyRouteContact(radioId, contact) {
     if (!mcContacts[radioId]) mcContacts[radioId] = {};
     const prev = mcContacts[radioId][contact.id] || {};
-    mcContacts[radioId][contact.id] = Object.assign({}, prev, contact);
+    const next = Object.assign({}, prev, contact);
+    Object.assign(next, _mcStoredRouteFieldsFromServer(contact));
+    mcContacts[radioId][contact.id] = next;
     renderMcMapMarkers();
     if (currentTab === 'nodes') renderLive();
     if (mcChatTab.startsWith('dm:')) _updateMcInput();
@@ -15255,7 +15299,7 @@
     const safeRid = jsSafe(item._rid || '');
     const safeContactId = jsSafe(item.id || (item.full_key || '').slice(0, 12));
     const safeName = jsSafe(label);
-    const hops = item.out_path_len ?? null;
+    const hops = _mcLastHeardPathLen(item);
     const radioConnected = mcLastStatus[item._rid]?.status === 'connected';
     const pathButton = !isLocal ? (radioConnected
       ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
@@ -15436,7 +15480,7 @@
       const safeContactId = jsSafe(c.id || (c.full_key || '').slice(0, 12));
       const safeRid = jsSafe(c._rid);
       const safeName = jsSafe(labelRaw);
-      const hops = c.out_path_len ?? null;
+      const hops = _mcLastHeardPathLen(c);
       const radioConnected = mcLastStatus[c._rid]?.status === 'connected';
       const popupDmButton = !isLocal && c.type !== 2
         ? (radioConnected
@@ -15841,10 +15885,31 @@
     return Object.values(best);
   }
 
+  // The stored outgoing route on a contact is RADIO TRUTH: it comes from the
+  // server (get_contacts / the archive / a route the user saved) and nowhere
+  // else. Merge it from the incoming server record only, so an in-memory copy
+  // polluted by an old client-made route is repaired on the next server load.
+  function _mcStoredRouteFieldsFromServer(rec) {
+    const src = rec || {};
+    const rawLen = src.out_path_len;
+    let len = -1;
+    if (rawLen !== null && rawLen !== undefined && rawLen !== '') {
+      const n = Number(rawLen);
+      if (Number.isFinite(n)) len = n;
+    }
+    return {
+      out_path_len: len,
+      out_path: typeof src.out_path === 'string' ? src.out_path : '',
+      out_path_hash_mode: src.out_path_hash_mode ?? null,
+      out_path_hash_size: src.out_path_hash_size ?? null,
+    };
+  }
+
   function _mergeMcContactRecord(prev, incoming) {
     const source = incoming || {};
     const merged = Object.assign({}, prev || {}, source);
-    if (!Object.prototype.hasOwnProperty.call(source, 'last_heard_ts')) delete merged.last_heard_ts;
+    Object.assign(merged, _mcStoredRouteFieldsFromServer(source));
+    if (Object.prototype.hasOwnProperty.call(source, 'last_heard_ts')) delete merged.last_heard_ts;
     const lat = Number(merged.latitude ?? merged.lat);
     const lon = Number(merged.longitude ?? merged.lon);
     if (merged.latitude != null || merged.longitude != null || merged.lat != null || merged.lon != null) {
@@ -15926,10 +15991,10 @@
     const c      = _mcFindContact(radioId, fromId, overrideName);
     const isLocal = !!c?.is_local || (!!radioId && _mcIsOwnContact(radioId, fromId));
     const name   = c?.long_name || overrideName || fromId?.slice(0, 10) || '?';
-    const hops   = c?.out_path_len ?? -1;
-    const path   = isLocal ? '' : (c?.out_path || '');
+    const hops   = _mcLastHeardPathLen(c);
+    const path   = isLocal ? '' : (c?.last_rx_path || '');
     const seen   = _mcContactSeenLabel(c);
-    const hopStr = isLocal ? "This radio's own node" : (c ? (hops >= 0 ? mcPathHopLabel(hops) : 'Path unknown') : 'Not in contacts');
+    const hopStr = isLocal ? "This radio's own node" : (c ? (hops != null ? mcPathHopLabel(hops) : 'Path unknown') : 'Not in contacts');
     const meta   = c ? mcContactMetaLabel(c, radioId) : '';
     const markerId  = c?.id || (fromId !== '?' ? fromId.slice(0, 12) : '');
     const hasMarker = !!mcMapMarkerById[markerId];
@@ -15948,8 +16013,10 @@
           c.last_heard_ts = bestMsg.ts;
           c.last_seen_ts  = bestMsg.ts;
         }
-        if (c.out_path_len == null && bestMsg.path_len != null && bestMsg.path_len !== 255) c.out_path_len = bestMsg.path_len;
-        if (!c.out_path     && bestMsg.path)                    c.out_path     = bestMsg.path;
+        if (c.last_rx_path_len == null && bestMsg.path_len != null && bestMsg.path_len !== 255) c.last_rx_path_len = bestMsg.path_len;
+        if (!c.last_rx_path && bestMsg.path) c.last_rx_path = bestMsg.path;
+        if (c.last_rx_path_hash_size == null && bestMsg.path_hash_size != null) c.last_rx_path_hash_size = bestMsg.path_hash_size;
+        if (c.last_rx_path_hash_mode == null && bestMsg.path_hash_mode != null) c.last_rx_path_hash_mode = bestMsg.path_hash_mode;
       }
     }
 
@@ -16277,7 +16344,7 @@
       const _rawLabel = c.long_name || c.name || id || '?';
       const displayLabel = _rawLabel.match(/^[0-9a-f]{6,}$/i) ? (id ? id.slice(0,4)+'…' : '?') : _rawLabel;
       const name    = `${mcContactPrefixChip(c, c._rid || c.radio_id || null)}${escHtml(displayLabel)}`;
-      const hopLen  = c.out_path_len ?? -1;
+      const hopLen  = _mcLastHeardPathLen(c) ?? -1;
       const hopLabel = mcPathHopLabel(hopLen);
       const hopColor = mcPathHopColor(hopLen);
       const borderC  = hopLen === 255 ? '#38bdf8' : hopLen === 0 ? '#22c55e' : hopLen > 0 ? '#3b82f6' : 'rgba(148,163,184,0.35)';
@@ -16346,16 +16413,16 @@
     const typeIdx   = (typeof c.type === 'number' ? c.type : parseInt(c.type)) || 0;
     const typeLabel = _MC_TYPE_LABELS[typeIdx] || '?';
     const typeColor = _MC_TYPE_COLORS[typeIdx] || 'var(--muted)';
-    const hopLen    = c.out_path_len ?? -1;
+    const hopLen    = _mcLastHeardPathLen(c) ?? -1;
     const hopLabel  = mcPathHopLabel(hopLen);
     const hopColor  = mcPathHopColor(hopLen);
-    const hashBytes = c.out_path_hash_size ?? (c.out_path_hash_mode != null ? c.out_path_hash_mode + 1 : null);
+    const hashBytes = c.last_rx_path_hash_size ?? (c.last_rx_path_hash_mode != null ? c.last_rx_path_hash_mode + 1 : null);
     const hashBadge = hashBytes != null ? `<span style="font-size:9px;padding:1px 4px;border-radius:3px;background:rgba(148,163,184,0.1);color:var(--muted);margin-left:6px;vertical-align:1px">${hashBytes}B/hop</span>` : '';
     const lat       = c.latitude ?? c.lat;
     const lon       = c.longitude ?? c.lon;
     const hasGps    = lat != null && lon != null;
     const ts        = _mcContactSeenLabel(c);
-    const pathHex   = c.out_path || '';
+    const pathHex   = c.last_rx_path || '';
     const safeId    = jsSafe(id);
     const safeRid   = jsSafe(rid);
     const safeName  = jsSafe(name);
@@ -19246,7 +19313,7 @@
       title.textContent = entry.name || '?';
       const chanLabel = mcKnownChannels[entry.channel] || (entry.channel === 0 ? 'Public channel' : `Channel ${entry.channel}`);
       const hopLabel = _mcMessageHopMeta(entry, msgMeta.path)?.detail || 'Unknown';
-      const msgHashBytes = entry.pathHashSize ?? (entry.pathHashMode != null ? Number(entry.pathHashMode) + 1 : null) ?? (() => { const c = (mcContacts[entry.radioId] || {})[entry.fromId]; return c?.out_path_hash_size ?? (c?.out_path_hash_mode != null ? c.out_path_hash_mode + 1 : null); })();
+      const msgHashBytes = entry.pathHashSize ?? (entry.pathHashMode != null ? Number(entry.pathHashMode) + 1 : null) ?? (() => { const c = (mcContacts[entry.radioId] || {})[entry.fromId]; return c?.last_rx_path_hash_size ?? (c?.last_rx_path_hash_mode != null ? c.last_rx_path_hash_mode + 1 : null); })();
       const msgHashSuffix = msgHashBytes != null ? ` · ${msgHashBytes}B/hop` : '';
       const altMeta = _mcAltPathMeta(entry);
       const confMeta = _mcRxConfidenceMeta(entry);
@@ -19309,7 +19376,7 @@
     const contact = realContact || cached;
     const lat = contact?.latitude ?? contact?.lat ?? null;
     const lon = contact?.longitude ?? contact?.lon ?? null;
-    let hopLen = data.path_len ?? contact?.out_path_len ?? -1;
+    let hopLen = data.path_len ?? contact?.last_rx_path_len ?? -1;
     const [radioLat, radioLon] = _mcSenseRadioPos(data.radio_id);
     let routeQuality = 'inferred';
     let pathResult = decodeMcEventPath(data, lat, lon, radioLat, radioLon, data.radio_id);
@@ -19456,7 +19523,10 @@
               .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
               .then(cd => {
                 if (!mcContacts[n.id]) mcContacts[n.id] = {};
-                (cd.contacts || []).forEach(c => { mcContacts[n.id][c.id] = c; });
+                (cd.contacts || []).forEach(c => {
+                  const prev = mcContacts[n.id][c.id] || {};
+                  mcContacts[n.id][c.id] = _mergeMcContactRecord(prev, c);
+                });
                 _mcKnownFirstList(n.id, cd.contacts);
                 _mcRefreshDmContactNames(n.id);
                 renderMcMapMarkers();
@@ -21761,11 +21831,13 @@
       _mcPingPathActive = true;
       if (cLat != null) setTimeout(() => leafletMap && leafletMap.panTo([cLat, cLon]), 80);
     }
-    // Update contact's last_seen in local cache so map popup reflects the ping
+    // Update contact's last_seen in local cache so map popup reflects the ping.
+    // The observed response path is how we last HEARD this contact: last_rx_*,
+    // never the stored outgoing route out_path* (S543 OM-N).
     _mcUpdateContactLastSeen(data.radio_id, data.pubkey_pre, {
-      out_path_len: data.observed_path_len,
-      out_path: data.observed_path,
-      out_path_hash_size: data.observed_path_hash_size,
+      last_rx_path_len: data.observed_path_len,
+      last_rx_path: data.observed_path,
+      last_rx_path_hash_size: data.observed_path_hash_size,
       snr: data.observed_snr ?? data.last_snr,
       rssi: data.observed_rssi ?? data.last_rssi,
     });
@@ -21839,6 +21911,41 @@
     return 0;
   }
 
+  // A received mc_message carries the path the packet ARRIVED on (sender -> us).
+  // That is "how we last heard this contact": store it in last_rx_* only.
+  // out_path* is the radio's STORED outgoing route (us -> contact) and must
+  // never be written from a received packet (S543 OM-N).
+  function _mcNoteReceivedMessageOnContact(data) {
+    if (!data || data.sent) return;
+    // If from_id is missing/unknown, try to touch the contact by name from embedded "Name: text"
+    if ((!data.from_id || data.from_id === '?') && data.text) {
+      const colon = data.text.indexOf(': ');
+      if (colon > 0 && colon < 50) {
+        const embName = data.text.slice(0, colon);
+        const fc = _mcFindContact(data.radio_id, null, embName);
+        if (fc) {
+          const now = Math.floor(Date.now() / 1000);
+          fc.last_heard_ts = now;
+          fc.last_seen_ts  = now;
+          fc.last_seen = 'just now';
+          if (data.path_len != null) fc.last_rx_path_len = data.path_len;
+          if (data.path      != null) fc.last_rx_path     = data.path;
+          if (data.path_hash_mode != null) fc.last_rx_path_hash_mode = data.path_hash_mode;
+          if (data.path_hash_size != null) fc.last_rx_path_hash_size = data.path_hash_size;
+          if (data.rx_snr    != null) fc.snr          = data.rx_snr;
+        }
+      }
+    }
+    _mcTouchContactActivity(data.radio_id, data.from_id, {
+      last_rx_path_len: data.path_len,
+      last_rx_path: data.path,
+      last_rx_path_hash_mode: data.path_hash_mode,
+      last_rx_path_hash_size: data.path_hash_size,
+      snr: data.rx_snr,
+      rssi: data.rx_rssi,
+    });
+  }
+
   function _mcTouchContactActivity(radioId, pubkeyPre, extra = {}) {
     if (!radioId || !pubkeyPre) return;
     const pre = pubkeyPre.slice(0, 12);
@@ -21849,10 +21956,12 @@
     contact.last_heard_ts = now;
     if (!contact.last_advert && extra.markAdvert) contact.last_advert = now;
     contact.last_seen = 'just now';
-    if (extra.out_path_len != null) contact.out_path_len = extra.out_path_len;
-    if (extra.out_path != null) contact.out_path = extra.out_path;
-    if (extra.out_path_hash_mode != null) contact.out_path_hash_mode = extra.out_path_hash_mode;
-    if (extra.out_path_hash_size != null) contact.out_path_hash_size = extra.out_path_hash_size;
+    // Only last-heard path fields are writable here. out_path* belongs to the
+    // radio's stored outgoing route and is never set from packet activity.
+    if (extra.last_rx_path_len != null) contact.last_rx_path_len = extra.last_rx_path_len;
+    if (extra.last_rx_path != null) contact.last_rx_path = extra.last_rx_path;
+    if (extra.last_rx_path_hash_mode != null) contact.last_rx_path_hash_mode = extra.last_rx_path_hash_mode;
+    if (extra.last_rx_path_hash_size != null) contact.last_rx_path_hash_size = extra.last_rx_path_hash_size;
     if (extra.snr != null) contact.snr = extra.snr;
     if (extra.rssi != null) contact.rssi = extra.rssi;
     renderMcMapMarkers();
@@ -28323,7 +28432,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       .map(c => {
         const id = c.id || c.full_key;
         const name = c.long_name || c.name || c.short_name || id;
-        return { id, name, type: c.type, seen: _mcContactSeenLabel(c), hops: c.out_path_len ?? -1 };
+        return { id, name, type: c.type, seen: _mcContactSeenLabel(c), hops: _mcLastHeardPathLen(c) ?? -1 };
       })
       .filter(c => !q || [c.name, c.id].some(v => String(v || '').toLowerCase().includes(q)))
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -28515,7 +28624,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       'Last Heard / Seen': seenTs ? _formatAppDateTime(seenTs) : '',
       Notes: [
         c.last_snr != null ? `Signal: SNR ${c.last_snr} dB` : '',
-        c.out_path_len != null ? `Hops: ${mcPathHopLabel(c.out_path_len, true)}` : '',
+        _mcLastHeardPathLen(c) != null ? `Hops: ${mcPathHopLabel(_mcLastHeardPathLen(c), true)}` : '',
         `Distance: ${_mcNodeDistanceLabel(c, radioId || '')}`,
       ].filter(Boolean).join('\n'),
     }) : _tocStructuredMarkdown({
@@ -28524,7 +28633,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       'Network / Channel': 'MeshCore',
       'First Heard': '',
       Signal: c.last_snr != null ? `SNR ${c.last_snr} dB` : '',
-      Hops: c.out_path_len != null ? mcPathHopLabel(c.out_path_len, true) : '',
+      Hops: _mcLastHeardPathLen(c) != null ? mcPathHopLabel(_mcLastHeardPathLen(c), true) : '',
       Distance: _mcNodeDistanceLabel(c, radioId || ''),
       Position: '',
       'Action / Follow-up': '',

@@ -16,7 +16,16 @@ from helpers import (
     push_to_sse,
     remember_fixed_node_position,
 )
-from mesh import DEVICE_ROLES, LORA_REGIONS, MODEM_PRESETS, get_iface_by_radio, get_mt_neighbor_info_config, get_mt_radio_info
+from mesh import (
+    DEVICE_ROLES,
+    LORA_REGIONS,
+    MODEM_PRESETS,
+    get_iface_by_radio,
+    get_mt_neighbor_info_config,
+    get_mt_radio_info,
+    get_mt_stats_snapshot,
+    request_mt_own_stats,
+)
 from state import chat_lock, chat_messages, connections, connections_lock
 from routes.mc import _qr_svg
 import logging
@@ -200,6 +209,9 @@ def api_radio_config_get(radio_id):
             "neighbor_info_transmit_lora": neighbor_info["transmit_over_lora"],
             "neighbor_info_min_interval":     NEIGHBOR_INFO_MIN_INTERVAL,
             "neighbor_info_default_interval": NEIGHBOR_INFO_DEFAULT_INTERVAL,
+            # own-radio stats captured from TELEMETRY_APP (memory only; restart
+            # clears until the radio sends again) — S543 OM-INFO
+            "stats": get_mt_stats_snapshot(radio_id),
             # device
             "role":                  role,
             "led_heartbeat_disabled": led_heartbeat_disabled,
@@ -257,6 +269,46 @@ def api_radio_config_get(radio_id):
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ---------------------------------------------------------------------------
+# Own-radio Info (S543 OM-INFO): LocalStats + deviceMetrics
+# ---------------------------------------------------------------------------
+
+@bp.route("/api/radio/<radio_id>/stats")
+def api_radio_stats_get(radio_id):
+    """Latest own-radio stats (captured from TELEMETRY_APP by the own node)."""
+    iface = get_iface_by_radio(radio_id)
+    if not iface:
+        return jsonify({"error": "Radio not connected"}), 503
+    return jsonify({"ok": True, "stats": get_mt_stats_snapshot(radio_id)})
+
+
+@bp.route("/api/radio/<radio_id>/stats/refresh", methods=["POST"])
+def api_radio_stats_refresh(radio_id):
+    """Ask the OWN radio for fresh LocalStats over the local link only.
+
+    The request is addressed to the radio's own node number, which firmware
+    Router::sendLocal() handles locally (no LoRa transmission; see
+    mesh.request_mt_own_stats and the firmware references there).
+    """
+    iface = get_iface_by_radio(radio_id)
+    if not iface:
+        return jsonify({"error": "Radio not connected"}), 503
+    try:
+        fetched, err = request_mt_own_stats(radio_id)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 503
+    except Exception as e:
+        log.warning(f"[MT] own stats refresh failed: {e}")
+        return jsonify({"error": str(e)}), 500
+    return jsonify({
+        "ok": True,
+        "fetched": bool(fetched),
+        "error": err,
+        "radio_info": get_mt_radio_info(iface),
+        "stats": get_mt_stats_snapshot(radio_id),
+    })
 
 
 @bp.route("/api/radio/<radio_id>/owner", methods=["POST"])

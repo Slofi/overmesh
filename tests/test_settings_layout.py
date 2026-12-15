@@ -31,7 +31,9 @@ SETTINGS_IDS_BEFORE_S472 = (
     'mc-add-type-tcp', 'mc-auto-add-contacts', 'mc-auto-add-status', 'mc-ch-edit-title', 'mc-ch-key-hex',
     'mc-ch-key-type', 'mc-ch-name', 'mc-channel-edit', 'mc-channels-list', 'mc-channels-remove-status',
     'mc-channels-section', 'mc-channels-status', 'mc-coords-lat', 'mc-coords-lon', 'mc-coords-prec-val',
-    'mc-coords-precision', 'mc-debug-btn', 'mc-device-info-content', 'mc-device-name-input', 'mc-force-flood',
+    # S543 OM-INFO: mc-device-info-content and mc-stats-content were deliberately
+    # moved into the new radio Info card (mc-info-content) so there is ONE copy.
+    'mc-coords-precision', 'mc-debug-btn', 'mc-device-name-input', 'mc-force-flood',
     'mc-force-flood-status', 'mc-import-ch-name-preview', 'mc-import-ch-secret-preview', 'mc-import-ch-slot',
     'mc-import-channel-link', 'mc-import-channel-preview', 'mc-import-channel-section', 'mc-import-channel-status',
     'mc-import-contact-section', 'mc-import-link', 'mc-import-status', 'mc-loc-policy-btn',
@@ -41,7 +43,7 @@ SETTINGS_IDS_BEFORE_S472 = (
     'mc-scope-default-label', 'mc-scope-discover-btn', 'mc-scope-discover-chips', 'mc-scope-discover-results',
     'mc-scope-discover-sources', 'mc-scope-discover-status', 'mc-scope-fw-note', 'mc-scope-per-channel',
     'mc-scope-region-add', 'mc-scope-region-chips', 'mc-scope-region-presets', 'mc-scope-status',
-    'mc-settings-radio-select', 'mc-stats-content', 'mc-tx-power', 'mc-tx-power-max', 'mt-api-key-input',
+    'mc-settings-radio-select', 'mc-tx-power', 'mc-tx-power-max', 'mt-api-key-input',
     'mt-cleanup-days', 'mt-cleanup-enabled', 'mt-cleanup-status', 'mt-import-ch-key-preview',
     'mt-import-ch-name-preview', 'mt-import-ch-slot', 'mt-import-channel-link', 'mt-import-channel-preview',
     'mt-import-channel-status', 'mt-key-status', 'node-cfg-actions-status', 'node-cfg-bluetooth-status',

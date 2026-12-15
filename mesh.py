@@ -13,6 +13,7 @@ import time
 import meshtastic.serial_interface
 import meshtastic.tcp_interface
 from meshtastic import config_pb2
+from meshtastic.protobuf import portnums_pb2, telemetry_pb2
 from pubsub import pub
 
 from bot import handle_bot_command
@@ -27,6 +28,7 @@ from state import (
     chat_lock, chat_messages,
     connections, connections_lock,
     mt_last_heard, mt_last_heard_lock, mt_via_mqtt, mt_last_relay, mt_node_position,
+    mt_own_stats, mt_own_stats_lock, mt_own_stats_cond,
     pending_acks, pending_acks_lock,
     waypoints_cache, waypoints_lock,
     _tr_pending, _tr_pending_lock,
@@ -498,6 +500,229 @@ def get_mt_neighbor_info_config(iface):
 
 
 # ---------------------------------------------------------------------------
+# Own-radio telemetry (S543 OM-INFO: LocalStats + deviceMetrics)
+# ---------------------------------------------------------------------------
+# How the Meshtastic firmware delivers these to a connected client (verified in
+# meshtastic/firmware v2.7.8 / v2.7.10; v2.8.3 keeps the same shape):
+#   * DeviceTelemetryModule::runOnce() (src/modules/Telemetry/DeviceTelemetry.cpp
+#     :33-40) sends deviceMetrics to the PHONE every 60 s and LocalStats to the
+#     PHONE every 15 min (`sendStatsToPhoneIntervalMs`, DeviceTelemetry.h:48-49;
+#     sendLocalStatsToPhone(), DeviceTelemetry.cpp:157-165). Both carry
+#     from == own node number and never need a LoRa transmission by us.
+#   * A local, NON-RF request exists too: DeviceTelemetryModule::allocReply()
+#     (DeviceTelemetry.cpp:64-88) answers a TELEMETRY_APP packet carrying the
+#     local_stats variant and want_response. Router::sendLocal()
+#     (src/mesh/Router.cpp:178-187) sends any packet addressed to the own node
+#     (isToUs() = p->to == nodeDB->getNodeNum(), src/mesh/NodeDB.cpp:450-454)
+#     straight into the local receive queue and never calls send()/the radio.
+#     The reply is addressed to our own node too and reaches the client via
+#     RoutingModule -> handleFromRadio -> sendToPhone
+#     (src/modules/RoutingModule.cpp:35-38, src/mesh/MeshService.cpp:113).
+#   * The firmware rate-limits TELEMETRY_APP packets from the phone to one per
+#     10 s (src/mesh/PhoneAPI.cpp:693-703); _MT_STATS_MIN_REQUEST_INTERVAL mirrors
+#     that so the UI does not silently lose a request.
+# NOTE: noise_floor is in LocalStats since the proto has it, but firmware starts
+# filling it in 2.7.25; older radios send 0/omit it -> UI shows "-".
+
+_MT_STATS_MIN_REQUEST_INTERVAL = 10.0
+_MT_STATS_FETCH_TIMEOUT = 3.0
+
+
+def _mt_pick(d, *keys):
+    if not isinstance(d, dict):
+        return None
+    for key in keys:
+        if key in d and d[key] is not None:
+            return d[key]
+    return None
+
+
+def _mt_packet_from_num(packet):
+    """Seed sender node number from a received packet (int `from`, else fromId)."""
+    if not isinstance(packet, dict):
+        return None
+    raw = packet.get("from")
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if raw is not None and not isinstance(raw, bool):
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            pass
+    return _node_num_from_id(packet.get("fromId"))
+
+
+def parse_mt_local_stats(telemetry):
+    """Normalise decoded Telemetry.localStats (camelCase or snake_case)."""
+    if not isinstance(telemetry, dict):
+        return None
+    ls = _mt_pick(telemetry, "localStats", "local_stats")
+    if not isinstance(ls, dict) or not ls:
+        return None
+    out = {
+        "uptime_seconds": _proto_int(_mt_pick(ls, "uptimeSeconds", "uptime_seconds")),
+        "channel_utilization": _proto_float(_mt_pick(ls, "channelUtilization", "channel_utilization")),
+        "air_util_tx": _proto_float(_mt_pick(ls, "airUtilTx", "air_util_tx")),
+        "num_packets_tx": _proto_int(_mt_pick(ls, "numPacketsTx", "num_packets_tx")),
+        "num_packets_rx": _proto_int(_mt_pick(ls, "numPacketsRx", "num_packets_rx")),
+        "num_packets_rx_bad": _proto_int(_mt_pick(ls, "numPacketsRxBad", "num_packets_rx_bad")),
+        "num_online_nodes": _proto_int(_mt_pick(ls, "numOnlineNodes", "num_online_nodes")),
+        "num_total_nodes": _proto_int(_mt_pick(ls, "numTotalNodes", "num_total_nodes")),
+        "num_rx_dupe": _proto_int(_mt_pick(ls, "numRxDupe", "num_rx_dupe")),
+        "num_tx_relay": _proto_int(_mt_pick(ls, "numTxRelay", "num_tx_relay")),
+        "num_tx_relay_canceled": _proto_int(_mt_pick(ls, "numTxRelayCanceled", "num_tx_relay_canceled")),
+        "num_tx_dropped": _proto_int(_mt_pick(ls, "numTxDropped", "num_tx_dropped")),
+        "heap_total_bytes": _proto_int(_mt_pick(ls, "heapTotalBytes", "heap_total_bytes")),
+        "heap_free_bytes": _proto_int(_mt_pick(ls, "heapFreeBytes", "heap_free_bytes")),
+        "noise_floor": _proto_int(_mt_pick(ls, "noiseFloor", "noise_floor")),
+    }
+    return out if any(v is not None for v in out.values()) else None
+
+
+def parse_mt_device_metrics(telemetry):
+    """Normalise decoded Telemetry.deviceMetrics (camelCase or snake_case)."""
+    if not isinstance(telemetry, dict):
+        return None
+    dm = _mt_pick(telemetry, "deviceMetrics", "device_metrics")
+    if not isinstance(dm, dict) or not dm:
+        return None
+    out = {
+        "battery_level": _proto_int(_mt_pick(dm, "batteryLevel", "battery_level")),
+        "voltage": _proto_float(_mt_pick(dm, "voltage")),
+        "channel_utilization": _proto_float(_mt_pick(dm, "channelUtilization", "channel_utilization")),
+        "air_util_tx": _proto_float(_mt_pick(dm, "airUtilTx", "air_util_tx")),
+        "uptime_seconds": _proto_int(_mt_pick(dm, "uptimeSeconds", "uptime_seconds")),
+    }
+    return out if any(v is not None for v in out.values()) else None
+
+
+def capture_own_telemetry(radio_id, decoded, packet, own_num, now=None):
+    """Capture LocalStats/deviceMetrics ONLY from the radio's own node.
+
+    The sender must equal this radio's myInfo.my_node_num; a packet from any
+    other node (even another node running firmware that sends LocalStats) is
+    ignored, never shown as ours.
+    """
+    if not radio_id or not isinstance(decoded, dict) or not isinstance(packet, dict):
+        return False
+    if isinstance(own_num, bool) or not isinstance(own_num, int) or own_num <= 0:
+        return False
+    if decoded.get("portnum") not in (None, "", "TELEMETRY_APP"):
+        return False
+    from_num = _mt_packet_from_num(packet)
+    if from_num is None or from_num != own_num:
+        return False
+    telemetry = decoded.get("telemetry")
+    if not isinstance(telemetry, dict):
+        telemetry = decoded
+    local_stats = parse_mt_local_stats(telemetry)
+    device_metrics = parse_mt_device_metrics(telemetry)
+    if local_stats is None and device_metrics is None:
+        return False
+    ts = int(time.time() if now is None else now)
+    mono = time.monotonic()
+    with mt_own_stats_cond:
+        entry = mt_own_stats.setdefault(radio_id, {})
+        entry["node_num"] = own_num
+        if local_stats is not None:
+            entry["local_stats"] = local_stats
+            entry["local_stats_ts"] = ts
+            entry["local_stats_mono"] = mono
+        if device_metrics is not None:
+            entry["device_metrics"] = device_metrics
+            entry["device_metrics_ts"] = ts
+            entry["device_metrics_mono"] = mono
+        mt_own_stats_cond.notify_all()
+    return True
+
+
+def get_mt_stats_snapshot(radio_id, now=None):
+    """API view of the latest own-radio stats (memory only; restart clears)."""
+    now = int(time.time() if now is None else now)
+    with mt_own_stats_lock:
+        raw = dict(mt_own_stats.get(radio_id) or {})
+    ls = raw.get("local_stats") if isinstance(raw.get("local_stats"), dict) else None
+    dm = raw.get("device_metrics") if isinstance(raw.get("device_metrics"), dict) else None
+    ls_ts = raw.get("local_stats_ts") if ls is not None else None
+    dm_ts = raw.get("device_metrics_ts") if dm is not None else None
+    return {
+        "node_num": raw.get("node_num"),
+        "has_local_stats": ls is not None,
+        "local_stats": dict(ls) if ls else None,
+        "local_stats_ts": ls_ts,
+        "local_stats_age_secs": (max(0, now - int(ls_ts)) if ls_ts else None),
+        "device_metrics": dict(dm) if dm else None,
+        "device_metrics_ts": dm_ts,
+        "device_metrics_age_secs": (max(0, now - int(dm_ts)) if dm_ts else None),
+        "fetch_supported": True,
+    }
+
+
+def request_mt_own_stats(radio_id, timeout=None):
+    """Ask the OWN radio for fresh LocalStats over the LOCAL link only.
+
+    Returns (fetched: bool, error: str|None). Raises RuntimeError when the
+    radio is unavailable or has no own node number.
+
+    The request is addressed to the radio's own node number; firmware
+    Router::sendLocal() handles isToUs() locally and never transmits it over
+    LoRa (see the header comment above). No sendTelemetry/sendText is used.
+    """
+    iface = get_iface_by_radio(radio_id)
+    if not iface:
+        raise RuntimeError("Radio not connected")
+    myinfo = getattr(iface, "myInfo", None)
+    own_num = getattr(myinfo, "my_node_num", None)
+    if isinstance(own_num, bool) or not isinstance(own_num, int) or own_num <= 0:
+        raise RuntimeError("Radio has not reported its own node number yet")
+    send = getattr(iface, "sendData", None)
+    if not callable(send):
+        raise RuntimeError("This radio connection cannot request local statistics")
+    now = time.time()
+    with mt_own_stats_cond:
+        entry = mt_own_stats.get(radio_id) or {}
+        last = entry.get("last_fetch_attempt_ts") or 0
+        wait = _MT_STATS_MIN_REQUEST_INTERVAL - (now - last)
+        if wait > 0:
+            return False, (
+                "Requested less than 10 s ago; the radio accepts one telemetry "
+                f"request every 10 s (try again in {int(wait) + 1} s)."
+            )
+        mt_own_stats.setdefault(radio_id, {})["last_fetch_attempt_ts"] = now
+        started_mono = time.monotonic()
+    req = telemetry_pb2.Telemetry()
+    req.local_stats.CopyFrom(telemetry_pb2.LocalStats())
+    try:
+        send(
+            req,
+            destinationId=own_num,
+            portNum=portnums_pb2.PortNum.TELEMETRY_APP,
+            wantResponse=True,
+            wantAck=False,
+            channelIndex=0,
+        )
+    except Exception as e:
+        # Nothing reached the radio, so do not hold the 10 s cooldown.
+        with mt_own_stats_cond:
+            target = mt_own_stats.get(radio_id)
+            if isinstance(target, dict):
+                target["last_fetch_attempt_ts"] = last
+        return False, f"Local statistics request failed: {e}"
+    wait_for = _MT_STATS_FETCH_TIMEOUT if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.0, wait_for)
+    with mt_own_stats_cond:
+        while True:
+            cur = mt_own_stats.get(radio_id) or {}
+            if ((cur.get("local_stats_mono") or 0) > started_mono
+                    and cur.get("local_stats") is not None):
+                return True, None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False, f"No answer from the radio within {wait_for:g} s."
+            mt_own_stats_cond.wait(remaining)
+
+
+# ---------------------------------------------------------------------------
 # Packet handler
 # ---------------------------------------------------------------------------
 
@@ -600,6 +825,17 @@ def on_text_receive(packet, interface):
                     "rssi": packet.get("rxRssi"),
                     "relay_node": _relay,
                 }))
+
+        # Own-radio telemetry (S543 OM-INFO: LocalStats + deviceMetrics).
+        # Only the radio whose myInfo.my_node_num matches the sender is ours;
+        # a LocalStats packet from any other node is ignored, never shown as ours.
+        if portnum == "TELEMETRY_APP":
+            try:
+                _srid = _rid or _radio_id_for_iface(interface)
+                _own_num = getattr(getattr(interface, "myInfo", None), "my_node_num", None)
+                capture_own_telemetry(_srid, decoded, packet, _own_num)
+            except Exception as _e:
+                log.debug(f"[mt-stats] own telemetry capture skipped: {_e}")
 
         # Heard-log: one row per decoded packet, every portnum. Formatting +
         # queueing only (no disk I/O here); a disabled log does nothing at all.

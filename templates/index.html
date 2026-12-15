@@ -1100,6 +1100,18 @@
 
       <div id="node-cfg-content" style="display:none">
 
+        <!-- Own-radio Info (S543 OM-INFO): not inside a collapsed group -->
+        <div class="st-info-card" id="mt-info-section">
+          <div class="st-sub-row" style="margin-bottom:6px">
+            <div class="st-sub" style="margin:0">Info</div>
+            <span id="mt-info-asof" class="st-unit" style="margin:0">as of -</span>
+            <button class="btn btn-mini" style="margin-left:auto" onclick="refreshMtInfo(this)" title="Ask this radio for fresh statistics over the local connection (no LoRa transmission)">↻ Refresh</button>
+          </div>
+          <div id="mt-info-content" class="st-kv-wrap" style="color:var(--muted);font-size:12px">-</div>
+          <div id="mt-info-status" class="st-status"></div>
+          <div id="mt-info-hint" class="st-hint" style="margin-top:6px">Updated whenever the radio sends its stats (every 15 min). Refresh asks this radio over the local link, no LoRa transmission. Last values are held in memory; restarting OverMesh clears them until the radio sends again.</div>
+        </div>
+
         <details class="st-group" data-key="mt-identity" open>
           <summary><span class="st-group-title">Identity &amp; role</span><span class="st-group-hint" id="node-cfg-hw"></span></summary>
           <div class="st-group-body">
@@ -1565,6 +1577,18 @@
         </div>
       </div>
 
+      <!-- Own-radio Info (S543 OM-INFO): same layout as MT, above the groups -->
+      <div class="st-info-card" id="mc-info-section">
+        <div class="st-sub-row" style="margin-bottom:6px">
+          <div class="st-sub" style="margin:0">Info</div>
+          <span id="mc-info-asof" class="st-unit" style="margin:0">as of -</span>
+          <button class="btn btn-mini" style="margin-left:auto" onclick="loadMcInfo(mcSettingsRadioId || activeMcRadioId)" title="Fetch fresh device info and statistics from this radio">↻ Refresh</button>
+        </div>
+        <div id="mc-info-content" class="st-kv-wrap" style="color:var(--muted);font-size:12px">-</div>
+        <div id="mc-info-status" class="st-status"></div>
+        <div id="mc-info-hint" class="st-hint" style="margin-top:6px">Loaded fresh from this radio when the section is opened; ↻ Refresh fetches it again.</div>
+      </div>
+
       <details class="st-group" data-key="mc-radio" open>
         <summary><span class="st-group-title">Radio</span><span class="st-group-hint">frequency, bandwidth, SF, CR, TX power</span></summary>
         <div class="st-group-body">
@@ -1815,20 +1839,8 @@
       </details>
 
       <details class="st-group" data-key="mc-device">
-        <summary><span class="st-group-title">Device</span><span class="st-group-hint">info, live stats, reboot, debug</span></summary>
+        <summary><span class="st-group-title">Device</span><span class="st-group-hint">reboot, debug</span></summary>
         <div class="st-group-body">
-          <div class="st-sub-row">
-            <div class="st-sub" style="margin:0">Device info</div>
-            <button class="btn btn-mini" onclick="loadMcDeviceInfo()" title="Query device for fresh info">↻ Refresh</button>
-          </div>
-          <div id="mc-device-info-content" class="st-kv-wrap" style="color:var(--muted);font-size:12px">-</div>
-
-          <div class="st-sub-row st-sub-gap">
-            <div class="st-sub" style="margin:0">Node stats</div>
-            <button class="btn btn-mini" onclick="loadMcStats()" title="Fetch live stats from this MC radio">↻ Fetch</button>
-          </div>
-          <div id="mc-stats-content" class="st-kv-wrap" style="color:var(--muted);font-size:12px">-</div>
-
           <div class="st-danger">
             <div class="st-sub" style="margin-top:0">Device actions</div>
             <div class="st-row">

@@ -2037,6 +2037,16 @@
     .st-empty-toggle:hover { color: var(--accent); }
     .st-kv-wrap { overflow-x: auto; max-width: 760px; }
     .st-kv-wrap td { word-break: break-all; }
+    /* Own-radio Info card (S543 OM-INFO): same block layout for MT and MC */
+    .st-info-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg2);
+      padding: 10px 12px 8px;
+      margin-bottom: 14px;
+    }
+    .st-info-card .st-info-table { border-collapse: collapse; font-size: 12px; }
+    .st-info-card .st-info-table td { padding: 2px 16px 2px 0; vertical-align: top; }
     /* App tab */
     .st-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 18px; align-items: center; }
     .st-form-label { font-size: 12px; color: var(--muted); white-space: nowrap; }

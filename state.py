@@ -101,3 +101,20 @@ _bot_config_cache_lock = threading.Lock()
 
 _motd_last_sent_per_radio = {}          # {radio_id: last_fired_timestamp}
 _motd_event               = threading.Event()   # wake scheduler early on config change
+
+# ---------------------------------------------------------------------------
+# Own-radio telemetry (S543 OM-INFO)
+# ---------------------------------------------------------------------------
+# Latest LocalStats + deviceMetrics captured from TELEMETRY_APP packets sent by
+# EACH OWN Meshtastic radio (packet from == that radio's myInfo.my_node_num).
+# Memory only: last values survive a page reload (served by the API) but a
+# process restart clears them until the radio sends again.
+#   {radio_id: {
+#       "node_num": int,
+#       "local_stats": {...} | None, "local_stats_ts": int, "local_stats_mono": float,
+#       "device_metrics": {...} | None, "device_metrics_ts": int, "device_metrics_mono": float,
+#       "last_fetch_attempt_ts": float,
+#   }}
+mt_own_stats      = {}
+mt_own_stats_lock = threading.Lock()
+mt_own_stats_cond = threading.Condition(mt_own_stats_lock)

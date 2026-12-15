@@ -24015,12 +24015,14 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     }
     // Only query device if connected
     if (s.status === 'connected') {
-      loadMcDeviceInfo(radioId);
+      loadMcInfo(radioId);
       loadMcChannelsList(radioId);
     } else {
-      const di = document.getElementById('mc-device-info-content');
+      const info = document.getElementById('mc-info-content');
+      const asof = document.getElementById('mc-info-asof');
       const cl = document.getElementById('mc-channels-list');
-      if (di) di.textContent = 'Not connected.';
+      if (info) info.textContent = 'Not connected.';
+      if (asof) asof.textContent = 'as of -';
       if (cl) cl.textContent = 'Not connected.';
     }
     loadMcScopeSettings(radioId);
@@ -24332,83 +24334,279 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     }).catch(e => mcScopeStatus(String(e.message || e), true));
   }
 
-  function loadMcDeviceInfo(radioId) {
-    radioId = radioId || mcSettingsRadioId || activeMcRadioId;
-    if (!radioId) return;
-    const el = document.getElementById('mc-device-info-content');
-    if (!el) return;
-    el.textContent = 'Loading…';
-    fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/device_info`)
-      .then(r => r.json().then(d => ({ok: r.ok, d})))
-      .then(({ok, d}) => {
-        if (!ok || d.error) { el.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Request failed.')}</span>`; return; }
-        const data = d;
-        const dev = data.device || {};
-        const nodeInfo = data.node_info || {};
-        const bat = data.battery || {};
-        const batV   = bat.level     != null ? (bat.level / 1000).toFixed(2) + ' V' : '-';
-        const used   = bat.used_kb   != null ? bat.used_kb  + ' KB' : '-';
-        const total  = bat.total_kb  != null ? bat.total_kb + ' KB' : '-';
-        const fwVer  = dev["fw ver"] != null ? dev["fw ver"] : '-';
-        const fwBld  = dev.fw_build  || dev.ver || '-';
-        const maxCon = dev.max_contacts != null ? dev.max_contacts : '-';
-        const maxCh  = dev.max_channels != null ? dev.max_channels : '-';
-        const rep    = dev.repeat    != null ? (dev.repeat ? 'Yes' : 'No') : '-';
-        const pubKey = nodeInfo.public_key || nodeInfo.pubkey || '';
-        const keyHtml = pubKey
-          ? `<span style="font-family:monospace;word-break:break-all">${escHtml(pubKey)}</span>`
-          : '-';
-        el.innerHTML = `<table style="border-collapse:collapse;font-size:12px">
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Radio key</td><td>${keyHtml}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Key prefix</td><td style="font-family:monospace">${escHtml(pubKey ? pubKey.slice(0, 12) : (nodeInfo.id || data.node_id || '-'))}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Firmware</td><td>${escHtml(String(fwVer))}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Build</td><td style="font-family:monospace">${escHtml(String(fwBld))}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Battery</td><td>${escHtml(batV)}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Storage</td><td>${escHtml(used)} / ${escHtml(total)}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Max Contacts</td><td>${escHtml(String(maxCon))}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Max Channels</td><td>${escHtml(String(maxCh))}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Repeater Mode</td><td>${escHtml(String(rep))}</td></tr>
-        </table>`;
-      }).catch(e => { if (el) el.innerHTML = `<span style="color:var(--red)">Failed: ${escHtml(e.message)}</span>`; });
+  // ---- Settings -> radio Info (S543 OM-INFO) ----
+  // ONE layout for both networks: the card + _infoTable() + _infoRow() are
+  // shared; only the rows differ (MT: LocalStats/deviceMetrics; MC: device_info
+  // + stats). MC's old "Device info"/"Node stats" blocks live only here now.
+
+  function _infoFmtAgo(secs) {
+    const num = Number(secs);
+    if (!Number.isFinite(num) || num < 0) return '-';
+    const n = Math.floor(num);
+    if (n < 5) return 'just now';
+    if (n < 60) return `${n}s ago`;
+    if (n < 3600) return `${Math.floor(n / 60)}m ago`;
+    if (n < 86400) {
+      const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60);
+      return m ? `${h}h ${m}m ago` : `${h}h ago`;
+    }
+    return `${Math.floor(n / 86400)}d ago`;
   }
 
-  function loadMcStats(radioId) {
+  function _infoDur(secs) {
+    if (secs === null || secs === undefined || secs === '') return '-';
+    const num = Number(secs);
+    if (!Number.isFinite(num) || num < 0) return '-';
+    return _mcFmtSpan(num);
+  }
+
+  function _infoNum(v, digits, unit) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return '-';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '-';
+    const s = digits == null ? String(Math.round(n)) : n.toFixed(digits);
+    return unit ? `${s} ${unit}` : s;
+  }
+
+  function _infoRow(label, valueHtml) {
+    return `<tr><td style="color:var(--muted);padding:2px 16px 2px 0">${escHtml(label)}</td><td>${valueHtml}</td></tr>`;
+  }
+
+  function _infoTable(rows) {
+    return `<table class="st-info-table">${rows.map(r => _infoRow(r[0], r[1])).join('')}</table>`;
+  }
+
+  function _mtBatteryText(dm) {
+    if (!dm) return '-';
+    const lvlRaw = dm.battery_level;
+    const lvl = Number(lvlRaw);
+    const voltsRaw = dm.voltage;
+    const volts = Number(voltsRaw);
+    const hasV = voltsRaw !== null && voltsRaw !== undefined && voltsRaw !== '' && Number.isFinite(volts);
+    let main = '-';
+    if (lvlRaw !== null && lvlRaw !== undefined && lvlRaw !== '' && Number.isFinite(lvl)) {
+      // Firmware DeviceTelemetry.cpp MAGIC_USB_BATTERY_LEVEL = 101 means
+      // powered / charging rather than a battery percentage.
+      main = lvl === 101 ? 'USB powered' : `${Math.round(lvl)}%`;
+    }
+    if (hasV) main = main === '-' ? `${volts.toFixed(2)} V` : `${main} (${volts.toFixed(2)} V)`;
+    return escHtml(main);
+  }
+
+  function _renderMtInfo(stats, radioInfo) {
+    const content = document.getElementById('mt-info-content');
+    if (!content) return;
+    const s = stats || {};
+    const ls = s.local_stats || null;
+    const dm = s.device_metrics || null;
+    const ri = radioInfo || {};
+    const known = v => (v && String(v) !== 'unknown') ? String(v) : '';
+    const fw = known(ri.firmware_version) || '-';
+    const hw = known(ri.hardware_model) || known(ri.hw_model) || '-';
+    const role = known(ri.radio_role) || known(ri.role) || '-';
+    const pick = (a, b) => (a !== null && a !== undefined) ? a : b;
+    const uptimeVal = pick(ls ? ls.uptime_seconds : null, dm ? dm.uptime_seconds : null);
+    const chUtil = pick(ls ? ls.channel_utilization : null, dm ? dm.channel_utilization : null);
+    const airTx = pick(ls ? ls.air_util_tx : null, dm ? dm.air_util_tx : null);
+    const online = ls ? ls.num_online_nodes : null;
+    const total = ls ? ls.num_total_nodes : null;
+    const nodesText = (online !== null && online !== undefined) || (total !== null && total !== undefined)
+      ? `${_infoNum(online, null, '')} / ${_infoNum(total, null, '')}`
+      : '-';
+    const rows = [
+      ['Firmware', escHtml(fw)],
+      ['Hardware / Model', escHtml(hw)],
+      ['Role', escHtml(role)],
+      ['Battery', _mtBatteryText(dm)],
+      ['Uptime', _infoDur(uptimeVal)],
+      ['Noise floor', _infoNum(ls ? ls.noise_floor : null, 0, 'dBm')],
+      ['Channel utilisation', _infoNum(chUtil, 1, '%')],
+      ['TX airtime', _infoNum(airTx, 1, '%')],
+      ['Packets received', _infoNum(ls ? ls.num_packets_rx : null, 0, '')],
+      ['Packets sent', _infoNum(ls ? ls.num_packets_tx : null, 0, '')],
+      ['Packets bad', _infoNum(ls ? ls.num_packets_rx_bad : null, 0, '')],
+      ['Duplicates', _infoNum(ls ? ls.num_rx_dupe : null, 0, '')],
+      ['Relayed', _infoNum(ls ? ls.num_tx_relay : null, 0, '')],
+      ['Nodes online / total', nodesText],
+    ];
+    let html = _infoTable(rows);
+    if (!s.has_local_stats) {
+      html += '<p class="st-hint" style="margin:8px 0 0">Your radio has not sent its statistics yet.</p>';
+    }
+    content.innerHTML = html;
+    const asof = document.getElementById('mt-info-asof');
+    if (asof) {
+      if (s.local_stats_ts) {
+        const ts = Number(s.local_stats_ts);
+        const age = s.local_stats_age_secs != null
+          ? s.local_stats_age_secs
+          : Math.max(0, Math.floor(Date.now() / 1000) - ts);
+        const clock = _formatAppTime(ts, {seconds: true});
+        asof.textContent = `as of ${_infoFmtAgo(age)}${clock ? ` (${clock})` : ''}`;
+      } else {
+        asof.textContent = 'as of -';
+      }
+    }
+  }
+
+  function _mcInfoBattery(core, bat) {
+    const mvRaw = (core && core.battery_mv !== null && core.battery_mv !== undefined)
+      ? core.battery_mv
+      : (bat ? bat.level : null);
+    if (mvRaw === null || mvRaw === undefined || mvRaw === '') return '-';
+    const mv = Number(mvRaw);
+    if (!Number.isFinite(mv) || mv <= 0) return '-';
+    return `${(mv / 1000).toFixed(2)} V`;
+  }
+
+  function _renderMcInfo(deviceInfo, stats, fetchedAt, errorMsg) {
+    const content = document.getElementById('mc-info-content');
+    if (!content) return;
+    const di = deviceInfo || {};
+    const dev = di.device || {};
+    const bat = di.battery || {};
+    const nodeInfo = di.node_info || {};
+    const core = (stats && stats.core) || {};
+    const radio = (stats && stats.radio) || {};
+    const pkts = (stats && stats.packets) || {};
+    const fwVerRaw = dev['fw ver'] !== null && dev['fw ver'] !== undefined
+      ? dev['fw ver']
+      : (dev.fw_ver !== null && dev.fw_ver !== undefined ? dev.fw_ver : dev.firmware);
+    const fwVer = (fwVerRaw !== null && fwVerRaw !== undefined && String(fwVerRaw) !== '') ? String(fwVerRaw) : '-';
+    const fwBldRaw = dev.fw_build || dev.ver || dev.build;
+    const fwBld = fwBldRaw ? String(fwBldRaw) : '-';
+    const modelRaw = dev.model || dev.hardware || dev.board;
+    const model = modelRaw ? String(modelRaw) : '-';
+    const maxConRaw = dev.max_contacts !== null && dev.max_contacts !== undefined ? dev.max_contacts : dev.maxContacts;
+    const maxChRaw = dev.max_channels !== null && dev.max_channels !== undefined ? dev.max_channels : dev.maxChannels;
+    const repRaw = dev.repeat !== null && dev.repeat !== undefined ? dev.repeat : dev.repeater;
+    const rep = repRaw !== null && repRaw !== undefined ? (repRaw ? 'Yes' : 'No') : '-';
+    const pubKey = nodeInfo.public_key || nodeInfo.pubkey || '';
+    const keyHtml = pubKey
+      ? `<span style="font-family:monospace;word-break:break-all">${escHtml(pubKey)}</span>`
+      : '-';
+    const keyPrefix = pubKey ? pubKey.slice(0, 12) : (nodeInfo.id || di.node_id || '-');
+    const used = bat.used_kb !== null && bat.used_kb !== undefined ? `${bat.used_kb} KB` : '-';
+    const total = bat.total_kb !== null && bat.total_kb !== undefined ? `${bat.total_kb} KB` : '-';
+    const rxAir = radio.rx_air_secs;
+    const txAir = radio.tx_air_secs;
+    const airtimeText = (rxAir !== null && rxAir !== undefined) || (txAir !== null && txAir !== undefined)
+      ? `RX ${_infoDur(rxAir)} · TX ${_infoDur(txAir)}`
+      : '-';
+    const rows = [
+      ['Firmware', escHtml(fwVer)],
+      ['Build', escHtml(fwBld)],
+      ['Hardware / Model', escHtml(model)],
+      ['Battery', escHtml(_mcInfoBattery(core, bat))],
+      ['Uptime', _infoDur(core.uptime_secs)],
+      ['Noise floor', _infoNum(radio.noise_floor, 0, 'dBm')],
+      ['RX + TX airtime', airtimeText],
+      ['Packets received', _infoNum(pkts.recv, 0, '')],
+      ['Packets sent', _infoNum(pkts.sent, 0, '')],
+      ['Packets bad', _infoNum(pkts.recv_errors, 0, '')],
+      ['Last RSSI', _infoNum(radio.last_rssi, 0, 'dBm')],
+      ['Last SNR', _infoNum(radio.last_snr, 1, 'dB')],
+      ['Flood TX', _infoNum(pkts.flood_tx, 0, '')],
+      ['Direct TX', _infoNum(pkts.direct_tx, 0, '')],
+      ['Flood RX', _infoNum(pkts.flood_rx, 0, '')],
+      ['Direct RX', _infoNum(pkts.direct_rx, 0, '')],
+      ['Errors', _infoNum(core.errors, 0, '')],
+      ['TX queue', _infoNum(core.queue_len, 0, '')],
+      ['Storage', `${escHtml(used)} / ${escHtml(total)}`],
+      ['Max contacts', escHtml(String(maxConRaw !== null && maxConRaw !== undefined ? maxConRaw : '-'))],
+      ['Max channels', escHtml(String(maxChRaw !== null && maxChRaw !== undefined ? maxChRaw : '-'))],
+      ['Repeater mode', escHtml(String(rep))],
+      ['Key prefix', `<span style="font-family:monospace">${escHtml(String(keyPrefix))}</span>`],
+      ['Radio key', keyHtml],
+    ];
+    let html = _infoTable(rows);
+    if (errorMsg) {
+      html += `<p class="st-hint" style="margin:8px 0 0;color:var(--red)">${escHtml(errorMsg)}</p>`;
+    }
+    content.innerHTML = html;
+    const asof = document.getElementById('mc-info-asof');
+    if (asof) {
+      const ts = Number(fetchedAt) || Math.floor(Date.now() / 1000);
+      const clock = _formatAppTime(ts, {seconds: true});
+      asof.textContent = clock ? `as of ${clock}` : 'as of -';
+    }
+  }
+
+  let _mcInfoSeq = 0;
+  function loadMcInfo(radioId) {
     radioId = radioId || mcSettingsRadioId || activeMcRadioId;
     if (!radioId) return;
-    const el = document.getElementById('mc-stats-content');
-    if (!el) return;
-    el.textContent = 'Loading…';
-    fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/stats`)
-      .then(r => r.json().then(d => ({ok: r.ok, d})))
+    const content = document.getElementById('mc-info-content');
+    const asof = document.getElementById('mc-info-asof');
+    const statusEl = document.getElementById('mc-info-status');
+    const st = mcLastStatus[radioId] || {};
+    if (st.status && st.status !== 'connected') {
+      if (content) content.textContent = 'Not connected.';
+      if (asof) asof.textContent = 'as of -';
+      if (statusEl) statusEl.textContent = '';
+      return;
+    }
+    const seq = ++_mcInfoSeq;
+    if (content) content.textContent = 'Loading…';
+    if (statusEl) statusEl.textContent = '';
+    const enc = encodeURIComponent(radioId);
+    const getJson = url => fetch(BASE_PATH + url)
+      .then(r => r.json().catch(() => ({})).then(d => {
+        if (!r.ok || (d && d.error)) throw new Error((d && d.error) || ('HTTP ' + r.status));
+        return d;
+      }));
+    Promise.allSettled([
+      getJson(`/api/mc/${enc}/device_info`),
+      getJson(`/api/mc/${enc}/stats`),
+    ]).then(results => {
+      if (seq !== _mcInfoSeq) return;
+      const deviceInfo = results[0].status === 'fulfilled' ? results[0].value : null;
+      const stats = results[1].status === 'fulfilled' ? results[1].value : null;
+      const errors = results
+        .filter(r => r.status === 'rejected')
+        .map(r => String((r.reason && r.reason.message) || r.reason || 'Request failed'));
+      if (!deviceInfo && !stats) {
+        if (content) content.innerHTML = `<span style="color:var(--red)">${escHtml(errors[0] || 'Request failed.')}</span>`;
+        if (asof) asof.textContent = 'as of -';
+        return;
+      }
+      _renderMcInfo(deviceInfo, stats, Math.floor(Date.now() / 1000), errors.length ? errors.join(' · ') : '');
+    });
+  }
+
+  function refreshMtInfo(btn) {
+    const radioId = _selectedNodeId;
+    if (!radioId) return;
+    const statusEl = document.getElementById('mt-info-status');
+    const oldText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Refreshing…'; }
+    if (statusEl) { statusEl.textContent = ''; statusEl.style.color = ''; }
+    fetch(BASE_PATH + `/api/radio/${encodeURIComponent(radioId)}/stats/refresh`, {method: 'POST'})
+      .then(r => r.json().catch(() => ({})).then(d => ({ok: r.ok, d})))
       .then(({ok, d}) => {
-        if (!ok || d.error) { el.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Request failed.')}</span>`; return; }
-        const data = d;
-        const core = data.core || {}, radio = data.radio || {}, pkts = data.packets || {};
-        function fmtUptime(s) { if (!s) return '-'; const h=Math.floor(s/3600),m=Math.floor((s%3600)/60); return h?`${h}h ${m}m`:`${m}m`; }
-        function fmtBat(mv) { return mv ? `${(mv/1000).toFixed(2)} V` : '-'; }
-        function fmtAir(s) { return s != null ? `${s}s` : '-'; }
-        el.innerHTML = `<table style="border-collapse:collapse;font-size:12px">
-          <tr><td colspan="2" style="padding:2px 0 4px;font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:0.05em">Core</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Battery</td><td>${fmtBat(core.battery_mv)}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Uptime</td><td>${fmtUptime(core.uptime_secs)}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Errors</td><td>${core.errors ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">TX queue</td><td>${core.queue_len ?? '-'}</td></tr>
-          <tr><td colspan="2" style="padding:8px 0 4px;font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:0.05em">Radio</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Noise floor</td><td>${radio.noise_floor ?? '-'} dBm</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Last RSSI</td><td>${radio.last_rssi ?? '-'} dBm</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Last SNR</td><td>${radio.last_snr != null ? radio.last_snr.toFixed(1) : '-'} dB</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">TX airtime</td><td>${fmtAir(radio.tx_air_secs)}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">RX airtime</td><td>${fmtAir(radio.rx_air_secs)}</td></tr>
-          <tr><td colspan="2" style="padding:8px 0 4px;font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:0.05em">Packets</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Received</td><td>${pkts.recv ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Sent</td><td>${pkts.sent ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Flood TX</td><td>${pkts.flood_tx ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Direct TX</td><td>${pkts.direct_tx ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Flood RX</td><td>${pkts.flood_rx ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">Direct RX</td><td>${pkts.direct_rx ?? '-'}</td></tr>
-          <tr><td style="color:var(--muted);padding:2px 16px 2px 0">RX errors</td><td>${pkts.recv_errors ?? '-'}</td></tr>
-        </table>`;
-      }).catch(e => { if (el) el.innerHTML = `<span style="color:var(--red)">Failed: ${escHtml(e.message)}</span>`; });
+        if (btn) { btn.disabled = false; btn.textContent = oldText || '↻ Refresh'; }
+        if (!ok || !d) {
+          if (statusEl) setStatus(statusEl, 'error', (d && d.error) || 'Request failed.');
+          return;
+        }
+        const info = d.radio_info || _nodeCfgData || {};
+        if (d.radio_info && _nodeCfgData) {
+          _nodeCfgData.firmware_version = d.radio_info.firmware_version;
+          _nodeCfgData.hardware_model = d.radio_info.hardware_model;
+          _nodeCfgData.radio_role = d.radio_info.role;
+        }
+        _renderMtInfo(d.stats || {}, Object.assign({}, _nodeCfgData || {}, {
+          firmware_version: info.firmware_version,
+          hardware_model: info.hardware_model,
+          radio_role: info.radio_role || info.role,
+        }));
+        if (d.fetched) setStatus(statusEl, 'ok', 'Fresh statistics received.');
+        else setStatus(statusEl, 'error', d.error || 'No fresh statistics received.');
+      })
+      .catch(e => {
+        if (btn) { btn.disabled = false; btn.textContent = oldText || '↻ Refresh'; }
+        if (statusEl) setStatus(statusEl, 'error', 'Request failed: ' + ((e && e.message) || e));
+      });
   }
 
   function loadMcChannelsList(radioId) {
@@ -25909,6 +26107,16 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
           const el = document.getElementById(`node-cfg-${k}-status`);
           if (el) el.textContent = '';
         });
+        // Own-radio Info (S543 OM-INFO): LocalStats + deviceMetrics captured
+        // from this radio's own TELEMETRY_APP packets (memory only).
+        _renderMtInfo(d.stats || {}, {
+          firmware_version: d.firmware_version,
+          hardware_model: d.hardware_model,
+          hw_model: d.hw_model,
+          radio_role: d.radio_role,
+        });
+        const mtInfoStatus = document.getElementById('mt-info-status');
+        if (mtInfoStatus) mtInfoStatus.textContent = '';
         loadNodeChannels();
 
         // Position

@@ -537,15 +537,62 @@
     }
   }
 
-  function _logAlert(type, title, body, meta = null) {
+  function _logAlert(type, title, body, meta = null, read = false) {
     const _alertDefaults = { 'node-return': false };
     if (!_appPrefBool(`alert_log_${type.replace(/-/g, '_')}`, _alertDefaults[type] ?? true)) return;
     const alerts = _alertsLoad();
-    const entry = { id: `a-${Date.now()}-${Math.random().toString(36).slice(2,5)}`, type, title, body, ts: Date.now(), read: false };
+    const entry = { id: `a-${Date.now()}-${Math.random().toString(36).slice(2,5)}`, type, title, body, ts: Date.now(), read: !!read };
     if (meta) entry.meta = meta;
     alerts.unshift(entry);
     _alertsSave(alerts);
     _alertsBadgeUpdate();
+  }
+  // S543 OM-Z: a message alert belongs to one Chat conversation, so it follows
+  // the S541 unread-dot rules. Channel alerts match network + radio + channel;
+  // DM alerts match the network + sender (the identity the DM tab uses). Old
+  // alerts without meta never match.
+  function _alertMetaMatchesChat(meta, network, radioId, chat) {
+    if (!meta || meta.network !== network) return false;
+    const isDm = typeof chat === 'string' && chat.startsWith('dm:');
+    if (isDm) {
+      if (!meta.fromId) return false;
+      return network === 'mc'
+        ? String(meta.fromId).slice(0, 12) === chat.slice(3)
+        : String(meta.fromId) === chat.slice(3);
+    }
+    if (meta.fromId) return false;   // a DM alert is not a channel alert
+    if (network === 'mc') {
+      const m = typeof chat === 'string' ? /^chan:(\d+)$/.exec(chat) : null;
+      if (!m) return false;
+      if (radioId && meta.radioId && meta.radioId !== radioId) return false;
+      return (meta.channel ?? 0) === parseInt(m[1], 10);
+    }
+    if (radioId && meta.radioId && meta.radioId !== radioId) return false;
+    return (meta.channel ?? 0) === chat;
+  }
+  function _markChatAlertsRead(network, radioId, chat) {
+    const alerts = _alertsLoad();
+    let changed = false;
+    alerts.forEach(a => {
+      if (a.read || a.type !== 'message' || !a.meta) return;
+      if (!_alertMetaMatchesChat(a.meta, network, radioId, chat)) return;
+      a.read = true;
+      changed = true;
+    });
+    if (!changed) return;
+    _alertsSave(alerts);
+    _alertsBadgeUpdate();
+  }
+  // True only when this exact chat is on screen and the page is visible. Shared
+  // by the live unread dots and the bell's read flag so they agree (S543 OM-Z).
+  function _chatOnScreen(network, radioId, chat) {
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    if (currentTab !== 'chat' || chatNetwork !== network) return false;
+    if (radioId) {
+      if (network === 'mc') { if (radioId !== activeMcRadioId) return false; }
+      else if (radioId !== activeRadioId) return false;
+    }
+    return network === 'mc' ? mcChatTab === chat : chatChannel === chat;
   }
   function _alertsBadgeUpdate() {
     const count = _alertsLoad().filter(a => !a.read).length;
@@ -613,11 +660,10 @@
       </div>`;
   }
   function clearAllAlerts() {
-    showConfirm('Clear all alerts? This cannot be undone.', () => {
-      _alertsSave([]);
-      _alertsBadgeUpdate();
-      _renderAlertsList();
-    }, { title: 'Clear all alerts', verb: 'Clear', danger: true });
+    // Filip (S543 OM-Z): clearing the bell is instant; no confirmation needed.
+    _alertsSave([]);
+    _alertsBadgeUpdate();
+    _renderAlertsList();
   }
   function dismissAlert(id) {
     _alertsSave(_alertsLoad().filter(a => a.id !== id));
@@ -2398,40 +2444,41 @@
               updateRadioSelector();
               updateUnreadDots();
             } else {
-              if (currentTab !== 'chat' || chatChannel !== msgCh) {
+              if (!_chatOnScreen('mt', data.radio_id, msgCh)) {
                 unreadChannels.add(msgCh);
                 _incrementUnreadCount(unreadChannelCounts, msgCh);
                 updateUnreadDots();
               }
             }
             playNotificationSound('message');
-            // Browser notification
-            if (document.hidden || currentTab !== 'chat' || chatChannel !== msgCh) {
-              // Same three-row shape as MC: (1) system + channel, (2) sender,
-              // (3) message — see _msgNotifParts(). The channel name comes from the
-              // server payload; the tab list is a fallback for older/queued rows,
-              // then the raw index. DMs have no channel, so row 1 reads "MT DM".
-              const _mtChan = data.channel_name
-                || (chatChannels.find(c => c.index === data.channel) || {}).name
-                || ('CH' + data.channel);
-              const _p = _msgNotifParts('MT', {
-                isDm: !!data.is_dm,
-                chanName: _mtChan,
-                sender: data.from_name || data.from_id,
-                text: data.text,
-              });
-              const title = _p.title;
+            const _mtShown = _chatOnScreen('mt', data.radio_id, msgCh);
+            // Same three-row shape as MC: (1) system + channel, (2) sender,
+            // (3) message — see _msgNotifParts(). The channel name comes from the
+            // server payload; the tab list is a fallback for older/queued rows,
+            // then the raw index. DMs have no channel, so row 1 reads "MT DM".
+            const _mtChan = data.channel_name
+              || (chatChannels.find(c => c.index === data.channel) || {}).name
+              || ('CH' + data.channel);
+            const _p = _msgNotifParts('MT', {
+              isDm: !!data.is_dm,
+              chanName: _mtChan,
+              sender: data.from_name || data.from_id,
+              text: data.text,
+            });
+            const title = _p.title;
+            if (!_mtShown) {
               maybeShowInAppMessage(title, _p.html, `toast-msg-${data.id}`);
               sendNotif(title, _p.plain, `msg-${data.id}`, 'message');
-              // Alerts record mirrors the pop-up (sender row included) and carries the
-              // meta the Alerts panel needs to jump back to this conversation.
-              _logAlert('message', title, _p.html, {
-                network: 'mt',
-                radioId: data.radio_id,
-                channel: data.channel ?? 0,
-                fromId: data.is_dm ? (data.from_id || null) : null,
-              });
             }
+            // Alerts record mirrors the pop-up (sender row included) and carries the
+            // meta the Alerts panel needs to jump back to this conversation. On the
+            // visible chat it is kept as history, already read (S543 OM-Z).
+            _logAlert('message', title, _p.html, {
+              network: 'mt',
+              radioId: data.radio_id,
+              channel: data.channel ?? 0,
+              fromId: data.is_dm ? (data.from_id || null) : null,
+            }, _mtShown);
           }
           if (!data.radio_id || data.radio_id === activeRadioId) renderChannelTabs();
           // Append message directly if it belongs to the current visible channel and active radio
@@ -2502,6 +2549,7 @@
     chatChannel = idx;
     unreadChannels.delete(idx);
     _clearUnreadCount(unreadChannelCounts, idx);
+    _markChatAlertsRead('mt', activeRadioId, idx);
     updateUnreadDots();
     renderChannelTabs();
     renderMessages();
@@ -3388,18 +3436,22 @@
 
   function closeDmTab(id, event) {
     event.stopPropagation();
-    // Closing a tab is navigation, not a delete: it reopens on a new message,
-    // so there is no confirmation and no "Delete" wording (S542 OM-X1 / I12).
-    closedDmTabs.add(id);
-    saveClosedDmTabs();
-    unreadChannels.delete('dm:' + id);
-    _clearUnreadCount(unreadChannelCounts, 'dm:' + id);
-    if (chatChannel === 'dm:' + id) {
-      chatChannel = chatChannels[0]?.index ?? 0;
-    }
-    updateUnreadDots();
-    renderChannelTabs();
-    renderMessages();
+    // Closing hides the tab but never deletes messages (S543 OM-Z). It asks THE
+    // dialog with the contact's name as TEXT; Cancel leaves everything as it was.
+    const _m = getActiveChatMsgs().find(m => m.is_dm && dmContactId(m) === id);
+    const name = _m ? dmContactName(_m) : id;
+    showConfirm(`Close the DM with ${name}? Its messages are kept; the tab comes back when ${name} writes again.`, () => {
+      closedDmTabs.add(id);
+      saveClosedDmTabs();
+      unreadChannels.delete('dm:' + id);
+      _clearUnreadCount(unreadChannelCounts, 'dm:' + id);
+      if (chatChannel === 'dm:' + id) {
+        chatChannel = chatChannels[0]?.index ?? 0;
+      }
+      updateUnreadDots();
+      renderChannelTabs();
+      renderMessages();
+    }, { title: 'Close DM', verb: 'Close', warn: true });
   }
 
   function buildMsgEl(m) {
@@ -14150,28 +14202,29 @@
       const _alreadyNotified = _mcNotifiedMsgKeys.has(_notifKey);
       if (!data.sent && !isArchiveReplay && !_alreadyNotified) {
         _mcMarkNotified(_notifKey);
+        const _mcShown = _chatOnScreen('mc', data.radio_id, msgTab);
         // Mark unread if not on this tab or not in chat/MC view
-        if (msgTab && (currentTab !== 'chat' || chatNetwork !== 'mc' || mcChatTab !== msgTab)) {
+        if (msgTab && !_mcShown) {
           mcUnreadTabs.add(msgTab);
           _incrementUnreadCount(mcUnreadCounts, msgTab);
           updateUnreadDots();
         }
         playNotificationSound('message');
-        const currentMcTab = (currentTab === 'chat' && chatNetwork === 'mc') ? mcChatTab : null;
-        if (document.hidden || currentMcTab !== msgTab) {
-          const _sender = _mcSenderInfo(data).name;
-          const _text   = _mcMsgText(data, _sender);   // drops a leading "Name: "
-          const _p = _msgNotifParts('MC', {
-            isDm: data.subtype === 'dm',
-            chanName: mcKnownChannels[data.channel ?? 0] || ('CH' + (data.channel ?? 0)),
-            sender: _sender,
-            text: _text,
-          });
-          const title = _p.title;
+        const _sender = _mcSenderInfo(data).name;
+        const _text   = _mcMsgText(data, _sender);   // drops a leading "Name: "
+        const _p = _msgNotifParts('MC', {
+          isDm: data.subtype === 'dm',
+          chanName: mcKnownChannels[data.channel ?? 0] || ('CH' + (data.channel ?? 0)),
+          sender: _sender,
+          text: _text,
+        });
+        const title = _p.title;
+        if (!_mcShown) {
           maybeShowInAppMessage(title, _p.html, `toast-mc-msg-${data.radio_id}-${data.id || data.ts || Date.now()}`);
           sendNotif(title, _p.plain, `mc-msg-${data.radio_id}-${data.id || data.ts || Date.now()}`, 'message');
-          _logAlert('message', title, _p.html, { network: 'mc', radioId: data.radio_id, fromId: data.subtype === 'dm' ? (data.from_id || null) : null, channel: data.channel ?? 0, subtype: data.subtype });
         }
+        // On the visible chat the bell keeps it as read history (S543 OM-Z).
+        _logAlert('message', title, _p.html, { network: 'mc', radioId: data.radio_id, fromId: data.subtype === 'dm' ? (data.from_id || null) : null, channel: data.channel ?? 0, subtype: data.subtype }, _mcShown);
       }
       if (addedMcMessage) {
         renderMcMessages();
@@ -15232,6 +15285,7 @@
     localStorage.setItem('mcChatTab', tab);
     mcUnreadTabs.delete(tab);
     _clearUnreadCount(mcUnreadCounts, tab);
+    _markChatAlertsRead('mc', activeMcRadioId, tab);
     updateUnreadDots();
     renderMcChatTabs();
     renderMcMessages();
@@ -15256,18 +15310,21 @@
 
   function closeMcDmTab(pre, event) {
     event.stopPropagation();
-    // Closing a tab is navigation, not a delete: it reopens on a new message,
-    // so there is no confirmation and no "Delete" wording (S542 OM-X1 / I12).
-    closedMcDmTabs.add(pre);
-    saveMcClosedDmTabs();
-    delete mcDmContacts[pre];
-    mcUnreadTabs.delete(`dm:${pre}`);
-    _clearUnreadCount(mcUnreadCounts, `dm:${pre}`);
-    if (mcChatTab === `dm:${pre}`) switchMcTab('chan:0');
-    else {
-      updateUnreadDots();
-      renderMcChatTabs();
-    }
+    // Closing hides the tab but never deletes messages (S543 OM-Z); it asks THE
+    // dialog with the contact's name as TEXT and keeps everything on Cancel.
+    const name = mcDmContacts[pre] || pre;
+    showConfirm(`Close the DM with ${name}? Its messages are kept; the tab comes back when ${name} writes again.`, () => {
+      closedMcDmTabs.add(pre);
+      saveMcClosedDmTabs();
+      delete mcDmContacts[pre];
+      mcUnreadTabs.delete(`dm:${pre}`);
+      _clearUnreadCount(mcUnreadCounts, `dm:${pre}`);
+      if (mcChatTab === `dm:${pre}`) switchMcTab('chan:0');
+      else {
+        updateUnreadDots();
+        renderMcChatTabs();
+      }
+    }, { title: 'Close DM', verb: 'Close', warn: true });
   }
 
   // DM path bar (S517): the stored route to this contact ("1 hop · c2aa"), with
@@ -15494,8 +15551,11 @@
   }
 
   function _mcDmTabHasBackingData(pre) {
-    if (mcMessages.some(m => m.subtype === 'dm' && (m.from_id === pre || m.to_id === pre))) return true;
-    return Object.values(mcContacts).some(dict => !!(dict || {})[pre]);
+    const _p = String(pre || '');
+    if (!_p) return false;
+    if (mcMessages.some(m => m.subtype === 'dm'
+        && (String(m.from_id || '').slice(0, 12) === _p || String(m.to_id || '').slice(0, 12) === _p))) return true;
+    return Object.values(mcContacts).some(dict => !!(dict || {})[_p]);
   }
 
   function _pruneMcDmState() {
@@ -15619,8 +15679,11 @@
     }
     if (tab.startsWith('dm:')) {
       const pre = tab.slice(3);
+      // DM rows can carry a 12-char prefix or a full contact key (older/other
+      // senders); both belong to this tab, so closing/reopening never hides one.
+      const _dmId = x => String(x || '').slice(0, 12);
       return msgs.filter(m =>
-        (m.subtype === 'dm' && (m.from_id === pre || m.to_id === pre || (m.sent && m.to_id === pre)))
+        (m.subtype === 'dm' && (_dmId(m.from_id) === pre || _dmId(m.to_id) === pre))
         || (m.subtype === 'system' && m.from_id !== 'bot')
       );
     }

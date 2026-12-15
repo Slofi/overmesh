@@ -7,7 +7,8 @@
 //    the dynamic ones: Silent Running, Require login, radio toggles, MC contact
 //    scope, region writes);
 //  - every destructive action from the round's list opens THE dialog red;
-//  - Close DM tab (MT and MC) opens nothing and says no "Delete";
+//  - Close DM tab (MT and MC) asks THE dialog gold ("Close DM", verb Close, warn)
+//    and never says "Delete"; Clear all alerts is instant (S543 OM-Z);
 //  - risky switches ask, harmless preferences do not;
 //  - the .finally race: opening dialog B while A's request settles leaves B's
 //    label intact (one helper owns the callback and the label);
@@ -185,7 +186,7 @@ function nativeConfirmErrors(text) {
 const CALLER_TABLE = [
   { title: 'Discard changes?', verb: 'Discard', danger: true, count: 1 },
   { title: 'Hide no-login warning', verb: 'Hide warning', danger: false, warn: true, count: 1 },
-  { title: 'Clear all alerts', verb: 'Clear', danger: true, count: 1 },
+  { title: 'Close DM', verb: 'Close', danger: false, warn: true, count: 2 },
   { title: 'Delete node', verb: 'Delete', danger: true, count: 1 },
   { title: 'Clear passive data', verb: 'Clear', danger: true, count: 1 },
   { title: 'Delete passive observations', verb: 'Delete', danger: true, count: 1 },
@@ -273,7 +274,6 @@ function callerTableErrors(text, rows = CALLER_TABLE) {
 const DESTRUCTIVE_ACTIONS = [
   ['clear MC activity log', 'clearMcSenseLog', 'Clear MC activity log'],
   ['clear MT Sense list', 'clearSenseList', 'Clear MT Sense list'],
-  ['clear all alerts', 'clearAllAlerts', 'Clear all alerts'],
   ['passive-intel per-node delete', 'passiveIntelDeleteEntry', 'Delete passive observations'],
   ['clear passive data', '_clearMcPassiveObs', 'Clear passive data'],
   ['remove passive collector', 'removePassiveCollector', 'Remove collector'],
@@ -300,6 +300,25 @@ function destructiveErrors(text) {
   return errs;
 }
 
+// Filip, S543 OM-Z: the bell's "Clear all" is instant. These controls must open
+// NO dialog. Returns messages so the arm can prove a reintroduced confirm fails.
+const NO_DIALOG_ACTIONS = [
+  ['clear all alerts (bell)', 'clearAllAlerts'],
+  ['Distance unit preference', 'saveDistanceUnit'],
+];
+
+function noDialogErrors(text) {
+  const errs = [];
+  for (const [label, fnName] of NO_DIALOG_ACTIONS) {
+    let fn;
+    try { fn = extractFunction(text, fnName); } catch (e) { errs.push(`${label}: ${e.message}`); continue; }
+    if (showConfirmCalls(fn).length > 0) {
+      errs.push(`${label} (${fnName}): opens a confirmation dialog (must act at once)`);
+    }
+  }
+  return errs;
+}
+
 // ── 1. Static source checks ─────────────────────────────────────────────────
 assert(nativeConfirmErrors(src).length === 0,
   'no native window.confirm() may remain in the full OM client: ' + nativeConfirmErrors(src).join('; '));
@@ -315,6 +334,10 @@ console.log(`ok: ${CALLER_TABLE.reduce((n, r) => n + r.count, 0)} static showCon
 const destErrs = destructiveErrors(src);
 assert(destErrs.length === 0, 'destructive actions without a red dialog: ' + destErrs.join('; '));
 console.log('ok: every destructive action in the round list opens THE dialog, red');
+
+const noDialogErrs = noDialogErrors(src);
+assert(noDialogErrs.length === 0, 'no-dialog actions asking first: ' + noDialogErrs.join('; '));
+console.log('ok: bell Clear all and harmless preferences act at once (no dialog)');
 
 // ── 2. Dialog markup, CSS and no hardcoded red ──────────────────────────────
 assert(/<div id="confirm-modal" class="modal-overlay"/.test(tpl), '#confirm-modal must exist');
@@ -648,37 +671,94 @@ assert(/const changed = !!loaded\.wifi_enabled !== wifi_enabled/.test(extractFun
   }
 }
 
-// ── 6. Live: Close DM tab (MT + MC) opens nothing and says no "Delete" ───────
+// ── 6. Live: Close DM tab (MT + MC) asks THE gold "Close DM" dialog ──────────
+const CLOSE_DM_FNS = [
+  ['MT', 'closeDmTab'],
+  ['MC', 'closeMcDmTab'],
+];
+function closeDmDialogErrors(text) {
+  const errs = [];
+  for (const [label, fnName] of CLOSE_DM_FNS) {
+    let fn;
+    try { fn = extractFunction(text, fnName); } catch (e) { errs.push(`${label}: ${e.message}`); continue; }
+    const calls = showConfirmCalls(fn);
+    if (!calls.length) { errs.push(`${label} close (${fnName}): opens no Close DM dialog`); continue; }
+    const opts = parseStaticOpts(splitArgs(calls[0].body).slice(-1)[0]) || {};
+    if (opts.title !== 'Close DM' || opts.verb !== 'Close' || opts.warn !== true || opts.danger === true) {
+      errs.push(`${label} close (${fnName}): expected title Close DM, verb Close, warn true, not danger; got ${JSON.stringify(opts)}`);
+    }
+    if (opts.html) errs.push(`${label} close (${fnName}): the name must be TEXT, not html`);
+    if (!/Close the DM with \$\{name\}\? Its messages are kept; the tab comes back when \$\{name\} writes again\./.test(calls[0].body)) {
+      errs.push(`${label} close (${fnName}): message text drifted`);
+    }
+    if (/\bDelete\b/.test(stripComments(fn))) errs.push(`${label} close (${fnName}): has "Delete" wording`);
+  }
+  return errs;
+}
+assert(closeDmDialogErrors(src).length === 0, 'Close DM dialogs: ' + closeDmDialogErrors(src).join('; '));
+console.log('ok: Close DM (MT + MC) asks THE dialog: title Close DM, verb Close, warn gold, name as text');
+
 {
+  // MT: Cancel keeps the tab/unread state; OK closes it and keeps the messages.
   const sc = spy();
-  const dm = new Function('showConfirm', [
-    'const closedDmTabs = new Set(); let unreadChannels = new Map(); const unreadChannelCounts = {};',
-    'let chatChannel = 0; const chatChannels = [{ index: 0 }];',
-    'function saveClosedDmTabs() {} function _clearUnreadCount() {} function updateUnreadDots() {}',
+  const chatMsgs = [{ id: 'm1', is_dm: true, from_id: 'c1', from_name: '<b>Bob</b>', text: 'hi' }];
+  const dm = new Function('showConfirm', 'getActiveChatMsgs', 'dmContactId', 'dmContactName', [
+    'const closedDmTabs = new Set(); const unreadChannels = new Set(["dm:c1"]); const unreadChannelCounts = { "dm:c1": 1 };',
+    'let chatChannel = "dm:c1"; const chatChannels = [{ index: 0 }];',
+    'function saveClosedDmTabs() {} function _clearUnreadCount(store, k) { delete store[k]; } function updateUnreadDots() {}',
     'function renderChannelTabs() {} function renderMessages() {}',
     extractFunction(src, 'closeDmTab'),
-    'return { closeDmTab, closed: () => [...closedDmTabs] };',
-  ].join('\n'))(sc);
+    'return { closeDmTab, closed: () => [...closedDmTabs], unread: () => [...unreadChannels], tab: () => chatChannel };',
+  ].join('\n'))(sc, () => chatMsgs, m => (m.sent || m.from_id === 'bot') ? m.to_id : m.from_id,
+    m => (m.sent || m.from_id === 'bot') ? (m.to_name || m.to_id) : m.from_name);
   dm.closeDmTab('c1', { stopPropagation() {} });
-  const mtFn = extractFunction(src, 'closeDmTab');
-  assert(sc.calls.length === 0, 'closing an MT DM tab must open no dialog');
-  assert(!/\bDelete\b/.test(stripComments(mtFn)), 'MT DM tab close has no "Delete" wording');
-  assert(!/showConfirm\(/.test(stripComments(mtFn)), 'closing an MT DM tab opens no confirmation');
+  assert(sc.calls.length === 1, 'closing an MT DM tab opens THE dialog once');
+  const [mtMsg, mtOk, mtOpts] = sc.calls[0];
+  assert(mtOpts.title === 'Close DM' && mtOpts.verb === 'Close' && mtOpts.warn === true
+    && !mtOpts.danger && !mtOpts.html, 'MT Close DM dialog options');
+  assert(mtMsg === 'Close the DM with <b>Bob</b>? Its messages are kept; the tab comes back when <b>Bob</b> writes again.',
+    'MT Close DM message carries the raw name as TEXT (got ' + JSON.stringify(mtMsg) + ')');
+  // Cancel: the callback has not run, so everything stays exactly as it was.
+  assert(dm.closed().length === 0 && dm.unread().includes('dm:c1') && dm.tab() === 'dm:c1',
+    'Cancel leaves the MT DM tab, its unread state and the channel exactly as they were');
+  assert(chatMsgs.length === 1, 'Cancel keeps the MT messages');
+  mtOk();
+  assert(dm.closed().includes('c1'), 'OK closes the MT DM tab');
+  assert(!dm.unread().includes('dm:c1'), 'OK clears the closed tab unread state');
+  assert(dm.tab() === 0, 'OK moves the visible channel off the closed DM tab');
+  assert(chatMsgs.length === 1, 'closing an MT DM tab keeps every message in state');
 
+  // MC: same dialog; Cancel keeps mcDmContacts, OK removes it but not mcMessages.
   const sc2 = spy();
   const mc = new Function('showConfirm', [
-    'const closedMcDmTabs = new Set(); let mcDmContacts = { c1: "Bob" }; const mcUnreadTabs = new Set(["dm:c1"]);',
-    'const mcUnreadCounts = {}; let mcChatTab = "chan:0";',
-    'function saveMcClosedDmTabs() {} function _clearUnreadCount() {} function switchMcTab() {}',
+    'const closedMcDmTabs = new Set(); const mcDmContacts = { c1: "<b>Bob</b>" }; const mcUnreadTabs = new Set(["dm:c1"]);',
+    'const mcUnreadCounts = { "dm:c1": 1 }; let mcChatTab = "dm:c1";',
+    'const mcMessages = [{ id: "mo", subtype: "dm", from_id: "c1", text: "old kept" }];',
+    'const switched = [];',
+    'function saveMcClosedDmTabs() {} function _clearUnreadCount(store, k) { delete store[k]; }',
+    'function switchMcTab(t) { switched.push(t); mcChatTab = t; }',
     'function updateUnreadDots() {} function renderMcChatTabs() {}',
     extractFunction(src, 'closeMcDmTab'),
-    'return { closeMcDmTab, closed: () => [...closedMcDmTabs] };',
+    'return { closeMcDmTab, switched: () => switched, closed: () => [...closedMcDmTabs], contacts: () => mcDmContacts, unread: () => [...mcUnreadTabs], msgs: () => mcMessages };',
   ].join('\n'))(sc2);
   mc.closeMcDmTab('c1', { stopPropagation() {} });
-  const mcFn = extractFunction(src, 'closeMcDmTab');
-  assert(sc2.calls.length === 0, 'closing an MC DM tab must open no dialog');
-  assert(/\bDelete\b/.test(stripComments(mcFn)) === false, 'MC DM tab close has no "Delete" wording');
-  assert(!/showConfirm\(/.test(stripComments(mcFn)), 'closing an MC DM tab opens no confirmation');
+  assert(sc2.calls.length === 1, 'closing an MC DM tab opens THE dialog once');
+  const [mcMsg, mcOk, mcOpts] = sc2.calls[0];
+  assert(mcOpts.title === 'Close DM' && mcOpts.verb === 'Close' && mcOpts.warn === true
+    && !mcOpts.danger && !mcOpts.html, 'MC Close DM dialog options');
+  assert(mcMsg === 'Close the DM with <b>Bob</b>? Its messages are kept; the tab comes back when <b>Bob</b> writes again.',
+    'MC Close DM message carries the raw name as TEXT (got ' + JSON.stringify(mcMsg) + ')');
+  // Cancel: no callback, so the tab entry and unread state stay and no switch runs.
+  assert(mc.closed().length === 0 && Object.prototype.hasOwnProperty.call(mc.contacts(), 'c1')
+    && mc.unread().includes('dm:c1') && mc.switched().length === 0,
+    'Cancel leaves the MC DM tab, its contact entry and unread state exactly as they were');
+  assert(mc.msgs().length === 1, 'Cancel keeps the MC messages');
+  mcOk();
+  assert(mc.closed().includes('c1'), 'OK closes the MC DM tab');
+  assert(!Object.prototype.hasOwnProperty.call(mc.contacts(), 'c1'), 'OK removes the closed MC DM tab entry');
+  assert(!mc.unread().includes('dm:c1'), 'OK clears the closed MC DM tab unread state');
+  assert(mc.switched().includes('chan:0'), 'OK leaves the closed active MC DM tab for chan:0');
+  assert(mc.msgs().length === 1, 'closing an MC DM tab keeps every message in mcMessages');
   assert(/title="Close DM tab"/.test(src), 'the tab close is labelled "Close DM tab", not Delete');
 }
 
@@ -745,16 +825,27 @@ assert(/const changed = !!loaded\.wifi_enabled !== wifi_enabled/.test(extractFun
   assert(nativeConfirmErrors(src + "\nif (!confirm('really?')) return;").length === 1,
     'ARM: a bare confirm() coming back must fail');
 
-  // (d) Close DM tab asking again -> FAIL
-  const dm = extractFunction(src, 'closeDmTab');
-  const badDm = src.replace(dm, dm.replace('event.stopPropagation();', "event.stopPropagation(); showConfirm('Close?', () => {});"));
-  assert(showConfirmCalls(extractFunction(badDm, 'closeDmTab')).length > 0,
-    'ARM: closing a DM tab with a dialog must be visible to the check');
-  assert(/showConfirm\(/.test(extractFunction(badDm, 'closeDmTab')), 'ARM: the Close-DM check sees a reintroduced dialog');
+  // (d) Close DM tab without the dialog -> FAIL
+  const badDm = src.replace(extractFunction(src, 'closeDmTab'),
+    'function closeDmTab(id, event) { event.stopPropagation(); closedDmTabs.add(id); saveClosedDmTabs(); }');
+  assert(closeDmDialogErrors(badDm).some(e => /MT close \(closeDmTab\): opens no Close DM dialog/.test(e)),
+    'ARM: removing the Close DM dialog must fail');
+  // ...and painting it red (danger) instead of gold (warn) -> FAIL
+  const redDm = src.replace("{ title: 'Close DM', verb: 'Close', warn: true }",
+    "{ title: 'Close DM', verb: 'Close', danger: true }");
+  assert(closeDmDialogErrors(redDm).some(e => /not danger|warn true/.test(e)),
+    'ARM: painting Close DM red must fail');
 
-  // (e) harmless preference asking -> FAIL (source check used above)
+  // (e) putting the confirm back on bell Clear all -> FAIL
+  const clearFn = extractFunction(src, 'clearAllAlerts');
+  const badClear = src.replace(clearFn,
+    "function clearAllAlerts() { showConfirm('Clear all alerts?', () => { _alertsSave([]); _alertsBadgeUpdate(); _renderAlertsList(); }, { title: 'Clear all alerts', verb: 'Clear', danger: true }); }");
+  assert(noDialogErrors(badClear).some(e => /clear all alerts.*opens a confirmation dialog/.test(e)),
+    'ARM: putting the confirm back on Clear all must fail');
+
+  // (f) harmless preference asking -> FAIL (source check used above)
   const harm = 'function saveDistanceUnit(unit) { showConfirm("x", () => {}); }';
   assert(/showConfirm\(/.test(harm), 'ARM: the harmless-preference source check sees a dialog');
 }
 
-console.log('ok: S542 OM-X1 confirmation dialog — callers, destructive list, DM close, risky vs harmless, finally race, arms');
+console.log('ok: S542 OM-X1 confirmation dialog — callers, destructive list, Close DM gold, Clear all instant, risky vs harmless, finally race, arms');

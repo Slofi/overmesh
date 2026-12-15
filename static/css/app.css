@@ -1109,6 +1109,17 @@
     }
     .modal-title { font-weight: 600; color: var(--accent); font-size: 13px; }
     .modal-body { padding: 16px; }
+    /* THE confirmation dialog (S542 OM-X1): always above other dialogs (node
+       cleanup, route editor inside the action modal), and its primary button is
+       accent for ordinary changes, red ONLY for destructive actions, gold for a
+       warning the operator chooses to hide. */
+    #confirm-modal { z-index: 3000; }
+    #confirm-ok { border-color: var(--accent); color: var(--accent); }
+    #confirm-ok:hover { border-color: var(--accent); color: var(--bg); background: var(--accent); }
+    #confirm-ok.confirm-danger { border-color: var(--red); color: var(--red); }
+    #confirm-ok.confirm-danger:hover { border-color: var(--red); color: var(--bg); background: var(--red); }
+    #confirm-ok.confirm-warn { border-color: var(--yellow); color: var(--yellow); }
+    #confirm-ok.confirm-warn:hover { border-color: var(--yellow); color: var(--bg); background: var(--yellow); }
     #action-modal .modal-box {
       width: min(760px, calc(100vw - 32px));
       max-width: calc(100vw - 32px);

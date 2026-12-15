@@ -1455,6 +1455,8 @@ def api_settings_auth_get():
     return jsonify({
         "auth_enabled": get_auth_setting("auth_enabled", "0") == "1",
         "auth_username": get_auth_setting("auth_username", ""),
+        # Lets the Settings switch refuse to enable login before a password exists (I24).
+        "auth_password_set": bool(get_auth_setting("auth_password_hash", "")),
     })
 
 

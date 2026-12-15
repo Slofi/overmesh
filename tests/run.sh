@@ -67,6 +67,7 @@ node tests/test_mc_hop_popover.js
 node tests/test_hop_click_jump.js
 node tests/test_polar_grid_extra_lines.js
 node tests/test_popup_style_consistency.js
+node tests/test_confirm_dialog.js
 
 # JS lint (no-undef) — the only check that sees client-side ReferenceErrors,
 # which never reach the server journal. It MUST run with the repo as the base

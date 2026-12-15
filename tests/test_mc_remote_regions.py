@@ -371,7 +371,10 @@ class RegionsPanelWiringTests(unittest.TestCase):
         self.assertIn("region denyf ${custom}", self.src)
         self.assertIn("'custom-remove'", self.src)
         self.assertIn("region remove ${custom}", self.src)
-        self.assertIn("window.confirm", self.src, "removing a region must ask first")
+        self.assertIn("'custom-remove': { title: 'Remove region', verb: 'Remove', danger: true }",
+                      self.src, "removing a region must ask through THE confirmation dialog, red (S542 OM-X1)")
+        self.assertNotIn("window.confirm", self.src,
+                         "native confirm() must not come back (S542 OM-X1)")
 
     def test_home_and_default_reads_show_what_they_found(self):
         self.assertIn("function mcRemoteReadRegionFact", self.src)

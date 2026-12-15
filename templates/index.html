@@ -31,14 +31,14 @@
 <div id="confirm-modal" class="modal-overlay" onclick="if(event.target===this)confirmCancel()">
   <div class="modal-box" style="width:320px">
     <div class="modal-header">
-      <span class="modal-title" id="confirm-title">Confirm</span>
+      <span class="modal-title" id="confirm-title"></span>
       <button class="modal-close" onclick="confirmCancel()" title="Close" aria-label="Close">&times;</button>
     </div>
     <div class="modal-body">
       <p id="confirm-msg" style="margin:0 0 16px;font-size:13px;color:var(--text)"></p>
       <div style="display:flex;gap:8px;justify-content:flex-end">
         <button class="btn-secondary" onclick="confirmCancel()">Cancel</button>
-        <button id="confirm-ok" class="btn-secondary" style="border-color:var(--red);color:var(--red)" onclick="confirmOk()">OK</button>
+        <button id="confirm-ok" class="btn-secondary" onclick="confirmOk()">OK</button>
       </div>
     </div>
   </div>
@@ -54,7 +54,7 @@
     <div class="modal-body">
       <p id="mc-delete-msg" style="margin:0 0 14px;font-size:13px;color:var(--text)"></p>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <button class="btn-secondary" style="text-align:left;line-height:1.35" onclick="mcDeleteDo('all')">
+        <button class="btn-secondary" style="text-align:left;line-height:1.35;color:var(--red);border-color:var(--red)" onclick="mcDeleteDo('all')">
           <b>Remove everywhere</b><br>
           <span style="font-weight:400;font-size:12px;color:var(--muted)">Deletes it from this radio and from OverMesh.</span>
         </button>
@@ -2281,7 +2281,7 @@
         <div class="st-sysrow-actions">
           <button class="btn" id="settings-update-check-btn" onclick="settingsLoadUpdateStatus(true, this)" title="Check GitHub for a newer OverMesh commit">Check</button>
           <button class="btn" id="settings-update-run-btn" onclick="runOverMeshUpdate()" disabled title="Pull the latest OverMesh code">Update</button>
-          <button class="btn" id="settings-update-restart-btn" onclick="restartOverMeshNow(this)" style="display:none" title="Restart OverMesh after an update">Restart</button>
+          <button class="btn" id="settings-update-restart-btn" onclick="askRestartOverMesh(this)" style="display:none" title="Restart OverMesh after an update">Restart</button>
         </div>
       </div>
       <div class="st-sysrow">

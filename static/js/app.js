@@ -5200,6 +5200,33 @@
       });
   }
 
+  // S543 OM-D: ONE share block for an MC contact and for the radio's own node
+  // (QR + link + Copy share link, one "Copied." feedback via copyTextById).
+  // Every user-controlled value (name, key, link) is rendered as escaped TEXT.
+  function _mcShareBlockHtml(d) {
+    const name = escHtml(d.name || 'Unknown');
+    const keyFull = String(d.public_key || '');
+    const keyShort = keyFull ? `&lt;${escHtml(keyFull.slice(0, 8))}…${escHtml(keyFull.slice(-8))}&gt;` : '';
+    const qrHtml = d.qr_svg
+      ? `<div style="text-align:center;margin:8px 0 12px">
+           <div style="display:inline-block;background:#fff;padding:8px;border-radius:6px;line-height:0">
+             <div style="width:180px;height:180px;overflow:hidden">${d.qr_svg}</div>
+           </div>
+           <div style="font-size:11px;color:var(--muted);margin-top:6px">Scan with MeshCore app → Menu → Add Contact → Scan QR Code</div>
+         </div>`
+      : '';
+    return `
+      <div style="text-align:center;margin-bottom:8px">
+        <div style="font-weight:600;font-size:15px">${name}</div>
+        <div style="font-size:11px;color:var(--muted);font-family:monospace">${keyShort}</div>
+      </div>
+      ${qrHtml}
+      <div id="mc-share-link" class="share-link-box">${escHtml(d.uri || '')}</div>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn" onclick="copyTextById('mc-share-link',this)">Copy share link</button>
+      </div>`;
+  }
+
   function openMcContactShare(contactId, radioId) {
     const c = findMcContactByKeyPrefix(contactId, radioId) || {};
     const fullKey = c.full_key || c.public_key || c.id || contactId;
@@ -5296,27 +5323,44 @@
         }
         area.className = '';
         const det = d.details || {};
-        const name = escHtml(det.name || 'Unknown');
-        const keyFull = escHtml(det.full_key || '');
-        const keyShort = keyFull ? `&lt;${keyFull.slice(0,8)}…${keyFull.slice(-8)}&gt;` : '';
-        const qrHtml = d.qr_svg
-          ? `<div style="text-align:center;margin:8px 0 12px">
-               <div style="display:inline-block;background:#fff;padding:8px;border-radius:6px;line-height:0">
-                 <div style="width:180px;height:180px;overflow:hidden">${d.qr_svg}</div>
-               </div>
-               <div style="font-size:11px;color:var(--muted);margin-top:6px">Scan with MeshCore app → Menu → Add Contact → Scan QR Code</div>
-             </div>`
-          : '';
-        area.innerHTML = `
-          <div style="text-align:center;margin-bottom:8px">
-            <div style="font-weight:600;font-size:15px">${name}</div>
-            <div style="font-size:11px;color:var(--muted);font-family:monospace">${keyShort}</div>
-          </div>
-          ${qrHtml}
-          <div id="mc-share-link" class="share-link-box">${escHtml(d.uri || '')}</div>
-          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-            <button class="btn" onclick="copyTextById('mc-share-link',this)">Copy share link</button>
-          </div>`;
+        area.innerHTML = _mcShareBlockHtml({
+          name: det.name || 'Unknown',
+          public_key: det.full_key || '',
+          uri: d.uri,
+          qr_svg: d.qr_svg,
+        });
+      })
+      .catch(e => {
+        if (area) area.innerHTML = `<div class="modal-error" style="padding:0;text-align:left">Share data export failed: ${escHtml(e.message)}</div>`;
+      });
+  }
+
+  // S543 OM-D: "Share my node" in Settings -> MeshCore. Reuses the same share
+  // block and dialog look as a contact; the server sends the identical
+  // meshcore://contact/add link built from the radio's own SELF_INFO.
+  function openMcSelfShare(radioId) {
+    if (!radioId) return;
+    openModal('Share my node', `
+      <div id="mc-self-share-area" class="modal-loading" style="padding:10px 0;text-align:left">Preparing share link…</div>
+    `);
+    const area = document.getElementById('mc-self-share-area');
+    fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/self/share`)
+      .then(r => r.json().then(d => ({ok: r.ok, d})))
+      .then(({ok, d}) => {
+        if (!area) return;
+        if (!ok || d.error) {
+          area.innerHTML = `<div class="modal-error" style="padding:0;text-align:left">${escHtml(d.error || 'Share data unavailable.')}</div>`;
+          return;
+        }
+        const titleEl = document.getElementById('modal-title');
+        if (titleEl) titleEl.textContent = `Share ${d.name || 'my node'}`;
+        area.className = '';
+        area.innerHTML = _mcShareBlockHtml({
+          name: d.name || 'My node',
+          public_key: d.public_key || '',
+          uri: d.uri,
+          qr_svg: d.qr_svg,
+        });
       })
       .catch(e => {
         if (area) area.innerHTML = `<div class="modal-error" style="padding:0;text-align:left">Share data export failed: ${escHtml(e.message)}</div>`;
@@ -19165,6 +19209,7 @@
           : n.type === 'ble'
             ? (n.bt_address || n.port || '')
             : (n.usb_serial ? `${n.port} ⬡` : n.port);
+        const shareConnected = !!(n.enabled && n.status === 'connected');
         return `<div class="radio-row">
           <span class="status-dot ${dot}"></span>
           <span class="radio-row-name"><span class="mc-badge">MC</span>${escHtml(n.name)}</span>
@@ -19175,6 +19220,9 @@
           ${n.passive_collection === false ? '<span class="radio-row-status" title="Passive collection disabled" style="color:var(--yellow)">Passive off</span>' : ''}
           ${n.needs_power_cycle ? '<span class="radio-row-status" title="This radio does not answer appstart even after hardware resets. A chip reset cannot clear this - unplug/replug its USB to power-cycle it." style="color:var(--red)">Power-cycle</span>' : ''}
           <span class="radio-row-status" style="${!n.enabled ? 'color:var(--muted)' : ''}">${n.enabled ? n.status : 'disabled'}</span>
+          <button class="btn-secondary" style="font-size:11px;padding:3px 8px;margin-left:4px"
+            title="${shareConnected ? 'Share this radio as a MeshCore contact link and QR code' : (n.enabled ? 'Connect this radio first to share its node' : 'Enable and connect this radio first to share its node')}"
+            onclick="openMcSelfShare('${jsSafe(n.id)}')"${shareConnected ? '' : ' disabled'}>Share my node</button>
           <button class="btn-secondary" style="font-size:11px;padding:3px 8px;${n.enabled ? '' : 'color:var(--accent);border-color:var(--accent)'}"
             title="${n.enabled ? 'Pause scanning for this radio. Keeps config and message history intact' : 'Resume scanning and connecting to this radio'}"
             onclick="settingsMcToggleNode('${jsSafe(n.id)}',${!n.enabled},'${jsSafe(n.name)}')">${n.enabled ? 'Disable' : 'Enable'}</button>

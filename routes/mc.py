@@ -581,6 +581,53 @@ def api_mc_self(radio_id):
     })
 
 
+@bp.route("/api/mc/<radio_id>/self/share")
+def api_mc_self_share(radio_id):
+    """Share a MeshCore radio's OWN node as the official meshcore:// contact link + QR SVG.
+
+    Read-only: everything comes from the SELF_INFO captured at connect (name, full
+    32-byte public key, advert type), so no radio command — and no advert — is sent.
+    The URI goes through the same _mc_contact_share_uri builder as every contact.
+    """
+    with mc_connections_lock:
+        state = mc_connections.get(radio_id)
+        status = (state or {}).get("status", "disconnected")
+        info = dict((state or {}).get("node_info", {}) or {})
+    if not state:
+        return jsonify({"error": "MC radio not found"}), 404
+    if status != "connected":
+        return jsonify({"error": "MC radio is not connected. Connect it first to share its node."}), 503
+    raw_key = info.get("public_key") or ""
+    public_key = (raw_key.hex() if isinstance(raw_key, (bytes, bytearray)) else str(raw_key)).strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", public_key):
+        return jsonify({"error": "The radio has not reported its full public key yet. Reconnect it and try again."}), 503
+    name = str(info.get("name") or "").replace("\x00", "").strip() or public_key[:8]
+    # SELF_INFO reports the radio's own advert type (1 = chat/companion). If the
+    # firmware did not report one, fall back to companion (1). The shared contact
+    # URI builder also treats 0/unset as 1, keeping both paths identical.
+    adv_type = info.get("adv_type")
+    try:
+        type_value = int(adv_type) if adv_type not in (None, "") else 1
+    except (TypeError, ValueError):
+        type_value = 1
+    type_value = type_value or 1
+    contact = {"adv_name": name, "type": type_value}
+    try:
+        uri = _mc_contact_share_uri(public_key, contact)
+        qr_svg = _qr_svg(uri)
+    except Exception as e:
+        log.warning(f"[MC] self share {radio_id}: {e}")
+        return jsonify({"error": f"QR generation failed: {e}"}), 500
+    return jsonify({
+        "ok": True,
+        "uri": uri,
+        "qr_svg": qr_svg,
+        "name": name,
+        "public_key": public_key,
+        "type": type_value,
+    })
+
+
 # ---------------------------------------------------------------------------
 # Messaging
 # ---------------------------------------------------------------------------

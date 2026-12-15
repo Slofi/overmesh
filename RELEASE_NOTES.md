@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.15.6
+
+### Added
+
+- **Trace there and back.** The path editor has a "Trace there and back" button. It sends a small trace packet along the repeaters you picked and back the same way, then shows how well each link heard it (SNR), from you to the far end and back. If nothing comes back, it says the route broke somewhere. It only transmits when you press it, and it saves nothing.
+
 ## 2026.12.15.5
 
 ### Added

@@ -23,11 +23,18 @@
       --surface-shadow:   0 8px 28px rgba(0,0,0,0.55);
       --surface-bubble-shadow: 0 3px 14px rgba(0,0,0,0.4);
       --close-hit:        44px;
+
+      /* Three dialog widths only (S542 OM-X3, R10 / I55): small, medium, large. */
+      --modal-sm:         360px;
+      --modal-md:         480px;
+      --modal-lg:         760px;
     }
     /* The one close control: a bare grey x, transparent, on the panel like
        Leaflet's own. The glyph stays small; the hit area is padded to 44px so a
-       finger finds it on the CD touchscreen. */
-    .surface-close, .modal-close, .hop-pop-close, .map-dm-close {
+       finger finds it on the CD touchscreen. Every overlay (dialogs, menus,
+       popovers, panels, pickers, toasts) uses this one control (OM-X3, R6). */
+    .surface-close, .modal-close, .hop-pop-close, .map-dm-close,
+    .toast-close, .menu-close {
       display: inline-flex; align-items: center; justify-content: center;
       min-width: 34px; min-height: 34px; padding: 0;
       border: 0; background: transparent; color: var(--muted);
@@ -35,15 +42,24 @@
       position: relative; -webkit-tap-highlight-color: transparent;
     }
     .surface-close::after, .modal-close::after, .hop-pop-close::after,
-    .map-dm-close::after {
+    .map-dm-close::after, .toast-close::after, .menu-close::after {
       content: ''; position: absolute; inset: -5px;
     }
     .surface-close:hover, .modal-close:hover, .hop-pop-close:hover,
-    .map-dm-close:hover,
+    .map-dm-close:hover, .toast-close:hover, .menu-close:hover,
     .surface-close:focus-visible, .modal-close:focus-visible,
-    .hop-pop-close:focus-visible, .map-dm-close:focus-visible {
+    .hop-pop-close:focus-visible, .map-dm-close:focus-visible,
+    .toast-close:focus-visible, .menu-close:focus-visible {
       background: rgba(255,255,255,0.08); color: var(--text);
     }
+    /* One header row for dropdown menus and the emoji picker (OM-X3, R6). */
+    .menu-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--border);
+      font-size: 11px; color: var(--muted); text-transform: uppercase;
+      letter-spacing: 0.4px; flex-shrink: 0;
+    }
+    .menu-head .surface-close { font-size: 16px; }
     .mc-advert-item {
       display: flex; width: 100%; background: none; border: none;
       color: var(--text); cursor: pointer; font-size: 12px;
@@ -294,18 +310,7 @@
       color: var(--text);
       font-weight: 700;
     }
-    .toast-close {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
-      font-size: 14px;
-      line-height: 1;
-      padding: 0;
-      margin: 0;
-      flex-shrink: 0;
-    }
-    .toast-close:hover { color: var(--text); }
+    /* .toast-close takes the shared close-control look (surface-close). */
     @keyframes toast-in {
       from { opacity: 0; transform: translateY(-6px); }
       to   { opacity: 1; transform: translateY(0); }
@@ -358,7 +363,7 @@
        inline action button. Two deliberate differences: the panel stays dark
        (var(--bg2), his call: the map popup's white is not to be copied), and the
        × keeps a 44px hit area for the CD touchscreen. */
-    .hop-popover { position:fixed; z-index:4000; display:flex; flex-direction:column; width:min(340px, calc(100vw - 16px)); max-height:min(65vh, 440px); background:var(--bg2); border:1px solid var(--border); border-radius:var(--surface-radius); box-shadow:var(--surface-bubble-shadow); font-size:12px; line-height:1.6; color:var(--text); }
+    .hop-popover { position:fixed; z-index:900; display:flex; flex-direction:column; width:min(340px, calc(100vw - 16px)); max-height:min(65vh, 440px); background:var(--bg2); border:1px solid var(--border); border-radius:var(--surface-radius); box-shadow:var(--surface-bubble-shadow); font-size:12px; line-height:1.6; color:var(--text); }
     .hop-pop-head { display:flex; align-items:center; gap:4px; padding:13px 46px 0 20px; flex-shrink:0; }
     .hop-pop-title { font-size:13px; font-weight:600; color:var(--accent); }
     .hop-pop-badge { font-size:10px; font-weight:600; line-height:1.5; padding:0 4px; border-radius:3px; border:1px solid transparent; }
@@ -939,7 +944,15 @@
       color: var(--muted); border-radius: 4px; padding: 6px 14px;
       font-size: 13px; cursor: pointer;
     }
-    .btn-secondary:hover { border-color: var(--red); color: var(--red); }
+    /* Neutral buttons never turn red on hover (S542 OM-X3, I28). Red hover is
+       reserved for danger controls: .btn-danger / .node-cleanup-del /
+       #confirm-ok.confirm-danger. */
+    .btn-secondary:hover { border-color: var(--muted); color: var(--text); }
+    .btn-secondary.btn-danger { border-color: var(--red); color: var(--red); }
+    .btn-secondary.btn-danger:hover {
+      border-color: var(--red) !important; color: var(--bg) !important;
+      background: var(--red);
+    }
 
     .delete-btn, .ignore-btn, .unignore-btn {
       cursor: pointer;
@@ -1083,12 +1096,12 @@
       min-width: 130px; z-index: 999; overflow: hidden; box-shadow: var(--surface-shadow);
     }
     #power-menu.open { display: block; }
-    #power-menu button {
+    #power-menu > button {
       display: flex; width: 100%; padding: 8px 14px; background: none;
       border: none; color: var(--text); cursor: pointer; font-size: 12px;
       align-items: center; gap: 8px; transition: background 0.1s;
     }
-    #power-menu button:hover { background: var(--bg3); }
+    #power-menu > button:hover { background: var(--bg3); }
     #power-menu .pm-danger:hover { color: var(--red); }
 
     /* Modal */
@@ -1099,22 +1112,40 @@
       padding: 16px; box-sizing: border-box;
     }
     .modal-overlay.open { display: flex; }
+    /* ONE dialog shell (S542 OM-X3, R10 / I55): title + X header, scrollable
+       body, actions footer (Cancel left, Verb right), backdrop + Esc + outside
+       click all cancel. Three widths only: modal-sm / modal-md / modal-lg. */
     .modal-box {
       background: var(--bg2); border: 1px solid var(--border);
-      border-radius: var(--surface-radius); width: 480px; max-width: 95vw;
+      border-radius: var(--surface-radius);
+      width: var(--modal-md); max-width: calc(100vw - 24px);
+      max-height: calc(100vh / var(--body-zoom) - 32px);
+      display: flex; flex-direction: column; overflow: hidden;
       box-shadow: var(--surface-shadow);
     }
+    .modal-box.modal-sm { width: var(--modal-sm); }
+    .modal-box.modal-md { width: var(--modal-md); }
+    .modal-box.modal-lg { width: var(--modal-lg); }
     .modal-header {
       display: flex; align-items: center; justify-content: space-between;
       padding: 12px 16px; border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
     .modal-title { font-weight: 600; color: var(--accent); font-size: 13px; }
-    .modal-body { padding: 16px; }
+    .modal-body { padding: 16px; overflow-y: auto; min-height: 0; }
+    .modal-actions {
+      display: flex; gap: 8px; justify-content: flex-end; align-items: center;
+      flex-wrap: wrap; margin-top: 14px;
+    }
     /* THE confirmation dialog (S542 OM-X1): always above other dialogs (node
        cleanup, route editor inside the action modal), and its primary button is
        accent for ordinary changes, red ONLY for destructive actions, gold for a
        warning the operator chooses to hide. */
     #confirm-modal { z-index: 3000; }
+    /* The Notice modal can be raised from inside the action modal (MC remote
+       manager etc.), so it sits above ordinary dialogs and the colour picker,
+       but below THE confirmation dialog. */
+    #alert-modal { z-index: 2500; }
     #confirm-ok { border-color: var(--accent); color: var(--accent); }
     #confirm-ok:hover { border-color: var(--accent); color: var(--bg); background: var(--accent); }
     #confirm-ok.confirm-danger { border-color: var(--red); color: var(--red); }
@@ -1122,7 +1153,7 @@
     #confirm-ok.confirm-warn { border-color: var(--yellow); color: var(--yellow); }
     #confirm-ok.confirm-warn:hover { border-color: var(--yellow); color: var(--bg); background: var(--yellow); }
     #action-modal .modal-box {
-      width: min(760px, calc(100vw - 32px));
+      width: min(var(--modal-lg), calc(100vw - 32px));
       max-width: calc(100vw - 32px);
       max-height: calc(100vh / var(--body-zoom) - 32px);
       display: flex;
@@ -1143,6 +1174,7 @@
       display: flex; flex-direction: column; overflow: hidden; min-height: 0;
     }
     #node-cleanup-list { flex: 1 1 auto; min-height: 60px; }
+    .node-cleanup-footer { justify-content: space-between; }
     @keyframes node-cleanup-spin { to { transform: rotate(360deg); } }
     .node-cleanup-spinner {
       display: inline-block; width: 11px; height: 11px; margin-right: 6px;
@@ -1397,8 +1429,7 @@
       padding: 9px 12px; border-bottom: 1px solid var(--border);
       font-size: 13px; font-weight: 600; color: var(--accent); flex-shrink: 0;
     }
-    .map-tr-close { cursor: pointer; color: var(--muted); font-size: 14px; padding: 0 2px; }
-    .map-tr-close:hover { color: var(--text); }
+    /* .map-tr-close uses the shared close control (surface-close). */
     .map-panel-body { padding: 10px 12px; overflow-y: auto; max-height: 260px; font-size: 12px; }
     #map-panels-right {
       position: absolute; top: 10px; right: 10px; z-index: 900;
@@ -1605,7 +1636,7 @@
     }
     .emoji-btn:hover { background: var(--bg3); color: var(--text); }
     .emoji-picker {
-      position: fixed; z-index: 9999; width: 320px; max-height: 380px;
+      position: fixed; z-index: 900; width: 320px; max-height: 380px;
       background: var(--bg2); border: 1px solid var(--border); border-radius: var(--surface-radius);
       padding: 10px; box-shadow: var(--surface-shadow);
       display: flex; flex-direction: column; gap: 8px;
@@ -2266,18 +2297,19 @@
       /* Pip map: redundant on mobile (Map tab exists), hide entirely */
       #pip-btn, #pip-wrap { display: none !important; }
 
-      /* Modals: full-width on mobile */
-      .modal-box { width: calc(100vw - 24px) !important; max-width: 100%; }
-      .modal-overlay { padding: 8px; align-items: flex-start; }
-      #action-modal .modal-box {
+      /* Modals: full-width + scrollable on mobile for EVERY dialog (I55) */
+      .modal-box {
         width: calc(100vw - 16px) !important;
         max-width: calc(100vw - 16px);
         max-height: calc(100vh / var(--body-zoom) - 16px);
-        margin-top: 8px;
       }
+      .modal-overlay { padding: 8px; align-items: flex-start; }
+      .modal-box { margin-top: 8px; }
+      #action-modal .modal-box { margin-top: 8px; }
       #action-modal .modal-body { padding: 12px; }
       #action-modal .contact-detail-grid { grid-template-columns: 1fr; gap: 2px 0; }
       #action-modal .contact-detail-grid .k { margin-top: 6px; }
+      #cpicker-overlay #cpicker-modal{ width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100vh / var(--body-zoom) - 16px); }
     }
 
     /* ── Custom colour picker ─────────────────────────────── */
@@ -2288,9 +2320,10 @@
     #cpicker-overlay.open { display:flex; }
     #cpicker-modal {
       background:var(--bg2); border:1px solid var(--border);
-      border-radius:var(--surface-radius); padding:18px; width:370px;
+      border-radius:var(--surface-radius); padding:18px;
+      width:var(--modal-sm); max-width:calc(100vw - 24px);
       box-shadow:var(--surface-shadow);
-      max-height:90vh; overflow-y:auto; overflow-x:hidden;
+      max-height:calc(100vh / var(--body-zoom) - 32px); overflow-y:auto; overflow-x:hidden;
     }
     #cpicker-header {
       display:flex; align-items:center; justify-content:space-between;

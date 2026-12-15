@@ -32,7 +32,7 @@ function render(mapShowMt, mapShowMc, mcLastStatus, mcHide) {
   const fn = new Function(
     'escHtml', 'jsSafe', 'WP_EMOJIS', 'openModal', 'BASE_PATH', 'activeRadioId',
     'fetch', 'AbortController', 'clearTimeout', 'setTimeout', 'document',
-    'mapShowMt', 'mapShowMc', 'mcLastStatus', 'localStorage',
+    'mapShowMt', 'mapShowMc', 'mcLastStatus', 'localStorage', '_markMarkerModalBaseline',
     'return ' + m[0],
   );
   // `_wpLat`, `_wpLon`, `_editWpId`, `_wpDestNode`, `_wpMarkerEmoji` are assigned
@@ -40,7 +40,7 @@ function render(mapShowMt, mapShowMc, mcLastStatus, mcHide) {
   const openWaypointModal = fn(
     escHtml, jsSafe, [['📍', '📝']], openModal, '', null,
     fetch, AbortController, clearTimeout, setTimeout, document,
-    mapShowMt, mapShowMc, mcLastStatus, localStorage,
+    mapShowMt, mapShowMc, mcLastStatus, localStorage, () => {},
   );
   return openWaypointModal(46.04321, 14.51234).then(() => modalHtml);
 }
@@ -97,10 +97,10 @@ function runSaveNote(alsoLog) {
   const setTimeout = () => 0;
   const fn = new Function(
     'document', 'fetch', 'BASE_PATH', '_wpLat', '_wpLon', '_wpMarkerEmoji',
-    '_tocStructuredMarkdown', 'closeModal', 'setTimeout',
+    '_tocStructuredMarkdown', 'closeModal', '_closeActionModalNow', 'setTimeout',
     'return ' + saveSrc[0],
   );
-  return fn(document, fetch, '', 46.04321, 14.51234, '📍', _tocStructuredMarkdown, closeModal, setTimeout)()
+  return fn(document, fetch, '', 46.04321, 14.51234, '📍', _tocStructuredMarkdown, closeModal, closeModal, setTimeout)()
     .then(() => calls);
 }
 

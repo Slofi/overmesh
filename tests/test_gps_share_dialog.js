@@ -82,17 +82,18 @@ const FIX = {lat: 46.10001, lon: 14.60002};
   t.gpsShareCancel();
   assert(t.modal().open === false, 'Cancel must close the question');
   assert(t.calls.length === 0, 'Cancel must send nothing');
-  assert(!t.listeners.keydown, 'Cancel must remove the Escape listener');
 
-  // --- Escape is Cancel --------------------------------------------------------
+  // --- closing without choosing sends nothing ----------------------------------
+  // Escape is handled by the ONE global overlay manager (S542 OM-X3): the
+  // action-modal is a registered overlay and closes via closeModal(), which runs
+  // _gpsShareCleanup(); test_om_x3.js proves that path for every overlay.
   t = make();
   t.set('_omPosSource', 'manual');
   t.set('_omManualPos', PICK);
   t.gpsPushToNode('mc');
-  assert(t.listeners.keydown, 'the question must listen for Escape');
-  t.listeners.keydown({key: 'Escape', preventDefault() {}});
-  assert(t.modal().open === false, 'Escape must close the question');
-  assert(t.calls.length === 0, 'Escape must send nothing');
+  t.gpsShareCancel();
+  assert(t.modal().open === false, 'closing the question leaves nothing open');
+  assert(t.calls.length === 0, 'closing without choosing must send nothing');
 
   // --- a GPS source titles the live fix, not the hand-picked point -------------
   t = make();

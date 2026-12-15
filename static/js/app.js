@@ -56,18 +56,8 @@
   // badge when the badge is low on the screen, so it never hides under the
   // chat input bar. Escape, a tap outside and the Close button all dismiss it.
   let _hopPopoverEl = null;
-  let _hopPopoverEsc = null;
-  let _hopPopoverOutside = null;
 
   function _closeHopPopover() {
-    if (_hopPopoverEsc) {
-      document.removeEventListener('keydown', _hopPopoverEsc);
-      _hopPopoverEsc = null;
-    }
-    if (_hopPopoverOutside) {
-      document.removeEventListener('pointerdown', _hopPopoverOutside, true);
-      _hopPopoverOutside = null;
-    }
     if (_hopPopoverEl && _hopPopoverEl.parentNode) {
       _hopPopoverEl.parentNode.removeChild(_hopPopoverEl);
     }
@@ -170,22 +160,199 @@
       el.style.top = Math.max(8, top - shift) + 'px';
     }
     el.style.visibility = '';
-    _hopPopoverEsc = e => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        _closeHopPopover();
-      }
-    };
-    document.addEventListener('keydown', _hopPopoverEsc);
-    // Defer, so the click that opened the popup is not also an outside tap.
-    setTimeout(() => {
-      if (!_hopPopoverEl) return;
-      _hopPopoverOutside = e => {
-        if (!_hopPopoverEl.contains(e.target)) _closeHopPopover();
-      };
-      document.addEventListener('pointerdown', _hopPopoverOutside, true);
-    }, 0);
+    // Escape and outside click are handled by the ONE overlay manager below
+    // (S542 OM-X3, R6 / I50): hop-list-popover is a registered overlay.
   }
+
+  // ── ONE close/dismiss rule for every overlay (S542 OM-X3, R6 / I50-I55) ──
+  // ONE outside-close mechanism: a single document-level `click` listener in
+  // CAPTURE phase. It replaces the 10 inline backdrop onclicks, the per-menu
+  // document click listeners and the pointerdown listeners. Capture runs before
+  // the clicked control's own onclick, so the click that OPENS an overlay can
+  // never close it again; an overlay's trigger is exempt so its toggle button
+  // keeps working as a toggle.
+  // ONE Escape handler closes only the TOPMOST open overlay (the order below is
+  // bottom -> top and matches the CSS z-index scale). Pick modes are not in the
+  // registry and keep their own Escape handlers.
+  function _overlayClassOpen(id) {
+    const el = document.getElementById(id);
+    return !!(el && el.classList && el.classList.contains('open'));
+  }
+  function _overlayClassVisible(id) {
+    const el = document.getElementById(id);
+    return !!(el && el.classList && el.classList.contains('visible'));
+  }
+  function _overlayShown(id) {
+    const el = document.getElementById(id);
+    return !!(el && el.style && el.style.display !== 'none');
+  }
+  function _overlayModalBox(id) {
+    const overlay = document.getElementById(id);
+    if (!overlay) return null;
+    const box = overlay.querySelector ? overlay.querySelector('.modal-box') : null;
+    return box || overlay;
+  }
+  function _closePowerMenu() {
+    document.getElementById('power-menu')?.classList.remove('open');
+  }
+  function closeAlertsPanel() {
+    document.getElementById('alerts-panel')?.classList.remove('open');
+  }
+  function _closeMcAdvertMenu() {
+    const menu = document.getElementById('mc-advert-menu');
+    if (menu) menu.style.display = 'none';
+  }
+  function _closeEmojiPicker() {
+    const picker = document.getElementById('emoji-picker');
+    if (picker) picker.style.display = 'none';
+  }
+  function _closeMapLayerPanel() {
+    const panel = document.getElementById('map-layer-panel');
+    if (panel) panel.classList.remove('open');
+  }
+  function _closeFloatingById(id) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  }
+  function _lastMapPanel() {
+    const list = document.querySelectorAll ? document.querySelectorAll('.map-panel-window') : [];
+    return list && list.length ? list[list.length - 1] : null;
+  }
+  function _closeLastMapPanel() {
+    const panel = _lastMapPanel();
+    if (!panel) return;
+    const btn = panel.querySelector ? panel.querySelector('.map-tr-close') : null;
+    if (btn && typeof btn.onclick === 'function') { btn.onclick(); return; }
+    if (btn && typeof btn.click === 'function') { btn.click(); return; }
+    if (panel.remove) panel.remove();
+  }
+  function _overlayDefs() {
+    const modalEntry = (id, closeFn) => ({
+      id,
+      getBox: () => _overlayModalBox(id),
+      isOpen: () => _overlayClassOpen(id),
+      close: closeFn,
+    });
+    const menuEntry = (id, trigger, closeFn, shown) => ({
+      id,
+      trigger,
+      getBox: () => document.getElementById(id),
+      isOpen: () => (shown === 'class' ? _overlayClassOpen(id) : shown === 'visible' ? _overlayClassVisible(id) : _overlayShown(id)),
+      close: closeFn,
+    });
+    return [
+      // Floating panels, menus and pickers (bottom -> top)
+      menuEntry('map-layer-panel', '#map-layer-btn', _closeMapLayerPanel, 'class'),
+      {
+        id: 'mc-sense-detail', trigger: '#sense-mc-nodes',
+        getBox: () => document.getElementById('mc-sense-detail'),
+        isOpen: () => _overlayShown('mc-sense-detail'),
+        close: _closeMcSenseDetail,
+      },
+      {
+        id: 'mc-statusreq-panel', trigger: '#sense-mc-log, #sense-log',
+        getBox: () => document.getElementById('mc-statusreq-panel'),
+        isOpen: () => _overlayShown('mc-statusreq-panel'),
+        close: _closeDetailPanel,
+      },
+      {
+        id: 'map-panel-window', trigger: null,
+        getBox: () => _lastMapPanel(),
+        isOpen: () => !!_lastMapPanel(),
+        close: _closeLastMapPanel,
+      },
+      menuEntry('map-dm-window', null, closeMapDM, 'visible'),
+      menuEntry('alerts-panel', '#alerts-btn-wrap', closeAlertsPanel, 'class'),
+      menuEntry('power-menu', '#power-btn-wrap', _closePowerMenu, 'class'),
+      menuEntry('cols-menu', '#cols-menu-wrap', _closeLiveColsMenu, 'shown'),
+      menuEntry('mc-advert-menu', '#mc-advert-wrap', _closeMcAdvertMenu, 'shown'),
+      menuEntry('emoji-picker', '.emoji-btn', _closeEmojiPicker, 'shown'),
+      {
+        id: 'hop-list-popover', trigger: null,
+        getBox: () => document.getElementById('hop-list-popover'),
+        isOpen: () => !!document.getElementById('hop-list-popover'),
+        close: _closeHopPopover,
+      },
+      {
+        id: 'mc-contact-popup', trigger: null,
+        getBox: () => document.getElementById('mc-contact-popup'),
+        isOpen: () => _overlayShown('mc-contact-popup'),
+        close: () => _closeFloatingById('mc-contact-popup'),
+      },
+      {
+        id: 'toc-mt-mention-popup', trigger: null,
+        getBox: () => document.getElementById('toc-mt-mention-popup'),
+        isOpen: () => _overlayShown('toc-mt-mention-popup'),
+        close: () => _closeFloatingById('toc-mt-mention-popup'),
+      },
+      menuEntry('toc-mention-dropdown', null, _tocHideMentionDropdown, 'shown'),
+      menuEntry('toc-mission-dropdown', '#toc-mission', tocHideMissionSuggestions, 'shown'),
+      // Dialogs (z 1000), colour picker (2000), Notice (2500), confirm (3000)
+      modalEntry('intro-modal', () => closeOmIntro(true)),
+      modalEntry('manual-modal', closeOmManual),
+      modalEntry('polar-customize-modal', closePolarCustomize),
+      modalEntry('toc-tpl-picker-modal', _tocPickTemplateClose),
+      modalEntry('mc-delete-modal', mcDeleteCancel),
+      modalEntry('node-cleanup-modal', closeNodeCleanupModal),
+      modalEntry('sr-confirm-modal', srConfirmCancel),
+      modalEntry('action-modal', closeModal),
+      {
+        id: 'cpicker-overlay',
+        getBox: () => document.getElementById('cpicker-modal') || document.getElementById('cpicker-overlay'),
+        isOpen: () => _overlayClassOpen('cpicker-overlay'),
+        close: closeCPicker,
+      },
+      modalEntry('alert-modal', alertClose),
+      modalEntry('confirm-modal', confirmCancel),
+    ];
+  }
+  function _overlayPickModeActive() {
+    return !!(_wpPickMode || _mapPickMode);
+  }
+  function _overlayTopmost() {
+    const defs = _overlayDefs();
+    for (let i = defs.length - 1; i >= 0; i--) {
+      if (defs[i].isOpen()) return defs[i];
+    }
+    return null;
+  }
+  function _overlayTargetInsideBox(entry, target) {
+    if (!entry || !target) return false;
+    const box = entry.getBox ? entry.getBox() : null;
+    if (!box || typeof box.contains !== 'function') return false;
+    return !!box.contains(target);
+  }
+  function _overlayTargetInTrigger(entry, target) {
+    if (!entry || !entry.trigger || !target || typeof target.closest !== 'function') return false;
+    try { return !!target.closest(entry.trigger); } catch (_) { return false; }
+  }
+  function _overlayHandleEscape(e) {
+    if (!e || e.key !== 'Escape') return;
+    if (_overlayPickModeActive()) return;
+    const top = _overlayTopmost();
+    if (top) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      top.close();
+      return;
+    }
+    // An active map-overlay draft is an editor too: Esc cancels it (and asks
+    // "Discard changes?" when it was changed).
+    if (typeof _mapLayerDraft !== 'undefined' && _mapLayerDraft && typeof cancelMapLayerDraft === 'function') {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      cancelMapLayerDraft();
+    }
+  }
+  function _overlayHandleOutsideClick(e) {
+    const top = _overlayTopmost();
+    if (!top) return;
+    const target = e && e.target;
+    if (_overlayTargetInsideBox(top, target)) return;
+    if (_overlayTargetInTrigger(top, target)) return;
+    top.close();
+  }
+  document.addEventListener('keydown', _overlayHandleEscape, true);
+  document.addEventListener('click', _overlayHandleOutsideClick, true);
 
   // ── Silent Running ─────────────────────────────────────────────────────────
   let _silentMode = false;
@@ -369,7 +536,7 @@
     const panel = document.getElementById('alerts-panel');
     if (!panel) return;
     const open = panel.classList.toggle('open');
-    document.getElementById('power-menu')?.classList.remove('open');
+    _closePowerMenu();
     if (open) {
       const alerts = _alertsLoad().map(a => ({ ...a, read: true }));
       _alertsSave(alerts);
@@ -550,7 +717,7 @@
     toast.innerHTML = `
       <div class="toast-head">
         <div class="toast-title">${escHtml(title)}</div>
-        <button class="toast-close" type="button" title="Close notification" aria-label="Close notification">×</button>
+        <button class="surface-close toast-close" type="button" title="Close notification" aria-label="Close notification">&times;</button>
       </div>
       <div class="toast-body">${bodyHtml}</div>`;
     const closeBtn = toast.querySelector('.toast-close');
@@ -2031,7 +2198,7 @@
         inactiveRadioUnread.delete(data.radio_id);
         selectedRadioIds.delete(data.radio_id);
         saveSelectedRadioIds();
-        if (mapDmContactId) closeMapDM();  // close map DM window — its messages may be gone
+        if (mapDmContactId) closeMapDM(true);  // close map DM window — its messages may be gone
         // Discard sense state for removed radio
         delete _senseStateByRadio[data.radio_id];
         if (activeRadioId === data.radio_id) {
@@ -2336,12 +2503,14 @@
     const titleEl = document.getElementById('confirm-title');
     const msgEl = document.getElementById('confirm-msg');
     const okBtn = document.getElementById('confirm-ok');
+    const cancelBtn = document.getElementById('confirm-cancel');
     if (titleEl) titleEl.textContent = title;
     if (msgEl) {
       const text = message == null ? '' : String(message);
       if (options.html) msgEl.innerHTML = text;
       else msgEl.textContent = text;
     }
+    if (cancelBtn) cancelBtn.textContent = options.cancelVerb || 'Cancel';
     if (okBtn) {
       okBtn.textContent = verb;
       okBtn.classList.toggle('confirm-danger', danger);
@@ -2362,6 +2531,13 @@
     _confirmCancelCallback = null;
     document.getElementById('confirm-modal')?.classList.remove('open');
     if (cb) cb();
+  }
+  // Closing an editor with unsaved edits asks THE dialog (S542 OM-X3, decision
+  // b): [Keep editing] [Discard] (red). No changes = closes at once.
+  function _confirmDiscard(onDiscard) {
+    showConfirm('Your changes have not been saved. Discard them?', () => {
+      if (typeof onDiscard === 'function') onDiscard();
+    }, { title: 'Discard changes?', verb: 'Discard', danger: true, cancelVerb: 'Keep editing' });
   }
   // The Notice modal also renders its message as TEXT by default; the title can
   // name the failure ("Could not save" / "Error") instead of a generic Notice.
@@ -3896,10 +4072,7 @@
     _applyLiveCols();
   }
 
-  document.addEventListener('click', (evt) => {
-    const wrap = document.getElementById('cols-menu-wrap');
-    if (wrap && !wrap.contains(evt.target)) _closeLiveColsMenu();
-  });
+  // Outside click for #cols-menu is handled by the ONE overlay manager.
 
   function renderLive() {
     const tbody  = document.getElementById('live-tbody');
@@ -4404,7 +4577,7 @@
       body: JSON.stringify({notes, radio_id: radioId || null})
     }).then(r => {
       if (r.ok) {
-        closeModal();
+        _closeActionModalNow();
         // Update allNodes in-place so live tab reflects immediately without a full reload
         allNodes.forEach(n => { if (n.id === nodeId) n.notes = notes; });
         renderLive();
@@ -4442,7 +4615,7 @@
       body: JSON.stringify({notes})
     }).then(r => {
       if (r.ok) {
-        closeModal();
+        _closeActionModalNow();
         mcNotesCache[pubkeyId] = notes;
         renderLive();
         if (currentView === 'history') filterHistory();
@@ -4634,13 +4807,98 @@
     if (body) body.scrollTop = 0;
   }
 
+  // ── Unsaved-edit tracking for the action dialog (S542 OM-X3, decision b) ──
+  // Every modal editor (notes, mark/note creation, MC route editor, MC remote
+  // manager, DM box, ...) tracks whether the user changed a field. Closing by
+  // X / outside / Esc / Cancel with changes asks THE dialog "Discard changes?"
+  // [Keep editing] [Discard] (red); an unchanged dialog closes at once.
+  let _modalDraftSnapshot = '';
+  let _modalDraftTouched = false;
+  let _modalDraftExtraCheck = null;
+  let _markerModalBaseline = null;
+  let _mcRouteDraftBaseline = null;
+
+  function _modalDraftFieldUsable(el) {
+    if (!el || el.disabled) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    const type = String(el.type || '').toLowerCase();
+    if (type === 'button' || type === 'submit' || type === 'reset' || type === 'hidden' || type === 'password') return false;
+    const id = String(el.id || '');
+    if (/search|filter/i.test(id)) return false;
+    if (id === 'mc-remote-auto-clock-sync') return false; // instant-save preference, not a draft
+    const ph = String(el.getAttribute ? (el.getAttribute('placeholder') || '') : (el.placeholder || ''));
+    if (/search|filter/i.test(ph)) return false;
+    return tag === 'input' || tag === 'select' || tag === 'textarea';
+  }
+  function _modalDraftSnapshotNow() {
+    const body = document.getElementById('modal-body');
+    if (!body || !body.querySelectorAll) return '';
+    const fields = [...body.querySelectorAll('input, select, textarea')].filter(_modalDraftFieldUsable);
+    return fields.map((el, i) => {
+      const type = String(el.type || '').toLowerCase();
+      const key = el.id || el.name || ('field' + i);
+      if (type === 'checkbox' || type === 'radio') {
+        if (type === 'radio' && !el.checked) return '';
+        return `${key}=${el.checked ? '1' : '0'}`;
+      }
+      return `${key}=${el.value == null ? '' : String(el.value)}`;
+    }).join('\u0001');
+  }
+  function _resetActionModalDraft(extraCheck) {
+    _modalDraftTouched = false;
+    _modalDraftExtraCheck = typeof extraCheck === 'function' ? extraCheck : null;
+    _modalDraftSnapshot = _modalDraftSnapshotNow();
+  }
+  function _markActionModalSaved(extraCheck) {
+    _resetActionModalDraft(extraCheck || _modalDraftExtraCheck);
+  }
+  function _markerModalDirty() {
+    if (!_markerModalBaseline) return false;
+    if (_wpMarkerEmoji !== _markerModalBaseline.emoji) return true;
+    const destId = _wpDestNode?.id || '';
+    return destId !== _markerModalBaseline.destId;
+  }
+  function _markMarkerModalBaseline() {
+    _markerModalBaseline = { emoji: _wpMarkerEmoji, destId: _wpDestNode?.id || '' };
+    _resetActionModalDraft(_markerModalDirty);
+  }
+  function _mcRouteEditorDirty() {
+    if (!_mcRouteEditor || !_mcRouteDraftBaseline) return false;
+    if (String(_mcRouteEditor.pathHashMode) !== String(_mcRouteDraftBaseline.pathHashMode)) return true;
+    return JSON.stringify(_mcRouteEditor.selected || []) !== JSON.stringify(_mcRouteDraftBaseline.selected || []);
+  }
+  function _actionModalDirty() {
+    if (_modalDraftExtraCheck && _modalDraftExtraCheck()) return true;
+    if (!_modalDraftTouched) return false;
+    return _modalDraftSnapshotNow() !== _modalDraftSnapshot;
+  }
+  function _onModalDraftEdit(e) {
+    if (!e || !e.target || typeof e.target.closest !== 'function') return;
+    if (!e.target.closest('#modal-body')) return;
+    const modal = document.getElementById('action-modal');
+    if (!modal || !modal.classList || !modal.classList.contains('open')) return;
+    if (_modalDraftFieldUsable(e.target)) _modalDraftTouched = true;
+  }
+  document.addEventListener('input', _onModalDraftEdit, true);
+  document.addEventListener('change', _onModalDraftEdit, true);
+
   function openModal(title, bodyHtml) {
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-body').innerHTML = bodyHtml;
     document.getElementById('action-modal').classList.add('open');
     _modalResetScroll();
+    _markerModalBaseline = null;
+    _mcRouteDraftBaseline = null;
+    _resetActionModalDraft();
   }
   function closeModal() {
+    if (_actionModalDirty()) {
+      _confirmDiscard(_closeActionModalNow);
+      return;
+    }
+    _closeActionModalNow();
+  }
+  function _closeActionModalNow() {
     document.getElementById('action-modal').classList.remove('open');
     _gpsShareCleanup();
     _mcRemoteFlushQueuedAdvert();
@@ -4649,6 +4907,11 @@
     _mcRouteEditor = null;
     _mcRouteDropMap();
     if (_nodeInfoTimer) { clearInterval(_nodeInfoTimer); _nodeInfoTimer = null; }
+    _modalDraftSnapshot = '';
+    _modalDraftTouched = false;
+    _modalDraftExtraCheck = null;
+    _markerModalBaseline = null;
+    _mcRouteDraftBaseline = null;
   }
 
   function _detailRows(rows) {
@@ -5988,12 +6251,13 @@
   }
 
   function togglePowerMenu(e) {
-    e.stopPropagation();
-    document.getElementById('power-menu').classList.toggle('open');
+    if (e) e.stopPropagation();
+    const menu = document.getElementById('power-menu');
+    if (!menu) return;
+    const open = menu.classList.toggle('open');
+    if (open) closeAlertsPanel();
   }
   document.addEventListener('click', (e) => {
-    document.getElementById('power-menu')?.classList.remove('open');
-    document.getElementById('alerts-panel')?.classList.remove('open');
     const sr = document.getElementById('passive-collector-search-results');
     if (sr && !sr.contains(e.target) && e.target.id !== 'passive-collector-search') sr.style.display = 'none';
   });
@@ -6101,7 +6365,6 @@
   let _localGpsPos    = null;  // {lat, lon} when GPS has fix — set from gps_position SSE
   let _omManualPos    = null;  // {lat, lon} app-only manual origin when GPS is unavailable
   let _gpsShareNetwork = null; // S529: the question open for mt|mc, null when closed
-  let _gpsShareEsc     = null; // S529: Escape listener while that question is open
   let _distanceUnit   = 'km';   // app-wide distance display unit: km or mi
   let _traceMapLines  = [];
   let _showTrMap      = (() => { try { const v = localStorage.getItem('mapShowTrSnr'); return v === null ? true : v === '1'; } catch(e) { return true; } })();
@@ -8482,7 +8745,31 @@
     }
   }
 
-  function startMapLayerDraft(mode) {
+  // Overlay/geofence draft dirty tracking (S542 OM-X3, decision b): the draft
+  // is an editor too. Its Cancel / discard asks "Discard changes?" only when
+  // something actually changed since the draft (or the edit) started.
+  let _mapLayerDraftBaseline = '';
+  function _mapLayerDraftFingerprint() {
+    if (!_mapLayerDraft) return '';
+    const d = _mapLayerDraft;
+    return JSON.stringify({
+      mode: d.mode, layerId: d.layerId ?? null,
+      name: d.name || '', description: d.description || '',
+      color: d.color || '#f59e0b', enabled: d.enabled !== false,
+      vertices: d.vertices || [], center: d.center || null,
+      radius_m: d.radius_m || 0, finished: !!d.finished,
+      is_geofence: !!d.is_geofence, geofence: d.geofence || {},
+    });
+  }
+  function _discardMapLayerDraft() {
+    _mapLayerDraft = null;
+    _mapLayerDraftBaseline = '';
+    _mapLayerSelectedVertex = -1;
+    _clearMapLayerDraftVisuals();
+    _syncOverlayBanner();
+    renderOverlayPanel();
+  }
+  function _beginMapLayerDraft(mode) {
     _mapLayerDraft = {
       mode,
       layerId: null,
@@ -8504,13 +8791,21 @@
       },
     };
     _mapLayerSelectedVertex = -1;
+    _mapLayerDraftBaseline = _mapLayerDraftFingerprint();
     renderOverlayPanel();
     const body = document.getElementById('overlay-panel-body');
     if (body && body.style.display === 'none') toggleOverlayPanel();
     _renderMapLayerDraft();
   }
+  function startMapLayerDraft(mode) {
+    if (_mapLayerDraft && _mapLayerDraftFingerprint() !== _mapLayerDraftBaseline) {
+      _confirmDiscard(() => _beginMapLayerDraft(mode));
+      return;
+    }
+    _beginMapLayerDraft(mode);
+  }
 
-  function editMapLayer(id) {
+  function _beginEditMapLayer(id) {
     const def = _mapLayerDefs.find(layer => layer.id === id);
     if (!def) return;
     try {
@@ -8536,6 +8831,7 @@
         },
       };
       _mapLayerSelectedVertex = -1;
+      _mapLayerDraftBaseline = _mapLayerDraftFingerprint();
       renderOverlayPanel();
       _renderMapLayerDraft();
       const body = document.getElementById('overlay-panel-body');
@@ -8544,13 +8840,20 @@
       showAlert(String(e.message || e));
     }
   }
+  function editMapLayer(id) {
+    if (_mapLayerDraft && _mapLayerDraftFingerprint() !== _mapLayerDraftBaseline) {
+      _confirmDiscard(() => _beginEditMapLayer(id));
+      return;
+    }
+    _beginEditMapLayer(id);
+  }
 
   function cancelMapLayerDraft() {
-    _mapLayerDraft = null;
-    _mapLayerSelectedVertex = -1;
-    _clearMapLayerDraftVisuals();
-    _syncOverlayBanner();
-    renderOverlayPanel();
+    if (_mapLayerDraft && _mapLayerDraftFingerprint() !== _mapLayerDraftBaseline) {
+      _confirmDiscard(_discardMapLayerDraft);
+      return;
+    }
+    _discardMapLayerDraft();
   }
 
   function mapLayerDraftAddVertex(lat, lon) {
@@ -8681,7 +8984,7 @@
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok || data.error) throw new Error(data.error || r.status);
-      cancelMapLayerDraft();
+      _discardMapLayerDraft();
       await loadMapLayers({silent: true});
     } catch (e) {
       if (statusEl) statusEl.textContent = `Save failed: ${e.message || e}`;
@@ -9320,6 +9623,8 @@
 
         const panel = L.DomUtil.create('div', '', wrap);
         panel.id = 'map-layer-panel';
+        const layerHead = L.DomUtil.create('div', 'menu-head', panel);
+        layerHead.innerHTML = `<span>Layers</span><button class="surface-close menu-close" type="button" onclick="_closeMapLayerPanel()" title="Close" aria-label="Close">&times;</button>`;
         L.DomEvent.disableScrollPropagation(panel);
         ['touchstart', 'touchmove'].forEach(t =>
           panel.addEventListener(t, e => e.stopPropagation(), { passive: true })
@@ -9383,7 +9688,7 @@
           panel.classList.toggle('open');
           if (panel.classList.contains('open')) loadMapAppTileLayers({force: true});
         });
-        leafletMap.on('click', () => panel.classList.remove('open'));
+        // Outside click / Escape for the layer panel are handled by the ONE overlay manager.
 
         const savedKey = (() => { try { return localStorage.getItem('mapTileLayer') || DEFAULT_TILE_LAYER; } catch(e) { return DEFAULT_TILE_LAYER; } })();
         if (savedKey !== DEFAULT_TILE_LAYER) btn.classList.add('active');
@@ -9723,6 +10028,7 @@
 
       </div>
     `);
+    _markMarkerModalBaseline();
     setTimeout(() => document.getElementById(showMarkTab ? 'wp-name-input' : 'note-name-input')?.focus(), 50);
   }
 
@@ -9854,7 +10160,7 @@
           }
         }
         if (status) { status.style.color='var(--green)'; status.textContent='Saved.'; }
-        setTimeout(closeModal, 800);
+        setTimeout(_closeActionModalNow, 800);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent=data.error||'Save failed'; }
       }
@@ -9941,6 +10247,8 @@
         if (nameEl) nameEl.value = note.name;
         if (descEl) descEl.value = note.description || '';
         selectWpMarker(note.marker_emoji || '📍');
+        // This prefill is a programmatic copy, not an unsaved user edit.
+        _markMarkerModalBaseline();
       }, 100);
     });
   }
@@ -9987,6 +10295,7 @@
         </div>
       </div>
     `);
+    _markMarkerModalBaseline();
     setTimeout(() => document.getElementById('note-name-input')?.focus(), 50);
   }
 
@@ -10005,7 +10314,7 @@
       if (data.ok) {
         _editNoteId = null;
         if (status) { status.style.color='var(--green)'; status.textContent='Saved.'; }
-        setTimeout(closeModal, 800);
+        setTimeout(_closeActionModalNow, 800);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent=data.error||'Save failed'; }
       }
@@ -10037,14 +10346,14 @@
       const data = await res.json().catch(() => ({}));
       if (data.ok) {
         if (status) { status.style.color='var(--green)'; status.textContent = 'Sent.'; }
-        setTimeout(closeModal, 1000);
+        setTimeout(_closeActionModalNow, 1000);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent = data.error || 'Send failed'; }
       }
       // sent === 0: error already shown, modal stays open so user can retry
     } catch(e) {
       if (status) { status.style.color='var(--red)'; status.textContent='Network error'; }
-      setTimeout(closeModal, 2000);
+      setTimeout(_closeActionModalNow, 2000);
     }
   }
 
@@ -10360,6 +10669,7 @@
         </div>
       </div>
     `);
+    _markMarkerModalBaseline();
     setTimeout(() => { document.getElementById('wp-name-input')?.focus(); wpRenderSelected(); }, 50);
   }
 
@@ -10386,7 +10696,7 @@
       if (data.ok) {
         if (status) { status.style.color='var(--green)'; status.textContent = 'Saved.'; }
         _editWpId = null;
-        setTimeout(closeModal, 800);
+        setTimeout(_closeActionModalNow, 800);
       } else {
         if (status) { status.style.color='var(--red)'; status.textContent = data.error || 'Save failed'; }
       }
@@ -10409,7 +10719,16 @@
     if (leafletMap) leafletMap.closePopup();
   }
 
-  function closeMapDM() {
+  function closeMapDM(force = false) {
+    const input = document.getElementById('map-dm-input');
+    const draft = input ? String(input.value || '').trim() : '';
+    if (!force && draft) {
+      _confirmDiscard(() => {
+        if (input) input.value = '';
+        closeMapDM(true);
+      });
+      return;
+    }
     mapDmContactId = null;
     document.getElementById('map-dm-window').classList.remove('visible');
   }
@@ -10476,9 +10795,12 @@
     const hdr = document.createElement('div');
     hdr.className = 'map-panel-header';
     hdr.innerHTML = `<span>${escHtml(label)}</span>`;
-    const closeBtn = document.createElement('span');
-    closeBtn.className = 'map-tr-close';
-    closeBtn.textContent = '✕';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'surface-close map-tr-close';
+    closeBtn.title = 'Close';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.innerHTML = '&times;';
     closeBtn.onclick = () => {
       if (panel._timer) { clearInterval(panel._timer); panel._timer = null; }
       panel.remove();
@@ -12562,10 +12884,6 @@
   }
 
   function _gpsShareCleanup() {
-    if (_gpsShareEsc) {
-      document.removeEventListener('keydown', _gpsShareEsc);
-      _gpsShareEsc = null;
-    }
     _gpsShareNetwork = null;
   }
 
@@ -12574,10 +12892,7 @@
     const point = _gpsSharePosition();
     if (!network || !point) { gpsShareCancel(); return; }
     openModal(_gpsShareTitle(network, point), _gpsShareBody(network, point));
-    if (!_gpsShareEsc) {
-      _gpsShareEsc = e => { if (e.key === 'Escape') { e.preventDefault(); gpsShareCancel(); } };
-      document.addEventListener('keydown', _gpsShareEsc);
-    }
+    // Escape / outside click are handled by the ONE overlay manager (action-modal).
     setTimeout(() => {
       const cancel = document.getElementById('gps-share-cancel');
       if (cancel) cancel.focus();
@@ -14064,6 +14379,11 @@
     _mcRouteDropMap();
     openModal(`MC Route: ${_mcRouteEditor.contactName}`, '');
     renderMcRouteEditor();
+    _mcRouteDraftBaseline = {
+      selected: [...(_mcRouteEditor.selected || [])],
+      pathHashMode: String(_mcRouteEditor.pathHashMode),
+    };
+    _resetActionModalDraft(_mcRouteEditorDirty);
   }
 
   function _mcRouteEditorRadioLabel() {
@@ -14564,6 +14884,13 @@
       state.statusMessage = clear ? 'Stored path cleared.' : 'Stored route updated.';
       state.statusKind = 'success';
       _mcRouteRefresh();
+      if (_mcRouteEditor === state) {
+        _mcRouteDraftBaseline = {
+          selected: [...(state.selected || [])],
+          pathHashMode: String(state.pathHashMode),
+        };
+        _markActionModalSaved(_mcRouteEditorDirty);
+      }
     } catch(e) {
       state.statusMessage = e.message || 'Request failed.';
       state.statusKind = 'error';
@@ -15164,7 +15491,7 @@
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'mc-contact-popup';
-      panel.style.cssText = 'position:fixed;z-index:3000;background:var(--bg2);border:1px solid var(--border);border-radius:var(--surface-radius);padding:10px 14px;font-size:12px;min-width:180px;max-width:280px;box-shadow:var(--surface-shadow)';
+      panel.style.cssText = 'position:fixed;z-index:900;background:var(--bg2);border:1px solid var(--border);border-radius:var(--surface-radius);padding:10px 38px 10px 14px;font-size:12px;min-width:180px;max-width:280px;box-shadow:var(--surface-shadow)';
       document.body.appendChild(panel);
     }
     // Use the resolved contact's id for actions (fromId may be "?" for pubkey-less messages)
@@ -15197,6 +15524,7 @@
     }
     const btnsHtml = btns.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btns.join('')}</div>` : '';
     panel.innerHTML = `
+      <button class="surface-close" type="button" onclick="_closeFloatingById('mc-contact-popup')" title="Close" aria-label="Close" style="position:absolute;top:2px;right:2px">&times;</button>
       <div style="font-weight:600;color:var(--mc-color);margin-bottom:2px">${escHtml(name)}</div>
       ${c?.id ? `<div style="color:var(--muted);font-size:10px;margin-bottom:6px">${escHtml(c.id)}</div>` : ''}
       ${meta ? `<div style="color:var(--muted);font-size:10px;margin-bottom:6px">${escHtml(meta)}</div>` : ''}
@@ -15211,10 +15539,7 @@
     const cx = evt?.clientX ?? window.innerWidth  / 2;
     const cy = evt?.clientY ?? window.innerHeight / 2;
     _positionFixedPanel(panel, cx, cy);
-
-    setTimeout(() => {
-      document.addEventListener('click', () => { if (panel) panel.style.display = 'none'; }, { once: true });
-    }, 0);
+    // Outside click / Escape are handled by the ONE overlay manager.
   }
 
   // S529: which stored rows belong to a tab. Bot replies are ordinary stored
@@ -19152,15 +19477,11 @@
   }
 
   function toggleMcAdvertMenu(e) {
-    e.stopPropagation();
+    if (e) e.stopPropagation();
     const menu = document.getElementById('mc-advert-menu');
     if (!menu) return;
-    const isOpen = menu.style.display !== 'none';
-    menu.style.display = isOpen ? 'none' : 'block';
-    if (!isOpen) {
-      const close = () => { menu.style.display = 'none'; document.removeEventListener('click', close); };
-      setTimeout(() => document.addEventListener('click', close), 0);
-    }
+    if (menu.style.display !== 'none') _closeMcAdvertMenu();
+    else menu.style.display = 'block';
   }
 
   function mcSendAdvert(flood) {
@@ -20313,6 +20634,9 @@
     _mcRemoteLoadOmChannelList();
     document.getElementById('action-modal').classList.add('open');
     _modalResetScroll();   // this dialog bypasses openModal()
+    _markerModalBaseline = null;
+    _mcRouteDraftBaseline = null;
+    _resetActionModalDraft();
   }
 
   async function mcRemoteRead(login, loginOnly = false) {
@@ -23389,7 +23713,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     _updateNetworkPillVisibility();
     resizeMapView();
     if (isOpen) {
-      if (_mapLayerDraft) cancelMapLayerDraft();
+      if (_mapLayerDraft) _discardMapLayerDraft();
       // Apply current network mode (MT or MC). Opening/restoring the panel is NOT a new operator choice: a load-time
       // fallback that put a network in memory must not be written over the saved one (EST-248).
       switchSenseNet(_senseNet, { remember: false });
@@ -25633,7 +25957,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   function toggleEmojiPicker(inputId, btn) {
     const picker = document.getElementById('emoji-picker');
     const open = picker.style.display !== 'none';
-    if (open && _emojiInput === inputId) { picker.style.display = 'none'; return; }
+    if (open && _emojiInput === inputId) { _closeEmojiPicker(); return; }
     _emojiInput = inputId;
     _emojiBuild();
     picker.style.display = 'flex';
@@ -25648,13 +25972,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     setTimeout(() => document.getElementById('emoji-search').focus(), 50);
   }
 
-  document.addEventListener('pointerdown', e => {
-    const picker = document.getElementById('emoji-picker');
-    if (!picker || picker.style.display === 'none') return;
-    if (picker.contains(e.target)) return;
-    if (e.target.classList.contains('emoji-btn')) return;
-    picker.style.display = 'none';
-  }, true);
+  // Outside click / Escape for the emoji picker are handled by the ONE overlay manager.
 
   // ── TOC Log ──────────────────────────────────────────────────────────────
 
@@ -26713,7 +27031,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'toc-mt-mention-popup';
-      panel.style.cssText = 'position:fixed;z-index:3000;background:var(--bg2);border:1px solid var(--border);border-radius:var(--surface-radius);padding:10px 14px;font-size:12px;min-width:180px;max-width:280px;box-shadow:var(--surface-shadow)';
+      panel.style.cssText = 'position:fixed;z-index:900;background:var(--bg2);border:1px solid var(--border);border-radius:var(--surface-radius);padding:10px 38px 10px 14px;font-size:12px;min-width:180px;max-width:280px;box-shadow:var(--surface-shadow)';
       document.body.appendChild(panel);
     }
     const hide    = `document.getElementById('toc-mt-mention-popup').style.display='none'`;
@@ -26755,6 +27073,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
          <div style="color:var(--muted);font-size:11px;margin-top:2px">Not in live data</div>`;
 
     panel.innerHTML = `
+      <button class="surface-close" type="button" onclick="_closeFloatingById('toc-mt-mention-popup')" title="Close" aria-label="Close" style="position:absolute;top:2px;right:2px">&times;</button>
       <div style="font-weight:600;color:${col};margin-bottom:2px">${escHtml(name)}</div>
       ${nodeInfo}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btns.join('')}</div>
@@ -26764,10 +27083,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const cx = evt?.clientX ?? window.innerWidth  / 2;
     const cy = evt?.clientY ?? window.innerHeight / 2;
     _positionFixedPanel(panel, cx, cy);
-
-    setTimeout(() => {
-      document.addEventListener('click', () => { if (panel) panel.style.display = 'none'; }, { once: true });
-    }, 0);
+    // Outside click / Escape are handled by the ONE overlay manager.
   }
 
   function tocOpenMention(type, rest, name, evt) {
@@ -26831,6 +27147,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       _tocMentionNodes = results;
       _tocMentionIdx   = -1;
       dd.innerHTML = '';
+      const mHead = document.createElement('div');
+      mHead.className = 'toc-dd-head';
+      mHead.style.cssText = 'display:flex;justify-content:flex-end;position:sticky;top:0;background:var(--bg2);padding:2px 2px 0';
+      mHead.innerHTML = '<button class="surface-close menu-close" type="button" onclick="_tocHideMentionDropdown()" title="Close" aria-label="Close">&times;</button>';
+      dd.appendChild(mHead);
       results.forEach(node => {
         const item = document.createElement('div');
         item.style.cssText = 'padding:6px 10px;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:12px';
@@ -26853,6 +27174,11 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       _tocMentionNodes = results.map(d => ({type: 'overlay', id: d.id, name: d.name || 'Overlay', _def: d}));
       _tocMentionIdx   = -1;
       dd.innerHTML = '';
+      const oHead = document.createElement('div');
+      oHead.className = 'toc-dd-head';
+      oHead.style.cssText = 'display:flex;justify-content:flex-end;position:sticky;top:0;background:var(--bg2);padding:2px 2px 0';
+      oHead.innerHTML = '<button class="surface-close menu-close" type="button" onclick="_tocHideMentionDropdown()" title="Close" aria-label="Close">&times;</button>';
+      dd.appendChild(oHead);
       results.forEach(def => {
         const item = document.createElement('div');
         item.style.cssText = 'padding:6px 10px;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:12px';
@@ -26926,9 +27252,9 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   }
 
   function _tocMentionHighlight(idx) {
-    const items = document.getElementById('toc-mention-dropdown')?.children;
-    if (!items) return;
-    [...items].forEach((item, i) => { item.style.background = i === idx ? 'var(--bg3)' : ''; });
+    const dd = document.getElementById('toc-mention-dropdown');
+    if (!dd) return;
+    _tocDropItems(dd).forEach((item, i) => { item.style.background = i === idx ? 'var(--bg3)' : ''; });
   }
 
   function _tocHideMentionDropdown() {
@@ -26940,13 +27266,8 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     _tocMentionNodes  = [];
   }
 
-  document.addEventListener('pointerdown', e => {
-    const dd = document.getElementById('toc-mention-dropdown');
-    if (dd && !dd.contains(e.target)) _tocHideMentionDropdown();
-    const md = document.getElementById('toc-mission-dropdown');
-    const mi = document.getElementById('toc-mission');
-    if (md && !md.contains(e.target) && e.target !== mi) tocHideMissionSuggestions();
-  }, true);
+  // Outside click / Escape for the TOC autocomplete dropdowns are handled by
+  // the ONE overlay manager (triggers keep the mission input usable).
 
   function _tocEntryMatchesFilters(entry) {
     const q = (document.getElementById('toc-filter-text')?.value || '').trim().toLowerCase();
@@ -27122,10 +27443,14 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     _tocMissionIdx = -1;
   }
 
+  function _tocDropItems(dd) {
+    return [...(dd ? dd.children : [])].filter(el => !(el.classList && el.classList.contains('toc-dd-head')));
+  }
+
   function _tocMissionHighlight(idx) {
     const dd = document.getElementById('toc-mission-dropdown');
     if (!dd) return;
-    [...dd.children].forEach((item, i) => {
+    _tocDropItems(dd).forEach((item, i) => {
       item.style.background = i === idx ? 'var(--bg3)' : '';
     });
   }
@@ -27143,11 +27468,13 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
       return;
     }
     _tocMissionIdx = -1;
-    dd.innerHTML = matches.map(m =>
+    dd.innerHTML = '<div class="toc-dd-head" style="display:flex;justify-content:flex-end;position:sticky;top:0;background:var(--bg2);padding:2px 2px 0">'
+      + '<button class="surface-close menu-close" type="button" onclick="tocHideMissionSuggestions()" title="Close" aria-label="Close">&times;</button></div>'
+      + matches.map(m =>
       `<div data-mission="${escHtml(m)}" style="padding:6px 10px;cursor:pointer;font-size:12px;color:var(--text);display:flex;align-items:center;gap:8px">` +
       `<span style="color:#5eead4">📁</span><span>${_tocEscape(m)}</span></div>`
     ).join('');
-    [...dd.children].forEach(item => {
+    _tocDropItems(dd).forEach(item => {
       const value = item.getAttribute('data-mission') || '';
       item.onmousedown = ev => {
         ev.preventDefault();
@@ -27166,7 +27493,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
   function tocMissionKeydown(e) {
     const dd = document.getElementById('toc-mission-dropdown');
     if (!dd || dd.style.display === 'none') return;
-    const items = [...dd.children];
+    const items = _tocDropItems(dd);
     if (!items.length) return;
     if (e.key === 'Escape') {
       tocHideMissionSuggestions();
@@ -27534,7 +27861,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     if (status) status.innerHTML = `Sending to ${escHtml(label)}...`;
     _tocShareViaMcSend(entry, targetId)
       .then(count => {
-        closeModal();
+        _closeActionModalNow();
         showToast('Log shared', `Sent Log entry to ${label} as ${count} MC DM${count === 1 ? '' : 's'}.`, 'node');
       })
       .catch(e => {

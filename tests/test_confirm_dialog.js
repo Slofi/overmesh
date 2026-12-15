@@ -183,6 +183,7 @@ function nativeConfirmErrors(text) {
 // (the title is what the operator reads; if a caller's title/verb/danger drifts
 // the row either mismatches or the site stays unmatched).
 const CALLER_TABLE = [
+  { title: 'Discard changes?', verb: 'Discard', danger: true, count: 1 },
   { title: 'Hide no-login warning', verb: 'Hide warning', danger: false, warn: true, count: 1 },
   { title: 'Clear all alerts', verb: 'Clear', danger: true, count: 1 },
   { title: 'Delete node', verb: 'Delete', danger: true, count: 1 },

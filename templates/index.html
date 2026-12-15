@@ -28,16 +28,16 @@
 <div id="toast-stack"></div>
 
 <!-- Confirm modal -->
-<div id="confirm-modal" class="modal-overlay" onclick="if(event.target===this)confirmCancel()">
-  <div class="modal-box" style="width:320px">
+<div id="confirm-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
     <div class="modal-header">
       <span class="modal-title" id="confirm-title"></span>
       <button class="modal-close" onclick="confirmCancel()" title="Close" aria-label="Close">&times;</button>
     </div>
     <div class="modal-body">
       <p id="confirm-msg" style="margin:0 0 16px;font-size:13px;color:var(--text)"></p>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button class="btn-secondary" onclick="confirmCancel()">Cancel</button>
+      <div class="modal-actions" style="margin-top:0">
+        <button id="confirm-cancel" class="btn-secondary" onclick="confirmCancel()">Cancel</button>
         <button id="confirm-ok" class="btn-secondary" onclick="confirmOk()">OK</button>
       </div>
     </div>
@@ -45,8 +45,8 @@
 </div>
 
 <!-- MC contact removal scope modal (Nodes tab delete) -->
-<div id="mc-delete-modal" class="modal-overlay" onclick="if(event.target===this)mcDeleteCancel()">
-  <div class="modal-box" style="width:400px">
+<div id="mc-delete-modal" class="modal-overlay">
+  <div class="modal-box modal-md">
     <div class="modal-header">
       <span class="modal-title">Remove contact</span>
       <button class="modal-close" onclick="mcDeleteCancel()" title="Close" aria-label="Close">&times;</button>
@@ -54,7 +54,7 @@
     <div class="modal-body">
       <p id="mc-delete-msg" style="margin:0 0 14px;font-size:13px;color:var(--text)"></p>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <button class="btn-secondary" style="text-align:left;line-height:1.35;color:var(--red);border-color:var(--red)" onclick="mcDeleteDo('all')">
+        <button class="btn-secondary btn-danger" style="text-align:left;line-height:1.35;color:var(--red);border-color:var(--red)" onclick="mcDeleteDo('all')">
           <b>Remove everywhere</b><br>
           <span style="font-weight:400;font-size:12px;color:var(--muted)">Deletes it from this radio and from OverMesh.</span>
         </button>
@@ -67,7 +67,7 @@
           <span style="font-weight:400;font-size:12px;color:var(--muted)">Frees a radio slot; OverMesh keeps it and lists it as "app only".</span>
         </button>
       </div>
-      <div style="display:flex;justify-content:flex-end;margin-top:14px">
+      <div class="modal-actions">
         <button class="btn-secondary" onclick="mcDeleteCancel()">Cancel</button>
       </div>
     </div>
@@ -75,8 +75,8 @@
 </div>
 
 <!-- Stale node cleanup modal -->
-<div id="node-cleanup-modal" class="modal-overlay" onclick="if(event.target===this)closeNodeCleanupModal()">
-  <div class="modal-box" style="width:460px;max-width:94vw">
+<div id="node-cleanup-modal" class="modal-overlay">
+  <div class="modal-box modal-md">
     <div class="modal-header">
       <span class="modal-title">Clean up stale nodes</span>
       <button class="modal-close" onclick="closeNodeCleanupModal()" title="Close" aria-label="Close">&times;</button>
@@ -89,12 +89,12 @@
           <div id="node-cleanup-progress-bar"></div>
         </div>
       </div>
-      <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;flex-shrink:0">
+      <div class="modal-actions node-cleanup-footer" style="flex-shrink:0">
         <span id="node-cleanup-count" style="font-size:12px;color:var(--muted)"></span>
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
           <button id="node-cleanup-cancel" class="btn-secondary" onclick="closeNodeCleanupModal()">Cancel</button>
-          <button id="node-cleanup-del-all" class="btn-secondary node-cleanup-del" style="border-color:var(--red);color:var(--red)" onclick="commitNodeCleanup('all')">Delete all</button>
-          <button id="node-cleanup-del-selected" class="btn-secondary node-cleanup-del" style="border-color:var(--red);color:var(--red)" onclick="commitNodeCleanup('selected')">Delete selected</button>
+          <button id="node-cleanup-del-all" class="btn-secondary btn-danger node-cleanup-del" style="border-color:var(--red);color:var(--red)" onclick="commitNodeCleanup('all')">Delete all</button>
+          <button id="node-cleanup-del-selected" class="btn-secondary btn-danger node-cleanup-del" style="border-color:var(--red);color:var(--red)" onclick="commitNodeCleanup('selected')">Delete selected</button>
         </div>
       </div>
     </div>
@@ -102,24 +102,24 @@
 </div>
 
 <!-- Silent Running warning modal -->
-<div id="sr-confirm-modal" class="modal-overlay" onclick="if(event.target===this)srConfirmCancel()">
-  <div class="modal-box" style="width:340px;border-top:2px solid var(--red)">
+<div id="sr-confirm-modal" class="modal-overlay">
+  <div class="modal-box modal-sm" style="border-top:2px solid var(--red)">
     <div class="modal-header">
       <span class="modal-title" style="color:var(--red)">&#9888; Silent Running Active</span>
       <button class="modal-close" onclick="srConfirmCancel()" title="Close" aria-label="Close">&times;</button>
     </div>
     <div class="modal-body">
       <p id="sr-confirm-msg" style="margin:0 0 16px;font-size:13px;color:var(--text)"></p>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button class="btn-secondary" style="border-color:var(--red);color:var(--red)" onclick="srConfirmCancel()">OK</button>
+      <div class="modal-actions" style="margin-top:0">
+        <button class="btn-secondary btn-danger" style="border-color:var(--red);color:var(--red)" onclick="srConfirmCancel()">OK</button>
       </div>
     </div>
   </div>
 </div>
 
 <!-- Polar Grid customize modal -->
-<div id="polar-customize-modal" class="modal-overlay" onclick="if(event.target===this)closePolarCustomize()">
-  <div class="modal-box" style="width:300px">
+<div id="polar-customize-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
     <div class="modal-header">
       <span class="modal-title">Polar Grid</span>
       <button class="modal-close" onclick="closePolarCustomize()" title="Close" aria-label="Close">&times;</button>
@@ -157,15 +157,15 @@
 </div>
 
 <!-- Alert modal -->
-<div id="alert-modal" class="modal-overlay" onclick="if(event.target===this)alertClose()">
-  <div class="modal-box" style="width:320px">
+<div id="alert-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
     <div class="modal-header">
       <span class="modal-title" id="alert-title">Notice</span>
       <button class="modal-close" onclick="alertClose()" title="Close" aria-label="Close">&times;</button>
     </div>
     <div class="modal-body">
       <p id="alert-msg" style="margin:0 0 16px;font-size:13px;color:var(--text)"></p>
-      <div style="display:flex;justify-content:flex-end">
+      <div class="modal-actions" style="margin-top:0">
         <button class="btn-secondary" onclick="alertClose()">OK</button>
       </div>
     </div>
@@ -173,8 +173,8 @@
 </div>
 
 <!-- TOC template picker modal -->
-<div id="toc-tpl-picker-modal" class="modal-overlay" onclick="if(event.target===this)_tocPickTemplateClose()">
-  <div class="modal-box" style="width:360px;max-width:calc(100vw - 24px)">
+<div id="toc-tpl-picker-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
     <div class="modal-header">
       <span class="modal-title">Log as...</span>
       <button class="modal-close" onclick="_tocPickTemplateClose()" title="Close" aria-label="Close">&times;</button>
@@ -182,7 +182,7 @@
     <div class="modal-body">
       <div id="toc-tpl-picker-preview" style="font-size:11px;color:var(--muted);margin-bottom:12px;max-height:42px;overflow:hidden;text-overflow:ellipsis;line-height:1.4"></div>
       <div id="toc-tpl-picker-grid" style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px"></div>
-      <div style="display:flex;justify-content:flex-end">
+      <div class="modal-actions" style="margin-top:0">
         <button class="btn-secondary" onclick="_tocPickTemplateClose()">Cancel</button>
       </div>
     </div>
@@ -190,8 +190,8 @@
 </div>
 
 <!-- First launch modal -->
-<div id="intro-modal" class="modal-overlay" onclick="if(event.target===this)closeOmIntro(true)">
-  <div class="modal-box" style="width:420px;max-width:calc(100vw - 24px)">
+<div id="intro-modal" class="modal-overlay">
+  <div class="modal-box modal-md">
     <div class="modal-header">
       <span class="modal-title">OverMesh</span>
       <button class="modal-close" onclick="closeOmIntro(true)" title="Close" aria-label="Close">&times;</button>
@@ -207,7 +207,7 @@
         </div>
         <div style="color:var(--muted);font-size:12px">This intro can be opened again from Settings → App.</div>
       </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+      <div class="modal-actions" style="margin-top:16px">
         <button class="btn-secondary" onclick="switchTab('settings');switchSettingsTab('app');closeOmIntro(true)">Settings</button>
         <button class="btn-secondary" style="border-color:var(--accent);color:var(--accent)" onclick="closeOmIntro(true)">Start</button>
       </div>
@@ -216,8 +216,8 @@
 </div>
 
 <!-- Manual modal -->
-<div id="manual-modal" class="modal-overlay" onclick="if(event.target===this)closeOmManual()">
-  <div class="modal-box" style="width:760px;max-width:calc(100vw - 24px);max-height:calc(100vh - 40px);display:flex;flex-direction:column">
+<div id="manual-modal" class="modal-overlay">
+  <div class="modal-box modal-lg">
     <div class="modal-header">
       <span class="modal-title">OverMesh Manual</span>
       <button class="modal-close" onclick="closeOmManual()" title="Close" aria-label="Close">&times;</button>
@@ -227,14 +227,14 @@
         <input id="manual-search" class="settings-input" placeholder="Search manual..." style="flex:1;min-width:180px" oninput="renderOmManual(this.value)">
         <button class="btn-secondary" onclick="document.getElementById('manual-search').value='';renderOmManual('')" title="Clear search">Clear</button>
       </div>
-      <div id="manual-results" style="overflow:auto;min-height:180px;max-height:calc(100vh - 210px);padding-right:4px"></div>
+      <div id="manual-results" style="overflow:auto;min-height:180px;flex:1;padding-right:4px"></div>
     </div>
   </div>
 </div>
 
 <!-- Node action modal -->
-<div id="action-modal" class="modal-overlay" onclick="if(event.target===this)closeModal()">
-  <div class="modal-box">
+<div id="action-modal" class="modal-overlay">
+  <div class="modal-box modal-lg">
     <div class="modal-header">
       <span class="modal-title" id="modal-title"></span>
       <button class="modal-close" onclick="closeModal()" title="Close" aria-label="Close">&times;</button>
@@ -279,9 +279,10 @@
   <div id="power-btn-wrap">
     <button id="shutdown-btn" onclick="togglePowerMenu(event)" title="Power options">&#x23FB;</button>
     <div id="power-menu">
+      <div class="menu-head"><span>Power</span><button class="surface-close menu-close" type="button" onclick="_closePowerMenu()" title="Close" aria-label="Close">&times;</button></div>
       <button onclick="doRestart()" title="Restart the OverMesh server process">&#x21BA; Restart</button>
       <button class="pm-danger" onclick="doShutdown()" title="Shut down the OverMesh server">&#x23FB; Shutdown</button>
-      {% if auth_enabled %}<button onclick="document.getElementById('logout-form').submit()" title="Log out and return to login screen">&#x21E5; Log out</button>{% endif %}
+      {% if auth_enabled %}<button onclick="_closePowerMenu();document.getElementById('logout-form').submit()" title="Log out and return to login screen">&#x21E5; Log out</button>{% endif %}
     </div>
   </div>
   <div id="clock">
@@ -316,7 +317,8 @@
         </div>
         <div id="cols-menu-wrap" style="position:relative">
           <button class="btn" id="cols-menu-btn" onclick="toggleLiveColsMenu(event)" title="Choose which columns are visible in the Nodes table"><span aria-hidden="true">☰</span><span>Columns</span></button>
-          <div id="cols-menu" style="display:none;position:absolute;top:calc(100% + 4px);right:0;background:var(--bg2);border:1px solid var(--border);border-radius:6px;min-width:250px;z-index:999;padding:8px;box-shadow:0 4px 12px rgba(0,0,0,0.4)">
+          <div id="cols-menu" style="display:none;position:absolute;top:calc(100% + 4px);right:0;background:var(--bg2);border:1px solid var(--border);border-radius:var(--surface-radius);min-width:250px;z-index:999;padding:8px;box-shadow:var(--surface-shadow)">
+            <div class="menu-head" style="margin:-8px -8px 6px;border-radius:var(--surface-radius) var(--surface-radius) 0 0"><span>Columns</span><button class="surface-close menu-close" type="button" onclick="_closeLiveColsMenu()" title="Close" aria-label="Close">&times;</button></div>
             <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Visible columns in the Nodes table (Name is always shown):</div>
             <label class="cols-menu-row" title="Short name or abbreviation (e.g. 4-letter code)"><input type="checkbox" data-live-col="short" onchange="setLiveColVisible('short', this.checked)"> Short</label>
             <label class="cols-menu-row" title="Signal-to-noise ratio of the last heard packet"><input type="checkbox" data-live-col="snr" onchange="setLiveColVisible('snr', this.checked)"> SNR</label>
@@ -439,7 +441,8 @@
         <button class="dm-send" id="mc-send-btn" onclick="sendMcChan()" title="Send message to active MC channel">Send</button>
         <div id="mc-advert-wrap" style="position:relative;flex-shrink:0">
           <button class="btn btn-net-mc network-accent-mc" id="mc-advert-btn" style="font-size:12px;padding:0 10px;height:36px;display:inline-flex;align-items:center" onclick="toggleMcAdvertMenu(event)" title="Advertise: announces this node to the MeshCore network">Advert &#9650;</button>
-          <div id="mc-advert-menu" style="display:none;position:absolute;bottom:calc(100% + 4px);right:0;background:var(--bg2);border:1px solid var(--border);border-radius:6px;min-width:140px;z-index:999;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.4)">
+          <div id="mc-advert-menu" style="display:none;position:absolute;bottom:calc(100% + 4px);right:0;background:var(--bg2);border:1px solid var(--border);border-radius:var(--surface-radius);min-width:160px;z-index:999;overflow:hidden;box-shadow:var(--surface-shadow)">
+            <div class="menu-head"><span>Advert</span><button class="surface-close menu-close" type="button" onclick="_closeMcAdvertMenu()" title="Close" aria-label="Close">&times;</button></div>
             <button class="mc-advert-item" style="border-bottom:1px solid var(--border)" onclick="mcSendAdvert(false)">Local <span style="color:var(--muted);font-size:11px">(no hops)</span></button>
             <button class="mc-advert-item" onclick="mcSendAdvert(true)">Flood</button>
           </div>
@@ -614,7 +617,7 @@
         <div id="sense-mc-log-wrap" style="display:none;flex-direction:column;flex:1;min-height:0">
           <!-- Contact detail (shown when a card is selected on the left) -->
           <div id="mc-sense-detail" style="display:none;padding:8px 10px;border-bottom:1px solid var(--border);flex-shrink:0;position:relative">
-            <button onclick="_closeMcSenseDetail()" title="Close" style="position:absolute;top:4px;right:6px;background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer;line-height:1">✕</button>
+            <button class="surface-close" onclick="_closeMcSenseDetail()" title="Close" aria-label="Close" style="position:absolute;top:2px;right:4px">&times;</button>
             <div id="mc-sense-detail-content"></div>
           </div>
           <div style="padding:8px 10px 6px;border-bottom:1px solid var(--border);flex-shrink:0;display:flex;align-items:center;gap:6px">
@@ -2423,12 +2426,15 @@
 <script src="{{ url_for('static', filename='js/app.js') }}?v={{ version }}"></script>
 
 <!-- Colour Picker Modal -->
-<div id="cpicker-overlay" onclick="closeCPicker()">
-  <div id="cpicker-modal" onclick="event.stopPropagation()">
+<div id="cpicker-overlay">
+  <div id="cpicker-modal">
     <div id="cpicker-header">
       <button class="cpicker-hbtn" onclick="closeCPicker()">Cancel</button>
       <span>Choose a colour</span>
-      <button class="cpicker-hbtn primary" onclick="cpickerSelect()">Select</button>
+      <span style="display:flex;align-items:center;gap:4px">
+        <button class="cpicker-hbtn primary" onclick="cpickerSelect()">Select</button>
+        <button class="surface-close" type="button" onclick="closeCPicker()" title="Close" aria-label="Close">&times;</button>
+      </span>
     </div>
     <div id="cpicker-grid"></div>
     <div id="cpicker-custom-label">Custom</div>
@@ -2474,16 +2480,17 @@
 </div>
 
 <!-- MC ping / detail floating panel — lives outside all tabs so it's visible everywhere -->
-<div id="mc-statusreq-panel" style="display:none;position:fixed;bottom:20px;right:12px;z-index:2000;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:12px;width:min(460px,calc(100vw - 24px));max-height:70vh;overflow-y:auto;box-shadow:0 2px 12px rgba(0,0,0,.5)">
+<div id="mc-statusreq-panel" style="display:none;position:fixed;bottom:20px;right:12px;z-index:900;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:12px;width:min(460px,calc(100vw - 24px));max-height:70vh;overflow-y:auto;box-shadow:0 2px 12px rgba(0,0,0,.5)">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
     <span id="mc-statusreq-title" style="font-weight:600;color:var(--text)"></span>
-    <span onclick="_closeDetailPanel()" title="Close" aria-label="Close" style="cursor:pointer;color:var(--muted);margin-left:12px">✕</span>
+    <button class="surface-close" type="button" onclick="_closeDetailPanel()" title="Close" aria-label="Close" style="margin-left:12px">&times;</button>
   </div>
   <div id="mc-statusreq-body" style="color:var(--muted)"></div>
 </div>
 
 <!-- Emoji Picker -->
 <div id="emoji-picker" class="emoji-picker" style="display:none">
+  <div class="menu-head" style="margin:-10px -10px 0;border-radius:var(--surface-radius) var(--surface-radius) 0 0"><span>Emoji</span><button class="surface-close menu-close" type="button" onclick="_closeEmojiPicker()" title="Close" aria-label="Close">&times;</button></div>
   <input type="text" class="emoji-search" id="emoji-search" placeholder="Search emojis…" oninput="_emojiFilter(this.value)" autocomplete="off">
   <div class="emoji-cat-tabs" id="emoji-cat-tabs"></div>
   <div class="emoji-grid" id="emoji-grid"></div>

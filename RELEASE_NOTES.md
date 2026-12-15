@@ -1,5 +1,15 @@
 # OverMesh Release Notes
 
+## 2026.12.15.8
+
+### Added
+
+- **Neighbor Info settings for your MT radio.** Settings > Meshtastic has a Neighbor Info section: turn the module on or off, choose whether it sends its list over LoRa, and set how often (every 4 hours or more). Saving restarts the radio, so OverMesh asks first.
+
+### Changed
+
+- **Neighbour links on the map say when there is nothing to show.** With no neighbour reports received yet, the layer panel says so instead of staying silent.
+
 ## 2026.12.15.7
 
 ### Added

@@ -3081,7 +3081,7 @@
         'MC node stats (Fetch) query live packet counters and airtime from the device.',
         'Debug Events logs all raw serial events from the MC radio to a file for 60 seconds. Use it to diagnose ping/status timeouts. Check the OverMesh server log file during or after the window.',
         'MC channel slots are numbered 0 to max_channels-1. Each slot has a name and a 16-byte secret key. The channel hash (2-char hex) identifies the slot on the mesh. Channel Info/Share exports a meshcore://channel/add link and QR code when the secret is available.',
-        'Import Contact accepts an official meshcore://contact/add share link and writes the contact to the selected MC radio NVS storage.',
+        'Import Contact accepts an official meshcore://contact/add share link or a <key:type:name> text (64-hex key : type 1 to 4 : name) and writes the contact to the selected MC radio NVS storage.',
         'Remote Manage opens a login/read/command interface for MC repeater and room-server nodes. Only visible for contacts identified as repeaters or room servers.',
         'Remote Manage also has Quick settings for common RPTR/room-server options: name, repeat, power save, TX power, radio parameters, position, owner info, path hash mode, loop detect, advert timers, flood max, neighbour discovery, and local/flood adverts. After Admin Login + Read, OM best-effort pre-fills these fields from safe remote get commands; Read settings runs that prefill again. The Map button lets you pick RPTR coordinates directly from the map before pressing Set.',
         'Remember stores the RPTR admin password in this browser for this radio/contact pair, similar to the MeshCore Android app. Uncheck it before Login + Read to remove the saved password.', 'The password can be left empty when this radio is already in the repeater ACL: the repeater then accepts a blank login. A WRONG password is not rejected with an error, it simply gets no reply, which looks like a timeout.',
@@ -23988,7 +23988,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const statusEl = document.getElementById('mc-import-status');
     if (!radioId) { setStatus(statusEl, 'error', 'No MC radio selected.'); return; }
     const link = (document.getElementById('mc-import-link').value || '').trim();
-    if (!link) { setStatus(statusEl, 'error', 'Paste a meshcore:// share link first.'); return; }
+    if (!link) { setStatus(statusEl, 'error', 'Paste a meshcore:// link or <key:type:name>.'); return; }
     setStatus(statusEl, 'saving', 'Importing…');
     fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/import_contact`, {
       method: 'POST', headers: {'Content-Type':'application/json'},

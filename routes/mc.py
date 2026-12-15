@@ -1793,12 +1793,12 @@ def api_mc_debug_events(radio_id):
 
 
 # ---------------------------------------------------------------------------
-# Import contact via share link (meshcore://)
+# Import contact via share link (meshcore://) or <key:type:name> text
 # ---------------------------------------------------------------------------
 
 @bp.route("/api/mc/<radio_id>/import_contact", methods=["POST"])
 def api_mc_import_contact(radio_id):
-    """Import a contact from a meshcore:// share link into the radio's NVS contact list."""
+    """Import a contact from a meshcore:// share link or <key:type:name> text into the radio's NVS contact list."""
     if CONFIG.get("silent_mode"):
         return jsonify({"error": "Silent Running active: transmissions are blocked"}), 409
     with mc_connections_lock:

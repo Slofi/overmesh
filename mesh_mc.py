@@ -4773,46 +4773,131 @@ async def _export_contact_uri_async(config_id, pubkey_prefix):
     return uri
 
 
+# MeshCore firmware contact name field: ContactInfo.name is char[32] and the
+# companion contact wire format carries a fixed 32-byte (NUL-padded) adv_name
+# (meshcore-python pads .encode().hex() to 64 hex chars). Cap imports at 32
+# UTF-8 bytes, cutting on a code-point boundary.
+MC_CONTACT_NAME_MAX_BYTES = 32
+MC_CONTACT_KEY_ERROR = "The key must be 64 hex characters."
+MC_CONTACT_TYPE_ERROR = "Unknown contact type."
+MC_CONTACT_FORMAT_ERROR = "Paste a meshcore:// link or <key:type:name>."
+_MC_CONTACT_KEY_RE = re.compile(r"[0-9a-fA-F]{64}")
+_MC_CONTACT_BRACKET_RE = re.compile(r"<([^<>]+)>")
+
+
+def _mc_cap_contact_name(name):
+    """Trim a contact name and cap it at the firmware's 32-byte name field."""
+    name = (name or "").strip()
+    if len(name.encode("utf-8")) <= MC_CONTACT_NAME_MAX_BYTES:
+        return name
+    kept = []
+    used = 0
+    for ch in name:
+        size = len(ch.encode("utf-8"))
+        if used + size > MC_CONTACT_NAME_MAX_BYTES:
+            break
+        kept.append(ch)
+        used += size
+    return "".join(kept).strip()
+
+
+def parse_mc_contact_link(link):
+    """Parse meshcore://contact/add?name=X&public_key=Y&type=Z -> (name, key, type)."""
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(link.replace("meshcore://", "https://meshcore/", 1))
+    params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+    pubkey_hex = params.get("public_key", "").strip().lower()
+    name       = params.get("name", "").strip()
+    type_val   = params.get("type", "0").strip()
+    if not pubkey_hex:
+        raise ValueError("Share link missing public_key parameter")
+    if len(pubkey_hex) != 64 or not all(c in "0123456789abcdef" for c in pubkey_hex):
+        raise ValueError("public_key must be exactly 64 hex characters (32 bytes)")
+    if not name:
+        raise ValueError("Share link missing name parameter")
+    try:
+        type_byte = int(type_val) & 0xFF
+    except ValueError:
+        type_byte = 0
+    return name, pubkey_hex, type_byte
+
+
+def _mc_parse_bracket_token(body):
+    """Validate one '<PUBKEY:TYPE:NAME>' body -> (name, public_key, type)."""
+    key_part, sep1, rest = body.partition(":")
+    if not sep1:
+        return None
+    type_part, sep2, name_part = rest.partition(":")
+    if not sep2:
+        return None
+    if not _MC_CONTACT_KEY_RE.fullmatch(key_part):
+        raise ValueError(MC_CONTACT_KEY_ERROR)
+    if type_part not in ("1", "2", "3", "4"):
+        raise ValueError(MC_CONTACT_TYPE_ERROR)
+    name = _mc_cap_contact_name(name_part)
+    if not name:
+        raise ValueError(MC_CONTACT_FORMAT_ERROR)
+    return name, key_part.lower(), int(type_part)
+
+
+def parse_mc_contact_text(text):
+    """Parse '<PUBKEY:TYPE:NAME>' (optional < >) into (name, public_key, type).
+
+    PUBKEY = exactly 64 hex chars (case-insensitive, stored lowercase),
+    TYPE = 1-4 (MeshCore advert types), NAME = everything after the second
+    colon (may contain ':' and spaces), trimmed and capped at the firmware's
+    32-byte contact name field. Surrounding whitespace is allowed, and the
+    token may sit inside a longer line: the first <...> whose body has the
+    key:type:name shape is used.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        raise ValueError(MC_CONTACT_FORMAT_ERROR)
+
+    first_error = None
+    for m in _MC_CONTACT_BRACKET_RE.finditer(raw):
+        body = m.group(1)
+        if body.count(":") < 2:
+            continue  # not a <key:type:name> token; keep looking in the line
+        try:
+            return _mc_parse_bracket_token(body)
+        except ValueError as e:
+            if first_error is None:
+                first_error = e
+    if first_error is not None:
+        raise first_error
+
+    # Bare form: the whole trimmed text without < >.
+    if raw.count(":") >= 2:
+        return _mc_parse_bracket_token(raw)
+    raise ValueError(MC_CONTACT_FORMAT_ERROR)
+
+
+def _mc_contact_import_dict(name, pubkey_hex, type_byte):
+    """Contact dict for the shared add_contact (0x09) import path."""
+    return {
+        "public_key":          pubkey_hex,
+        "type":                type_byte,
+        "flags":               0,
+        "out_path":            "",
+        "out_path_len":        -1,
+        "out_path_hash_mode":  0,
+        "adv_name":            name,
+        "last_advert":         0,
+        "adv_lat":             0.0,
+        "adv_lon":             0.0,
+    }
+
+
 def import_mc_contact(config_id, share_link_or_hex, timeout=15):
-    """Parse a meshcore:// share link (or raw hex) and import it into the radio's contact list."""
+    """Import a contact from a meshcore:// link, hex blob or <key:type:name> text."""
     _ensure_mc_tx_allowed("MC contact import")
     raw = share_link_or_hex.strip()
     # New URI format: meshcore://contact/add?name=X&public_key=Y&type=Z
     if raw.lower().startswith("meshcore://contact/add"):
-        from urllib.parse import urlparse, parse_qs
-        parsed = urlparse(raw.replace("meshcore://", "https://meshcore/", 1))
-        params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-        pubkey_hex = params.get("public_key", "").strip().lower()
-        name       = params.get("name", "").strip()
-        type_val   = params.get("type", "0").strip()
-        if not pubkey_hex:
-            raise ValueError("Share link missing public_key parameter")
-        if len(pubkey_hex) != 64 or not all(c in "0123456789abcdef" for c in pubkey_hex):
-            raise ValueError("public_key must be exactly 64 hex characters (32 bytes)")
-        if not name:
-            raise ValueError("Share link missing name parameter")
-        if _mc_key_is_self(pubkey_hex, _mc_self_own_key(config_id)):
-            raise ValueError("That's this radio's own key: nothing to import.")
-        try:
-            type_byte = int(type_val) & 0xFF
-        except ValueError:
-            type_byte = 0
-        # Use add_contact (0x09) — works on all firmware versions
-        contact_dict = {
-            "public_key":        pubkey_hex,
-            "type":              type_byte,
-            "flags":             0,
-            "out_path":          "",
-            "out_path_len":      -1,
-            "out_path_hash_mode": 0,
-            "adv_name":          name,
-            "last_advert":       0,
-            "adv_lat":           0.0,
-            "adv_lon":           0.0,
-        }
-        return run_mc(_import_contact_async(config_id, contact_dict=contact_dict), timeout=timeout)
-    else:
-        # Legacy format: meshcore:// + raw hex blob → import_contact (0x12)
+        name, pubkey_hex, type_byte = parse_mc_contact_link(raw)
+    elif raw.lower().startswith("meshcore://") or (raw and all(c in "0123456789abcdefABCDEF" for c in raw)):
+        # Legacy format: meshcore:// + raw hex blob (or bare hex) → import_contact (0x12)
         if raw.lower().startswith("meshcore://"):
             raw = raw[len("meshcore://"):]
         try:
@@ -4822,6 +4907,16 @@ def import_mc_contact(config_id, share_link_or_hex, timeout=15):
         if len(card_data) < 33:
             raise ValueError("Share link payload too short to be a valid contact card")
         return run_mc(_import_contact_async(config_id, card_data=card_data), timeout=timeout)
+    else:
+        # Text form: <PUBKEY:TYPE:NAME> (optional surrounding < >)
+        name, pubkey_hex, type_byte = parse_mc_contact_text(raw)
+    # Both meshcore://contact/add and <key:type:name> meet here: one own-key
+    # check, one contact dict, one radio command (add_contact 0x09), one result
+    # handler and contact refresh inside _import_contact_async.
+    if _mc_key_is_self(pubkey_hex, _mc_self_own_key(config_id)):
+        raise ValueError("That's this radio's own key: nothing to import.")
+    contact_dict = _mc_contact_import_dict(name, pubkey_hex, type_byte)
+    return run_mc(_import_contact_async(config_id, contact_dict=contact_dict), timeout=timeout)
 
 
 def export_mc_contact_uri(config_id, pubkey_prefix, timeout=15):

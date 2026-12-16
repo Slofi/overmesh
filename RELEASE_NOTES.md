@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.16.1
+
+### Fixed
+
+- **MeshCore firmware version.** The MeshCore Info section showed a bare number (the protocol code) as the firmware. It now shows the real version with the code beside it, for example "v1.18.0 · protocol 14", and a new Path hash row says how many bytes each hop uses.
+
 ## 2026.12.15.9
 
 ### Added

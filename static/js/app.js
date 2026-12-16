@@ -24459,6 +24459,21 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     return `${(mv / 1000).toFixed(2)} V`;
   }
 
+  function _mcInfoCleanText(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') return '';
+    return String(value).trim();
+  }
+
+  // MeshCore path_hash_mode is 0/1/2 = 1/2/3 bytes per hop. Same mapping as
+  // _mcPathHashModeLabel() (UI) and bot._mc_msg_path_hash_size() (2B replies).
+  function _mcInfoPathHash(mode) {
+    if (mode === null || mode === undefined || mode === '' || typeof mode === 'boolean') return '-';
+    const m = Number(mode);
+    if (!Number.isInteger(m) || m < 0 || m > 2) return '-';
+    const bytes = m + 1;
+    return `${bytes} byte${bytes === 1 ? '' : 's'} per hop`;
+  }
+
   function _renderMcInfo(deviceInfo, stats, fetchedAt, errorMsg) {
     const content = document.getElementById('mc-info-content');
     if (!content) return;
@@ -24469,12 +24484,15 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const core = (stats && stats.core) || {};
     const radio = (stats && stats.radio) || {};
     const pkts = (stats && stats.packets) || {};
-    const fwVerRaw = dev['fw ver'] !== null && dev['fw ver'] !== undefined
-      ? dev['fw ver']
-      : (dev.fw_ver !== null && dev.fw_ver !== undefined ? dev.fw_ver : dev.firmware);
-    const fwVer = (fwVerRaw !== null && fwVerRaw !== undefined && String(fwVerRaw) !== '') ? String(fwVerRaw) : '-';
-    const fwBldRaw = dev.fw_build || dev.ver || dev.build;
-    const fwBld = fwBldRaw ? String(fwBldRaw) : '-';
+    // DEVICE_INFO (meshcore reader.py): 'fw ver' is the one-byte firmware
+    // code/protocol level (e.g. 14, gates fields >=3/9/10), 'ver' is the real
+    // release string (e.g. v1.18.0), 'fw_build' is the build date string.
+    const mcVer = _mcInfoCleanText(dev.ver);
+    const mcProto = _mcInfoCleanText(dev['fw ver']);
+    const fwVer = mcVer && mcProto
+      ? `${mcVer} · protocol ${mcProto}`
+      : (mcVer || (mcProto ? `protocol ${mcProto}` : '-'));
+    const fwBld = _mcInfoCleanText(dev.fw_build) || '-';
     const modelRaw = dev.model || dev.hardware || dev.board;
     const model = modelRaw ? String(modelRaw) : '-';
     const maxConRaw = dev.max_contacts !== null && dev.max_contacts !== undefined ? dev.max_contacts : dev.maxContacts;
@@ -24496,6 +24514,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     const rows = [
       ['Firmware', escHtml(fwVer)],
       ['Build', escHtml(fwBld)],
+      ['Path hash', escHtml(_mcInfoPathHash(dev.path_hash_mode))],
       ['Hardware / Model', escHtml(model)],
       ['Battery', escHtml(_mcInfoBattery(core, bat))],
       ['Uptime', _infoDur(core.uptime_secs)],

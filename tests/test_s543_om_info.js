@@ -265,6 +265,58 @@ function makeSandbox() {
   return sandbox;
 }
 
+// Shared S544 OM-FW checks: row extraction + got/want assertions. Kept as a
+// string so the same checks run on the real app.js and on the armed mutations.
+const FW_HELPERS = `
+  function mcRowVal(html, label) {
+    const m = html.match(new RegExp('>' + label + '</td><td>([^<]*)</td>'));
+    return m ? m[1] : null;
+  }
+  function mcClean(v) {
+    if (v === null || v === undefined || typeof v === 'boolean') return '';
+    return String(v).trim();
+  }
+  function mcFwErrors(html, dev) {
+    const errs = [];
+    const ver = mcClean(dev.ver);
+    const proto = mcClean(dev['fw ver']);
+    const wantFw = ver && proto ? ver + ' · protocol ' + proto
+      : ver ? ver
+      : proto ? 'protocol ' + proto : '-';
+    const gotFw = mcRowVal(html, 'Firmware');
+    if (gotFw !== wantFw) {
+      if (proto && gotFw === proto) {
+        errs.push("protocol code shown as firmware: got '" + gotFw + "', want '" + wantFw + "'");
+      } else {
+        errs.push("firmware row: got '" + gotFw + "', want '" + wantFw + "'");
+      }
+    }
+    const wantBuild = mcClean(dev.fw_build) || '-';
+    const gotBuild = mcRowVal(html, 'Build');
+    if (gotBuild !== wantBuild) {
+      if (!mcClean(dev.fw_build) && ver && gotBuild === ver) {
+        errs.push("build falls back to ver: got '" + gotBuild + "', want '" + wantBuild + "'");
+      } else {
+        errs.push("build row: got '" + gotBuild + "', want '" + wantBuild + "'");
+      }
+    }
+    const mode = dev.path_hash_mode;
+    let wantHash = '-';
+    if (mode !== null && mode !== undefined && mode !== '' && typeof mode !== 'boolean') {
+      const m = Number(mode);
+      if (Number.isInteger(m) && m >= 0 && m <= 2) {
+        const bytes = m + 1;
+        wantHash = bytes + ' byte' + (bytes === 1 ? '' : 's') + ' per hop';
+      }
+    }
+    const gotHash = mcRowVal(html, 'Path hash');
+    if (gotHash !== wantHash) {
+      errs.push("path hash row: got '" + gotHash + "', want '" + wantHash + "'");
+    }
+    return errs;
+  }
+`;
+
 const SCENARIO = `
   const failures = [];
   const check = (cond, msg) => { if (!cond) failures.push(msg); };
@@ -475,15 +527,99 @@ const SCENARIO = `
   check(mtAsof.textContent.includes('as of 2m ago'),
     'MT Info as-of from config must use the LocalStats age: ' + JSON.stringify(mtAsof.textContent));
 
+  // ── 8. MC firmware truth (S544 OM-FW) ────────────────────────────────────
+  const RAW_MC_DEV = {
+    ble_pin: 0, 'fw ver': 14, fw_build: '15 Oct 2026', max_channels: 40,
+    max_contacts: 350, model: 'Heltec V3', path_hash_mode: 1, repeat: false,
+    ver: 'v1.18.0',
+  };
+  const mcInfo = (dev) => {
+    _renderMcInfo({ device: dev, battery: {}, node_info: {} }, { core: {}, radio: {}, packets: {} }, NOW, '');
+    return mcContent.innerHTML;
+  };
+  const rawFwHtml = mcInfo(RAW_MC_DEV);
+  for (const e of mcFwErrors(rawFwHtml, RAW_MC_DEV)) failures.push(e);
+  check(mcRowVal(rawFwHtml, 'Firmware') === 'v1.18.0 · protocol 14',
+    'raw Firmware got ' + JSON.stringify(mcRowVal(rawFwHtml, 'Firmware')) +
+    ', want "v1.18.0 · protocol 14"');
+  check(mcRowVal(rawFwHtml, 'Build') === '15 Oct 2026',
+    'raw Build got ' + JSON.stringify(mcRowVal(rawFwHtml, 'Build')) + ', want "15 Oct 2026"');
+  check(mcRowVal(rawFwHtml, 'Path hash') === '2 bytes per hop',
+    'raw Path hash got ' + JSON.stringify(mcRowVal(rawFwHtml, 'Path hash')) + ', want "2 bytes per hop"');
+
+  // Older firmware: no ver -> "protocol 14", never a bare number.
+  const noVerDev = { 'fw ver': 14, fw_build: '15 Oct 2026', path_hash_mode: 1 };
+  const noVerHtml = mcInfo(noVerDev);
+  for (const e of mcFwErrors(noVerHtml, noVerDev)) failures.push(e);
+  check(mcRowVal(noVerHtml, 'Firmware') === 'protocol 14',
+    'no-ver Firmware got ' + JSON.stringify(mcRowVal(noVerHtml, 'Firmware')) + ', want "protocol 14"');
+  check(mcRowVal(noVerHtml, 'Firmware') !== '14',
+    'no-ver Firmware must never show a bare protocol number');
+
+  // Nothing present -> "-" on all three rows.
+  const nothingDev = {};
+  const nothingHtml = mcInfo(nothingDev);
+  for (const e of mcFwErrors(nothingHtml, nothingDev)) failures.push(e);
+  check(mcRowVal(nothingHtml, 'Firmware') === '-' &&
+        mcRowVal(nothingHtml, 'Build') === '-' &&
+        mcRowVal(nothingHtml, 'Path hash') === '-',
+    'empty device_info got Firmware=' + JSON.stringify(mcRowVal(nothingHtml, 'Firmware')) +
+    ', Build=' + JSON.stringify(mcRowVal(nothingHtml, 'Build')) +
+    ', Path hash=' + JSON.stringify(mcRowVal(nothingHtml, 'Path hash')) +
+    ', want "-" on all three');
+
+  // ver without fw_build -> Build stays "-" (no dev.ver fallback there).
+  const noBuildDev = { ver: 'v1.18.0', 'fw ver': 14 };
+  for (const e of mcFwErrors(mcInfo(noBuildDev), noBuildDev)) failures.push(e);
+  // ver without protocol code -> just the version string.
+  const noProtoDev = { ver: 'v1.18.0', fw_build: '15 Oct 2026' };
+  for (const e of mcFwErrors(mcInfo(noProtoDev), noProtoDev)) failures.push(e);
+
+  // Path hash mapping 0/1/2 = 1/2/3 bytes per hop, consistent with _mcPathHashModeLabel.
+  for (const mode of [0, 1, 2]) {
+    const bytes = mode + 1;
+    const wantLabel = bytes + 'B/hop';
+    check(_mcPathHashModeLabel(mode) === wantLabel,
+      'path hash label cross-check mode ' + mode + ' got ' + JSON.stringify(_mcPathHashModeLabel(mode)) + ', want ' + JSON.stringify(wantLabel));
+    const dev = { path_hash_mode: mode };
+    const html = mcInfo(dev);
+    const wantText = bytes + ' byte' + (bytes === 1 ? '' : 's') + ' per hop';
+    check(mcRowVal(html, 'Path hash') === wantText,
+      'path_hash_mode ' + mode + ' got ' + JSON.stringify(mcRowVal(html, 'Path hash')) + ', want ' + JSON.stringify(wantText));
+  }
+  const strModeHtml = mcInfo({ path_hash_mode: '1' });
+  check(mcRowVal(strModeHtml, 'Path hash') === '2 bytes per hop',
+    'string path_hash_mode got ' + JSON.stringify(mcRowVal(strModeHtml, 'Path hash')) + ', want "2 bytes per hop"');
+  for (const bad of [null, 3, -1, 'x']) {
+    const html = mcInfo({ path_hash_mode: bad });
+    check(mcRowVal(html, 'Path hash') === '-',
+      'invalid path_hash_mode ' + String(bad) + ' got ' + JSON.stringify(mcRowVal(html, 'Path hash')) + ', want "-"');
+  }
+
   return failures;
 `;
 
 async function runChecks(sourceText) {
   const sandbox = makeSandbox();
   return await vm.runInNewContext(
-    sourceText + '\n;(async function(){\n' + SCENARIO + '\n})()',
+    sourceText + '\n' + FW_HELPERS + '\n;(async function(){\n' + SCENARIO + '\n})()',
     sandbox,
     { filename: 'app.js+info' }
+  );
+}
+
+async function runFwScenario(sourceText, device) {
+  const sandbox = makeSandbox();
+  const scenario = `
+    const dev = ${JSON.stringify(device)};
+    _renderMcInfo({ device: dev, battery: {}, node_info: {} }, { core: {}, radio: {}, packets: {} }, 1700000000, '');
+    const html = document.getElementById('mc-info-content').innerHTML;
+    return mcFwErrors(html, dev);
+  `;
+  return await vm.runInNewContext(
+    sourceText + '\n' + FW_HELPERS + '\n;(async function(){\n' + scenario + '\n})()',
+    sandbox,
+    { filename: 'app.js+fw-arm' }
   );
 }
 
@@ -509,5 +645,50 @@ async function runChecks(sourceText) {
     console.log('ARMED ok: old MC Node stats block kept -> FAIL "duplicate stats"');
   }
 
-  console.log('ok: S543 OM-INFO radio Info sections (armed)');
+  // ── ARMED: dev['fw ver'] shown as Firmware -> FAIL "protocol code shown as firmware" ──
+  {
+    const GOOD_FW = [
+      "    const mcVer = _mcInfoCleanText(dev.ver);",
+      "    const mcProto = _mcInfoCleanText(dev['fw ver']);",
+      "    const fwVer = mcVer && mcProto",
+      "      ? `${mcVer} · protocol ${mcProto}`",
+      "      : (mcVer || (mcProto ? `protocol ${mcProto}` : '-'));",
+      "    const fwBld = _mcInfoCleanText(dev.fw_build) || '-';",
+    ].join('\n');
+    const BAD_FW = [
+      "    const fwVerRaw = dev['fw ver'] !== null && dev['fw ver'] !== undefined",
+      "      ? dev['fw ver']",
+      "      : (dev.fw_ver !== null && dev.fw_ver !== undefined ? dev.fw_ver : dev.firmware);",
+      "    const fwVer = (fwVerRaw !== null && fwVerRaw !== undefined && String(fwVerRaw) !== '') ? String(fwVerRaw) : '-';",
+      "    const fwBldRaw = dev.fw_build || dev.ver || dev.build;",
+      "    const fwBld = fwBldRaw ? String(fwBldRaw) : '-';",
+    ].join('\n');
+    assert(baseSrc.includes(GOOD_FW), 'ARM setup: new firmware block not found in app.js');
+    const badSrc = baseSrc.replace(GOOD_FW, BAD_FW);
+    assert(badSrc !== baseSrc, 'ARM setup: firmware block replacement had no effect');
+    const RAW = { ble_pin: 0, 'fw ver': 14, fw_build: '15 Oct 2026', max_channels: 40, max_contacts: 350, model: 'Heltec V3', path_hash_mode: 1, repeat: false, ver: 'v1.18.0' };
+    const rawErrs = await runFwScenario(badSrc, RAW);
+    const rawHit = rawErrs.find(e => e.indexOf('protocol code shown as firmware') >= 0);
+    assert(rawHit, 'ARM: dev[\'fw ver\'] shown as Firmware must fail with "protocol code shown as firmware"; got ' + JSON.stringify(rawErrs));
+    console.log('ARMED ok: dev[\'fw ver\'] shown as Firmware -> FAIL "' + rawHit + '"');
+    const oldErrs = await runFwScenario(badSrc, { 'fw ver': 14, fw_build: '15 Oct 2026' });
+    const oldHit = oldErrs.find(e => e.indexOf('protocol code shown as firmware') >= 0);
+    assert(oldHit, 'ARM: old firmware without ver must fail with "protocol code shown as firmware"; got ' + JSON.stringify(oldErrs));
+    console.log('ARMED ok: older firmware bare protocol number -> FAIL "' + oldHit + '"');
+  }
+
+  // ── ARMED: Build falling back to dev.ver -> FAIL ──────────────────────────
+  {
+    const GOOD_BUILD = "    const fwBld = _mcInfoCleanText(dev.fw_build) || '-';";
+    const BAD_BUILD = "    const fwBld = _mcInfoCleanText(dev.fw_build || dev.ver) || '-';";
+    assert(baseSrc.includes(GOOD_BUILD), 'ARM setup: new build line not found in app.js');
+    const badSrc = baseSrc.replace(GOOD_BUILD, BAD_BUILD);
+    assert(badSrc !== baseSrc, 'ARM setup: build line replacement had no effect');
+    const errs = await runFwScenario(badSrc, { ver: 'v1.18.0', 'fw ver': 14 });
+    const hit = errs.find(e => e.indexOf('build falls back to ver') >= 0);
+    assert(hit, 'ARM: Build falling back to ver must fail with "build falls back to ver"; got ' + JSON.stringify(errs));
+    console.log('ARMED ok: Build falling back to dev.ver -> FAIL "' + hit + '"');
+  }
+
+  console.log('ok: S544 OM-FW MC firmware version + protocol code, build and path hash (armed)');
 })().catch(e => { console.error('FAIL: ' + (e && e.stack || e)); process.exit(1); });

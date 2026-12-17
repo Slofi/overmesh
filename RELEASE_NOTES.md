@@ -1,5 +1,11 @@
 # OverMesh Release Notes
 
+## 2026.12.17.1
+
+### Added
+
+- **Shared positions are clickable.** When an OM Lite handheld shares its GPS position in a chat, the message now shows two buttons instead of a raw link: **OSM** opens the spot on OpenStreetMap, and **Show on OM map** switches to the Map and drops a pin there with the sender, the time and the coordinates. The next shared position replaces the pin, and closing its popup removes it. Positions sent as plain "📍 lat, lon" get the button too.
+
 ## 2026.12.16.1
 
 ### Fixed

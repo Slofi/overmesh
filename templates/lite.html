@@ -309,6 +309,23 @@
     .msg-bubble { padding: 6px 10px; border-radius: 8px; font-size: 13px; line-height: 1.45; word-break: break-word; }
     .msg-row.out .msg-bubble { background: var(--accent-dim); border: 1px solid var(--accent); }
     .msg-row.in  .msg-bubble { background: var(--bg3); border: 1px solid var(--border); }
+    /* S546 OM-LOC: shared-position links in chat. Both controls are >= 30 px
+       tall on phones and separated by at least 8 px so one is easy to tap. */
+    .chat-pos-link, .chat-pos-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 32px; padding: 4px 10px; border-radius: 6px;
+      font-size: 12px; font-weight: 600; line-height: 1.2; vertical-align: middle;
+    }
+    .chat-pos-link {
+      color: var(--accent); background: var(--bg2); border: 1px solid var(--border);
+      text-decoration: none; margin-right: 2px;
+    }
+    .chat-pos-link:active { background: var(--accent-dim); border-color: var(--accent); }
+    .chat-pos-btn {
+      margin-left: 8px; cursor: pointer; font-family: inherit;
+      color: var(--accent); background: var(--bg2); border: 1px solid var(--accent);
+    }
+    .chat-pos-btn:active { background: var(--accent-dim); }
     .msg-meta { font-size: 10px; color: var(--muted); padding: 2px 2px; }
     /* chat selector sheet items */
     .cg-header { font-size: 10px; font-weight: 700; color: var(--muted); padding: 10px 14px 4px; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -866,6 +883,7 @@
 </div>
 
 <script src="/static/leaflet/leaflet.js"></script>
+<script src="/static/js/chat-text.js?v={{ version }}"></script>
 <script src="/static/js/lite.js?v={{ version }}"></script>
 </body>
 </html>

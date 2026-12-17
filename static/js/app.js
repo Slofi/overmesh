@@ -29,6 +29,17 @@
     return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
+  // S546 OM-LOC: one shared chat-text renderer (static/js/chat-text.js is
+  // loaded before app.js). It escapes message text and turns only the known
+  // position-share forms into controls. Falls back to plain escaping in
+  // extracted-function test harnesses that do not load chat-text.js.
+  function renderChatText(text, ctx) {
+    if (typeof window !== 'undefined' && window.OMChatText && typeof window.OMChatText.renderChatText === 'function') {
+      return window.OMChatText.renderChatText(text, ctx);
+    }
+    return escHtml(text);
+  }
+
   // Badge marking a node whose most recent packet arrived via an MQTT gateway
   // (rather than directly over RF). Rendered next to the node name.
   function mqttTag(viaMqtt) {
@@ -3502,7 +3513,7 @@
       const el = document.createElement('div');
       el.className = 'chat-msg received';
       if (m.pkt_id) el.dataset.pktId = m.pkt_id;
-      el.innerHTML = `<div class="msg-meta">${meta}${logBtn}</div><div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${escHtml(m.text)}</div>`;
+      el.innerHTML = `<div class="msg-meta">${meta}${logBtn}</div><div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${renderChatText(m.text, { label: 'Bot · ' + t })}</div>`;
       return el;
     }
     // Emoji reaction — fallback standalone render (used only when target message not found in DOM)
@@ -3537,7 +3548,8 @@
     const el = document.createElement('div');
     el.className = `chat-msg ${m.sent ? 'sent' : 'received'}`;
     if (m.pkt_id) el.dataset.pktId = m.pkt_id;
-    el.innerHTML = `<div class="msg-meta">${meta}${routeBtn}${replyBtn}${logBtn}</div><div class="msg-bubble">${escHtml(m.text)}</div>${statusHtml}`;
+    const senderLabel = m.sent ? 'You' : (m.from_name || m.from_id || '?');
+    el.innerHTML = `<div class="msg-meta">${meta}${routeBtn}${replyBtn}${logBtn}</div><div class="msg-bubble">${renderChatText(m.text, { label: `${senderLabel} · ${t}` })}</div>${statusHtml}`;
     return el;
   }
 
@@ -6158,10 +6170,11 @@
       } else {
         const rows = received.map(m => {
           const dt = m.ts ? new Date(m.ts * 1000).toLocaleString() : '?';
-          const sender = m.sender_hex && m.sender_hex !== '000000000000' ? `<span style="color:var(--muted)">[${escHtml(m.sender_hex.slice(0,8))}]</span> ` : '';
+          const senderKey = m.sender_hex && m.sender_hex !== '000000000000' ? `[${m.sender_hex.slice(0,8)}]` : '';
+          const sender = senderKey ? `<span style="color:var(--muted)">${escHtml(senderKey)}</span> ` : '';
           return `<div style="border-bottom:1px solid var(--border);padding:3px 0">
             <span style="color:var(--muted);font-size:10px">${escHtml(dt)} · ${escHtml(m.channel||'?')} · SNR ${typeof m.snr==='number'?m.snr.toFixed(1):'?'} dB · RSSI ${m.rssi??'?'} dBm</span><br>
-            ${sender}<span>${escHtml(m.text||'')}</span>
+            ${sender}<span>${renderChatText(m.text||'', { label: `${senderKey || 'Collector'} · ${dt}` })}</span>
           </div>`;
         }).join('');
         if (out) out.innerHTML = `<div style="max-height:280px;overflow-y:auto"><b style="color:var(--green)">${received.length} stored message${received.length!==1?'s':''}</b>${rows}</div>`;
@@ -7582,7 +7595,6 @@
       ['Packet ID', entry.pkt_id],
       ['Message ID', entry.msg_id],
     ];
-    if (entry.text) rows.push(['Message', String(entry.text)]);
     return rows.filter(([, v]) => v !== undefined && v !== null && v !== '');
   }
 
@@ -7607,7 +7619,11 @@
     panel.dataset.detailKind = 'mt-sense';
     panel.dataset.mtEntryKey = entryKey || '';
     title.textContent = label || 'MT packet';
-    body.innerHTML = `${_detailRows(_mtSenseEntryDetailRows(entry))}
+    const msgTs = entry.ts ? _formatAppDateTime(entry.ts, {seconds: true}) : '';
+    const msgHtml = entry.text
+      ? `<div style="margin-top:8px"><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Message</div><div class="msg-bubble" style="background:var(--bg3);border:1px solid var(--border)">${renderChatText(entry.text, { label: `${label || '?'} · ${msgTs}` })}</div></div>`
+      : '';
+    body.innerHTML = `${_detailRows(_mtSenseEntryDetailRows(entry))}${msgHtml}
       ${actions ? `<div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${actions}</div>` : ''}`;
     panel.style.display = '';
   }
@@ -11104,7 +11120,7 @@
       const logHtml = `<button onclick="event.stopPropagation();tocFromMtMessage('${jsSafe(m.id || m.pkt_id || '')}')" title="Prefill TOC Log from this message" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:10px;padding:0 2px">Log</button>`;
       return `<div style="display:flex;flex-direction:column;align-items:${m.sent ? 'flex-end' : 'flex-start'}">
         <div style="font-size:10px;color:var(--muted);margin-bottom:2px">${m.sent ? 'You' : escHtml(m.from_name)} · ${t} ${statusHtml} ${logHtml}</div>
-        <div style="background:${m.sent ? 'var(--accent-dim)' : 'var(--bg3)'};border:1px solid ${m.sent ? 'var(--accent)' : 'var(--border)'};border-radius:6px;padding:5px 9px;font-size:12px;max-width:90%">${escHtml(m.text)}</div>
+        <div style="background:${m.sent ? 'var(--accent-dim)' : 'var(--bg3)'};border:1px solid ${m.sent ? 'var(--accent)' : 'var(--border)'};border-radius:6px;padding:5px 9px;font-size:12px;max-width:90%">${renderChatText(m.text, { label: `${m.sent ? 'You' : (m.from_name || m.from_id || '?')} · ${t}` })}</div>
       </div>`;
     }).join('');
     _chatScrollApply(container, _scrollKey);
@@ -16399,17 +16415,17 @@
     return text;
   }
 
-  function _mcFormatMessageBody(text) {
+  function _mcFormatMessageBody(text, ctx) {
     const raw = String(text || '');
     const tagRe = /@\[([^\]\r\n]{1,40})\]/g;
     let out = '';
     let last = 0;
     for (const match of raw.matchAll(tagRe)) {
-      out += escHtml(raw.slice(last, match.index));
+      out += renderChatText(raw.slice(last, match.index), ctx);
       out += `<span class="mc-mention">@${escHtml(match[1])}</span>`;
       last = match.index + match[0].length;
     }
-    out += escHtml(raw.slice(last));
+    out += renderChatText(raw.slice(last), ctx);
     return out;
   }
 
@@ -16815,7 +16831,7 @@
       // Jump targets for Alerts -> Chat: the exact row, not merely the newest.
       const rowMeta = `data-msg-ts="${escHtml(String(m.ts || ''))}" data-from-id="${escHtml(String(m.from_id || ''))}"`;
       if (m.subtype === 'system' && m.from_id !== 'bot') {
-        return `<div ${rowMeta} style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${escHtml(m.text)} <span style="opacity:0.6">${ts}</span></div>`;
+        return `<div ${rowMeta} style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${_mcFormatMessageBody(m.text, { label: `System · ${ts}` })} <span style="opacity:0.6">${ts}</span></div>`;
       }
       // A bot reply is a normal stored channel/dm row now (from_id 'bot',
       // sent, id), so label it Bot instead of falling into the "Me" branch.
@@ -16824,7 +16840,7 @@
         const target = m.to_name || m.to_id || (m.subtype === 'dm' ? '?' : `CH${m.channel ?? 0}`);
         return `<div class="chat-msg sent" style="align-items:flex-end" ${rowMeta}>
           <div class="msg-meta"><span class="mc-msg-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa;border-color:rgba(167,139,250,0.4)">Bot</span>${escHtml(radioLabel)} → ${escHtml(target)} · ${ts}${logBtn}</div>
-          <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${escHtml(m.text)}</div>
+          <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${_mcFormatMessageBody(m.text, { label: `Bot · ${ts}` })}</div>
         </div>`;
       }
       const sent = m.sent || m.from_id === 'me';
@@ -16888,7 +16904,7 @@
         const shareHtml = _omLogShareDisplay(m.text);
         return `<div class="chat-msg sent" ${rowMeta}>
           <div class="msg-meta">${escHtml(radioLabel)} · Me · ${ts}${logBtn}</div>
-          <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(m.text)}</div>
+          <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(m.text, { label: `You · ${ts}` })}</div>
           ${statusHtml}
         </div>`;
       }
@@ -16918,7 +16934,7 @@
       const shareHtml = _omLogShareDisplay(bodyText);
       return `<div class="chat-msg received" ${rowMeta}>
         <div class="msg-meta">${escHtml(m.radio_name || '')} · ${senderHtml}${escHtml(obsSnr)} · ${ts}${routeBtn}${byteBadge}${altBadge}${confBadge}${mcReplyBtn}${logBtn}</div>
-        <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(bodyText)}</div>
+        <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(bodyText, { label: `${name || '?'} · ${ts}` })}</div>
       </div>`;
     }).join('');
     _chatScrollApply(container, _scrollKey);
@@ -18579,7 +18595,7 @@
           <span style="color:#a78bfa;font-size:9px;font-weight:600;background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3);border-radius:3px;padding:0 3px;margin-left:4px">bot</span>
           <span style="color:var(--muted);font-size:10px;margin-left:4px">→</span>
           <span style="margin-left:4px;font-weight:600">${escHtml(e.name)}</span>
-          <span style="color:var(--muted);margin-left:4px;font-size:10px">${escHtml(e.text)}</span>
+          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `Bot · ${_mcLogTs(e)}` })}</span>
         </div>`;
       }
       if (e.kind === 'message') {
@@ -18617,7 +18633,7 @@
           ${byteHtml}${altHtml}${confHtml}
           ${showQ ? `<span title="Route source" style="margin-left:4px;font-size:9px;color:${qColor};background:${qBg};border:1px solid ${qBorder};border-radius:3px;padding:0 3px">${q}</span>` : ''}
           ${warnText ? `<span title="${escHtml(warnText)}" style="color:#f59e0b;margin-left:4px;font-size:10px">!</span>` : ''}
-          <span style="color:var(--muted);margin-left:4px;font-size:10px">${escHtml(e.text)}</span>
+          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `${e.name || '?'} · ${_mcLogTs(e)}` })}</span>
           <a onclick="event.stopPropagation();jumpToMcChat(${e.msgTs},'${jsSafe(e.radioId)}',${e.channel},'${jsSafe(e.fromId || '')}')" style="margin-left:6px;font-size:10px;color:#3b82f6;cursor:pointer">→ Chat</a>
         </div>`;
       }
@@ -18626,7 +18642,7 @@
           <span style="color:var(--muted)">${_mcLogTs(e)}</span>
           <span style="color:#3b82f6;font-size:9px;font-weight:600;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.3);border-radius:3px;padding:0 3px;margin-left:4px">→ msg</span>
           <span style="margin-left:4px;font-weight:600">${escHtml(e.chanName)}</span>
-          <span style="color:var(--muted);margin-left:4px;font-size:10px">${escHtml(e.text)}</span>
+          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `You · ${_mcLogTs(e)}` })}</span>
         </div>`;
       }
       // Advert entry
@@ -20019,7 +20035,7 @@
       }
       if (confMeta) rows += td('Confidence', escHtml(confMeta.label));
       rows += td('Route source', escHtml(msgMeta.quality || 'unknown') + (msgMeta.refreshed ? ' · refreshed' : ''));
-      if (entry.text) rows += td('Message', escHtml(entry.text.length > 100 ? entry.text.slice(0, 100) + '…' : entry.text));
+      if (entry.text) rows += td('Message', renderChatText(entry.text, { label: `${entry.name || '?'} · ${_mcLogTs(entry)}` }));
       body.innerHTML = `<table style="border-collapse:collapse;width:100%">${rows}</table>
         ${_mcLogHopListHtml(entry, msgMeta.path, entryIdx)}
         ${_mcAltPathsHtml(entry, entryIdx)}
@@ -20200,6 +20216,73 @@
     setTimeout(() => {
       if (leafletMap) leafletMap.setView([lat, lon], Math.max(leafletMap.getZoom(), 12));
     }, 80);
+  }
+
+  // ── S546 OM-LOC: shared position marker ────────────────────────────────────
+  // One temporary pin for a position shared in chat. It is not stored in the DB
+  // and not sent anywhere. A new share replaces the previous marker, and closing
+  // its popup (the X) removes it. Reuses flyToMark's setView(max(getZoom, N)) +
+  // openPopup pattern and centerMcOnMap's switchTab + delayed map access.
+  let _sharedPosMarker = null;
+  let _sharedPosTimer = null;
+
+  function _clearSharedPosMarker() {
+    const marker = _sharedPosMarker;
+    _sharedPosMarker = null;
+    if (!marker || !leafletMap) return;
+    try { leafletMap.removeLayer(marker); } catch (e) {}
+  }
+
+  function _sharedPosIcon() {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="38" viewBox="0 0 30 38" style="filter:drop-shadow(0 1px 4px rgba(0,0,0,0.75));overflow:visible"><path d="M15 2C8.4 2 3 7.4 3 14c0 8.4 12 22 12 22s12-13.6 12-22C27 7.4 21.6 2 15 2z" fill="#f43f5e" stroke="#fff" stroke-width="2"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>`;
+    return L.divIcon({ html: svg, className: 'om-shared-pos-icon', iconSize: [30, 38], iconAnchor: [15, 36], popupAnchor: [0, -34] });
+  }
+
+  function _sharedPosPopupHtml(lat, lon, label) {
+    const la = Number(lat), lo = Number(lon);
+    const coords = `${la.toFixed(5)}, ${lo.toFixed(5)}`;
+    const safeLabel = escHtml(String(label || 'Shared position'));
+    const osmUrl = `https://www.openstreetmap.org/?mlat=${la}&mlon=${lo}&zoom=16#map=16/${la}/${lo}`;
+    return `<div style="min-width:170px;max-width:230px">
+      <div style="font-weight:600;font-size:13px;color:var(--accent);margin-bottom:2px">Shared position</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:4px">${safeLabel}</div>
+      <div style="font-size:12px;font-family:monospace;color:var(--text);margin-bottom:6px">${coords}</div>
+      <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--accent)">OSM</a>
+    </div>`;
+  }
+
+  function _placeSharedPosMarker(lat, lon, label) {
+    if (!leafletMap) return false;
+    const ll = [lat, lon];
+    leafletMap.setView(ll, Math.max(leafletMap.getZoom(), 16));
+    const marker = L.marker(ll, { icon: _sharedPosIcon() });
+    marker.bindPopup(_sharedPosPopupHtml(lat, lon, label), { className: 'om-popup', maxWidth: 240 });
+    marker.on('popupclose', () => {
+      if (_sharedPosMarker !== marker) return;
+      _sharedPosMarker = null;
+      try { leafletMap && leafletMap.removeLayer(marker); } catch (e) {}
+    });
+    marker.addTo(leafletMap);
+    marker.openPopup();
+    _sharedPosMarker = marker;
+    return true;
+  }
+
+  function showSharedPosition(lat, lon, label) {
+    const la = Number(lat), lo = Number(lon);
+    if (!Number.isFinite(la) || !Number.isFinite(lo)) return false;
+    if (la < -90 || la > 90 || lo < -180 || lo > 180 || (la === 0 && lo === 0)) return false;
+    switchTab('map');
+    _clearSharedPosMarker();
+    if (_sharedPosTimer) { clearTimeout(_sharedPosTimer); _sharedPosTimer = null; }
+    const attempt = (remaining) => {
+      if (_placeSharedPosMarker(la, lo, label)) return;
+      if (remaining > 0) {
+        _sharedPosTimer = setTimeout(() => { _sharedPosTimer = null; attempt(remaining - 1); }, 50);
+      }
+    };
+    attempt(20);
+    return true;
   }
 
   // -- Fetch MC status on startup --
@@ -21709,10 +21792,11 @@
       } else {
         const rows = received.map(m => {
           const dt = m.ts ? new Date(m.ts * 1000).toLocaleString() : '?';
-          const sender = m.sender_hex && m.sender_hex !== '000000000000' ? `<span style="color:var(--muted)">[${escHtml(m.sender_hex.slice(0,8))}]</span> ` : '';
+          const senderKey = m.sender_hex && m.sender_hex !== '000000000000' ? `[${m.sender_hex.slice(0,8)}]` : '';
+          const sender = senderKey ? `<span style="color:var(--muted)">${escHtml(senderKey)}</span> ` : '';
           return `<div style="border-bottom:1px solid var(--border);padding:3px 0">
             <span style="color:var(--muted);font-size:10px">${escHtml(dt)} · ${escHtml(m.channel||'?')} · SNR ${typeof m.snr==='number'?m.snr.toFixed(1):'?'} dB · RSSI ${m.rssi??'?'} dBm</span><br>
-            ${sender}<span>${escHtml(m.text||'')}</span>
+            ${sender}<span>${renderChatText(m.text||'', { label: `${senderKey || 'RPTR'} · ${dt}` })}</span>
           </div>`;
         }).join('');
         if (out) out.innerHTML = `<div style="max-height:320px;overflow-y:auto"><b style="color:var(--green)">${received.length} stored message${received.length!==1?'s':''}</b>${rows}</div>`;
@@ -25780,7 +25864,13 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     dataRow += (n.voltage != null ? ` · ${n.voltage.toFixed ? n.voltage.toFixed(2) : n.voltage}V` : '');
     dataRow += (hasGps ? ' · 📍' : '');
     dataRow += (n.route ? ` · route: ${n.route.map(escHtml).join(' → ')}` : '');
-    dataRow += (n.text ? ` · "${escHtml(String(n.text).slice(0, 70))}${String(n.text).length > 70 ? '…' : ''}"` : '');
+    if (n.text) {
+      const _msgHtml = renderChatText(String(n.text), { label: `${shortName || '?'} · ${ts}` });
+      const _msgShown = /chat-pos-(?:link|btn)/.test(_msgHtml)
+        ? _msgHtml
+        : escHtml(String(n.text).slice(0, 70)) + (String(n.text).length > 70 ? '…' : '');
+      dataRow += ` · "${_msgShown}"`;
+    }
     dataRow += (n.neighbor_count != null ? ` · ${n.neighbor_count} neighbors` : '');
     const relayVia = _mtRelayVia(n.relay_node, n.radio_id || activeRadioId);
     dataRow += (relayVia ? ` · ${escHtml(relayVia.full)}` : '');

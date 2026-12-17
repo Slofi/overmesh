@@ -4,7 +4,7 @@
   "private": true,
   "description": "Dev tooling only — eslint for the browser JS. The app is plain Flask + static files; there is no build step and nothing here ships.",
   "scripts": {
-    "lint": "eslint --config eslint.config.mjs static/js/app.js static/js/lite.js"
+    "lint": "eslint --config eslint.config.mjs static/js/chat-text.js static/js/app.js static/js/lite.js"
   },
   "devDependencies": {
     "eslint": "^9.39.5"

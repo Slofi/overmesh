@@ -88,6 +88,7 @@ node tests/test_s543_om_mt1.js
 node tests/test_s543_om_mt2.js
 node tests/test_s543_om_mt3.js
 node tests/test_s543_om_info.js
+node tests/test_chat_position_links.js
 
 # JS lint (no-undef) — the only check that sees client-side ReferenceErrors,
 # which never reach the server journal. It MUST run with the repo as the base
@@ -99,5 +100,5 @@ if [ ! -x ./node_modules/.bin/eslint ]; then
   echo "lint: ./node_modules/.bin/eslint not found — run 'npm ci' in the repo root" >&2
   exit 1
 fi
-./node_modules/.bin/eslint --config eslint.config.mjs static/js/app.js static/js/lite.js
-echo "ok: eslint no-undef clean (static/js/app.js + static/js/lite.js)"
+./node_modules/.bin/eslint --config eslint.config.mjs static/js/chat-text.js static/js/app.js static/js/lite.js
+echo "ok: eslint no-undef clean (static/js/chat-text.js + static/js/app.js + static/js/lite.js)"

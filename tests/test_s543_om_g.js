@@ -178,6 +178,7 @@ function makeApp(source, opts = {}) {
     '  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");',
     '}',
     'function jsSafe(s) { return String(s == null ? "" : s); }',
+    'function renderChatText(text) { return escHtml(text); }',
     'function _formatAppTime() { return "12:00"; }',
     'function _formatAppDayDivider() { return "Today"; }',
     'function _chatScrollPlan() {} function _chatScrollApply() {}',

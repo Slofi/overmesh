@@ -1616,6 +1616,23 @@
     }
     .chat-msg.sent .msg-bubble     { background: var(--accent-dim); border: 1px solid var(--accent); color: var(--accent-text); border-radius: 12px 12px 4px 12px; }
     .chat-msg.received .msg-bubble { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 12px 12px 12px 4px; }
+    /* S546 OM-LOC: shared-position links in chat. Both controls are >= 30 px
+       tall on phones and separated by at least 8 px so one is easy to tap. */
+    .chat-pos-link, .chat-pos-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 32px; padding: 4px 10px; border-radius: 6px;
+      font-size: 12px; font-weight: 600; line-height: 1.2; vertical-align: middle;
+    }
+    .chat-pos-link {
+      color: var(--accent); background: var(--bg2); border: 1px solid var(--border);
+      text-decoration: none; margin-right: 2px;
+    }
+    .chat-pos-link:hover { border-color: var(--accent); background: var(--accent-dim); }
+    .chat-pos-btn {
+      margin-left: 8px; cursor: pointer; font-family: inherit;
+      color: var(--accent); background: var(--bg2); border: 1px solid var(--accent);
+    }
+    .chat-pos-btn:hover { background: var(--accent-dim); }
     .mc-mention {
       display: inline-block; color: var(--mc-color); background: rgba(96,165,250,0.13);
       border: 1px solid rgba(96,165,250,0.28); border-radius: 5px;

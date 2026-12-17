@@ -272,6 +272,7 @@ function makeMapDm() {
     'function getActiveChatMsgs() { return chatMsgs; }',
     'function _formatAppTime() { return "time"; }',
     'function escHtml(s) { return String(s); } function jsSafe(s) { return String(s); }',
+    'function renderChatText(text) { return escHtml(text); }',
     ...HELPERS.map(n => extract(n)),
     extract('renderMapDM'),
     'return { render: renderMapDM,',

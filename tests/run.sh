@@ -89,6 +89,7 @@ node tests/test_s543_om_mt2.js
 node tests/test_s543_om_mt3.js
 node tests/test_s543_om_info.js
 node tests/test_chat_position_links.js
+node tests/test_om_loc2_shared_position.js
 
 # JS lint (no-undef) — the only check that sees client-side ReferenceErrors,
 # which never reach the server journal. It MUST run with the repo as the base

@@ -55,11 +55,23 @@
     return false;
   }
 
-  function omControlHtml(lat, lon, label) {
+  // S546 OM-LOC2: the age a share carried as a trailing "(fix N ... old)" is
+  // kept as plain text only; it never goes into markup except escaped data-*.
+  function parseFixAge(raw) {
+    const m = /\((fix\s+\d+[^()\r\n]*?old)\)\s*$/i.exec(String(raw == null ? '' : raw));
+    return m ? m[1] : '';
+  }
+
+  function omControlHtml(lat, lon, share) {
     const latS = coordStr(lat);
     const lonS = coordStr(lon);
-    const safeLabel = label == null ? '' : String(label);
-    return `<button type="button" class="chat-pos-btn" data-om-label="${escHtml(safeLabel)}" onclick="event.preventDefault();event.stopPropagation();showSharedPosition(${latS},${lonS},this.dataset.omLabel)" title="Show this shared position on the OverMesh map">Show on OM map</button>`;
+    const safeLabel = share.label == null ? '' : String(share.label);
+    const safeSender = share.sender == null ? '' : String(share.sender);
+    const safeTs = share.ts === '' || share.ts == null || !Number.isFinite(Number(share.ts))
+      ? ''
+      : String(Number(share.ts));
+    const safeFix = share.fixAge == null ? '' : String(share.fixAge);
+    return `<button type="button" class="chat-pos-btn" data-om-label="${escHtml(safeLabel)}" data-om-sender="${escHtml(safeSender)}" data-om-ts="${escHtml(safeTs)}" data-om-fix="${escHtml(safeFix)}" onclick="event.preventDefault();event.stopPropagation();showSharedPosition(${latS},${lonS},this.dataset.omLabel,this.dataset.omSender,this.dataset.omTs,this.dataset.omFix)" title="Show this shared position on the OverMesh map">Show on OM map</button>`;
   }
 
   function osmControlHtml(href) {
@@ -77,7 +89,7 @@
     return Number.isInteger(z) && z >= 0 && z <= 22 ? z : NaN;
   }
 
-  function _collectOsmMatches(raw, label, out) {
+  function _collectOsmMatches(raw, share, out) {
     OSM_RE.lastIndex = 0;
     let m;
     while ((m = OSM_RE.exec(raw))) {
@@ -101,7 +113,7 @@
     }
   }
 
-  function _collectGeoMatches(raw, label, out) {
+  function _collectGeoMatches(raw, share, out) {
     GEO_RE.lastIndex = 0;
     let m;
     while ((m = GEO_RE.exec(raw))) {
@@ -109,13 +121,19 @@
       if (!isTokenStart(raw, m.index) || !isTokenEnd(raw, end)) continue;
       const coords = parseCoordPair(m[1], m[2]);
       if (!coords) continue;
-      out.push({ index: m.index, end, html: omControlHtml(coords.lat, coords.lon, label) });
+      out.push({ index: m.index, end, html: omControlHtml(coords.lat, coords.lon, share) });
     }
   }
 
   function renderChatText(text, ctx) {
     const raw = text == null ? '' : String(text);
     const label = ctx && ctx.label != null ? String(ctx.label) : '';
+    // S546 OM-LOC2: sender, message time (unix seconds) and the fix age travel
+    // as separate escaped data-* values, never as JS/HTML built from message text.
+    const sender = ctx && ctx.sender != null ? String(ctx.sender) : '';
+    const tsNum = ctx && ctx.ts != null && ctx.ts !== '' ? Number(ctx.ts) : NaN;
+    const ts = Number.isFinite(tsNum) && tsNum > 0 ? tsNum : '';
+    const share = { label, sender, ts, fixAge: parseFixAge(raw) };
 
     // Legacy format: a message that STARTS with "📍 <lat>, <lon>". Keep the
     // text (escaped) and add the OM control right after the coordinates; any
@@ -127,13 +145,13 @@
       const cut = legacy[0].length;
       return escHtml(raw.slice(0, cut))
         + ' '
-        + omControlHtml(coords.lat, coords.lon, label)
+        + omControlHtml(coords.lat, coords.lon, share)
         + escHtml(raw.slice(cut));
     }
 
     const matches = [];
-    _collectOsmMatches(raw, label, matches);
-    _collectGeoMatches(raw, label, matches);
+    _collectOsmMatches(raw, share, matches);
+    _collectGeoMatches(raw, share, matches);
     if (!matches.length) return escHtml(raw);
 
     matches.sort((a, b) => a.index - b.index);

@@ -1808,6 +1808,12 @@
     .search-wrap input:not(:placeholder-shown) + .search-clear,
     #map-search-wrap input:not(:placeholder-shown) + .search-clear { display: block; }
     .map-popup-btn { margin-top: 8px; padding: 4px 10px; background: var(--bg3); border: 1px solid var(--border); border-radius: 4px; color: var(--accent); font-size: 11px; cursor: pointer; }
+    /* S546 OM-LOC2: shared-position popup actions reuse .map-popup-btn and
+       keep a >= 30 px tap target on every pointer type. */
+    .om-shared-pos-actions .map-popup-btn { margin-top: 0; min-height: 30px; display: inline-flex; align-items: center; justify-content: center; }
+    @media (pointer: coarse) {
+      .om-shared-pos-actions .map-popup-btn { min-height: 44px; }
+    }
     .map-popup-btn:hover { background: var(--accent-dim); }
     .map-popup-btn.danger { color: var(--red); border-color: rgba(239, 68, 68, 0.45); }
     .map-popup-btn.danger:hover { background: rgba(239, 68, 68, 0.15); }

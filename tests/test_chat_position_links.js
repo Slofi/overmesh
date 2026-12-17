@@ -61,6 +61,7 @@ function cssRule(src, re, what) {
 }
 
 // ── 1. New form: OSM link + OM control with the right coordinates ──────────
+const OM_CALL = 'showSharedPosition(46.04201,14.50451,this.dataset.omLabel,this.dataset.omSender,this.dataset.omTs,this.dataset.omFix)';
 const NEW_FORM = '📍 https://osm.org/?mlat=46.04201&mlon=14.50451&zoom=17 geo:46.04201,14.50451';
 const out = renderChatText(NEW_FORM, { label: 'Alice · 14:32' });
 const anchors = out.match(/<a\b[^>]*>/g) || [];
@@ -73,8 +74,8 @@ eq(attr(anchors[0], 'rel'), 'noopener noreferrer', 'OSM rel');
 assert(/>OSM<\/a>/.test(out), 'OSM link must be labelled OSM');
 assert(!/\bhref=/.test(buttons[0]), 'OM control must not be a navigating link');
 assert(/onclick="[^"]*event\.preventDefault\(\)/.test(buttons[0]), 'OM control must preventDefault');
-assert(buttons[0].includes('showSharedPosition(46.04201,14.50451,this.dataset.omLabel)'),
-  'OM control must call showSharedPosition with the parsed numbers: ' + buttons[0]);
+assert(buttons[0].includes(OM_CALL),
+  'OM control must call showSharedPosition with the parsed numbers + dataset values: ' + buttons[0]);
 eq(attr(buttons[0], 'data-om-label'), 'Alice · 14:32', 'OM control label');
 assert(/>Show on OM map<\/button>/.test(out), 'OM control must be labelled Show on OM map');
 const text = stripTags(out);
@@ -99,14 +100,14 @@ eq(decodeAttr(attr(wwwA, 'href')),
 const geoOut = renderChatText('geo:46.04201,14.50451;u=10', { label: 'Bob · 09:00' });
 eq((geoOut.match(/<a\b/g) || []).length, 0, 'geo form must not render an anchor');
 eq((geoOut.match(/<button\b/g) || []).length, 1, 'geo form button count');
-assert(geoOut.includes('showSharedPosition(46.04201,14.50451,this.dataset.omLabel)'), 'geo form coordinates');
+assert(geoOut.includes(OM_CALL), 'geo form coordinates');
 assert(!/href\s*=\s*["']geo:/i.test(geoOut), 'geo form must never produce href="geo:"');
 
 // ── 2. Old form: keep the text, add the OM control ─────────────────────────
 const oldOut = renderChatText('📍 46.04201, 14.50451 (fix 6 min old)', { label: 'Alice · 14:32' });
 assert(stripTags(oldOut).includes('📍 46.04201, 14.50451'), 'old form keeps its coordinate text');
 assert(oldOut.includes('>Show on OM map</button>'), 'old form gets the OM control');
-assert(oldOut.includes('showSharedPosition(46.04201,14.50451,this.dataset.omLabel)'), 'old form control coordinates');
+assert(oldOut.includes(OM_CALL), 'old form control coordinates');
 assert(stripTags(oldOut).endsWith(' (fix 6 min old)'), 'old form keeps the fix-age suffix as text');
 const oldBare = renderChatText('📍 46.04201, 14.50451', { label: 'Alice · 14:32' });
 eq((oldBare.match(/<button\b/g) || []).length, 1, 'bare old form button count');
@@ -163,7 +164,7 @@ for (const tag of tags(mixed)) {
     assert(names.every(n => ['class', 'href', 'target', 'rel'].includes(n)), 'unexpected anchor attribute: ' + tag);
     assert(/^https:\/\/(?:osm\.org|www\.openstreetmap\.org)\//.test(decodeAttr(attr(tag, 'href'))), 'anchor href must be an OSM URL: ' + tag);
   } else if (/^<button\b/i.test(tag)) {
-    assert(names.every(n => ['type', 'class', 'data-om-label', 'onclick', 'title'].includes(n)), 'unexpected button attribute: ' + tag);
+    assert(names.every(n => ['type', 'class', 'data-om-label', 'data-om-sender', 'data-om-ts', 'data-om-fix', 'onclick', 'title'].includes(n)), 'unexpected button attribute: ' + tag);
     assert(!names.includes('href'), 'OM control button must not carry href: ' + tag);
   } else {
     assert(false, 'unexpected HTML element: ' + tag);
@@ -178,13 +179,13 @@ assert(!/\sonmouseover\s*=\s*"/i.test(labelXss), 'label quotes must not break ou
 assert(labelXss.includes('data-om-label="Bob&quot; onmouseover=&quot;alert(1)"'), 'label must be HTML-escaped in data-om-label');
 for (const tag of tags(labelXss)) {
   const names = attrNames(tag);
-  assert(names.every(n => ['type', 'class', 'data-om-label', 'onclick', 'title'].includes(n)),
+  assert(names.every(n => ['type', 'class', 'data-om-label', 'data-om-sender', 'data-om-ts', 'data-om-fix', 'onclick', 'title'].includes(n)),
     'label must not inject attributes (got ' + JSON.stringify(names) + '): ' + tag);
   assert(!/\bonmouseover\s*=\s*"/i.test(tag), 'no injected onmouseover attribute: ' + tag);
   const click = attr(tag, 'onclick');
   if (click) {
-    assert(/^event\.preventDefault\(\);event\.stopPropagation\(\);showSharedPosition\(-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?,this\.dataset\.omLabel\)$/.test(click),
-      'onclick must contain only parsed numbers + dataset label, got: ' + click);
+    assert(/^event\.preventDefault\(\);event\.stopPropagation\(\);showSharedPosition\(-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?,this\.dataset\.omLabel,this\.dataset\.omSender,this\.dataset\.omTs,this\.dataset\.omFix\)$/.test(click),
+      'onclick must contain only parsed numbers + dataset values, got: ' + click);
   }
 }
 
@@ -240,7 +241,10 @@ const posCode = [
   'let leafletMap = __map;',
   'let _sharedPosMarker = null;',
   'let _sharedPosTimer = null;',
+  'let _sharedPosData = null;',
   'function escHtml(s) { if (s == null) return ""; return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }',
+  extractApp('_waypointMarkerIcon'),
+  extractApp('_extMapUrl'),
   extractApp('_clearSharedPosMarker'),
   extractApp('_sharedPosIcon'),
   extractApp('_sharedPosPopupHtml'),
@@ -273,8 +277,9 @@ const fakeL = {
   divIcon: opts => opts,
   marker: (ll, opts) => new FakeMarker(ll, opts),
 };
-const posApi = new Function('__map', 'L', 'switchTab', posCode)(
-  fakeMap, fakeL, tab => calls.push('tab:' + tab)
+const fakeStorage = { getItem: () => null };
+const posApi = new Function('__map', 'L', 'switchTab', 'localStorage', posCode)(
+  fakeMap, fakeL, tab => calls.push('tab:' + tab), fakeStorage
 );
 
 eq(posApi.show(46.04201, 14.50451, 'Alice · 14:32'), true, 'showSharedPosition returns true for a valid point');
@@ -283,10 +288,16 @@ assert(calls.includes('setView:46.04201,14.50451@16'), 'showSharedPosition must 
 eq(created.length, 1, 'one shared-position marker created');
 const m1 = created[0];
 assert(m1.added && m1.opened, 'shared-position marker must be added and its popup opened');
-assert(m1.opts.icon && m1.opts.icon.className === 'om-shared-pos-icon', 'shared-position pin must be its own icon');
+assert(m1.opts.icon && m1.opts.icon.className === '', 'shared-position pin must use the shared Mark pin (no own class)');
+assert(m1.opts.icon.iconSize.join(',') === '24,24' && m1.opts.icon.iconAnchor.join(',') === '6,22',
+  'shared-position pin must use the Mark pin geometry [24,24] / [6,22]');
+assert(m1.opts.icon.html.includes('font-size:20px') && m1.opts.icon.html.includes('📍'),
+  'shared-position pin must be the 20 px 📍 Mark marker');
 assert(m1.popup.includes('Alice · 14:32'), 'popup must show the sender/time label');
 assert(m1.popup.includes('46.04201, 14.50451'), 'popup must show 5-decimal coordinates');
-assert(m1.popup.includes('https://www.openstreetmap.org/?mlat=46.04201&mlon=14.50451'), 'popup must carry a small OSM link');
+const popupLink = (m1.popup.match(/<a\b[^>]*>/) || [''])[0];
+assert(decodeAttr(attr(popupLink, 'href')).includes('https://www.openstreetmap.org/?mlat=46.04201&mlon=14.50451'),
+  'popup must carry a small OSM link');
 assert(/target="_blank"/.test(m1.popup) && /rel="noopener noreferrer"/.test(m1.popup), 'popup OSM link must be safe');
 
 // A new shared position replaces the old marker and keeps a closer zoom.

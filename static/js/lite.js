@@ -57,7 +57,7 @@ function renderActivity() {
       <span style="flex:0 0 auto">${esc(a.kind || '')}</span>
       <span style="flex:1;min-width:0">
         <span style="font-size:13px">${esc(a.title || '')}</span>
-        ${a.sub ? `<span style="display:block;font-size:11px;color:var(--muted)">${renderChatText(a.sub, { label: `${a.title || '?'} · ${ts}` })}</span>` : ''}
+        ${a.sub ? `<span style="display:block;font-size:11px;color:var(--muted)">${renderChatText(a.sub, { label: `${a.title || '?'} · ${ts}`, sender: a.title || '?', ts: a.ts })}</span>` : ''}
       </span>
       <span style="flex:0 0 auto;font-size:11px;color:var(--muted)">${ts}</span>
     </div>`;
@@ -1996,7 +1996,7 @@ function renderMapActivity() {
       <span class="mact-badge ${isMc?'mc':'mt'}">${isMc?'MC':'MT'}</span>
       <div class="mact-body">
         <div class="mact-from">${m.from && m.from !== '?' ? esc(m.from) + ' ' : ''}<span style="font-size:9px;color:var(--muted);font-weight:400">${esc(m.label)}</span></div>
-        <div class="mact-text">${renderChatText(m.text, { label: `${m.from && m.from !== '?' ? m.from : '?'} · ${m.ts ? new Date(m.ts * 1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : ''}` })}</div>
+        <div class="mact-text">${renderChatText(m.text, { label: `${m.from && m.from !== '?' ? m.from : '?'} · ${m.ts ? new Date(m.ts * 1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : ''}`, sender: m.from && m.from !== '?' ? m.from : '?', ts: m.ts })}</div>
         <div class="mact-meta">${relTime(m.ts)}${m.pathLen != null ? ' · ' + _hopLabel(m.pathLen) + (m.rssi != null ? ' · ' + m.rssi + 'dBm' : '') : ''}</div>
       </div>
     </div>`;
@@ -2183,7 +2183,7 @@ function renderMessages() {
       : [];
     const pathInfo = pathParts.join(' · ');
     return `<div class="msg-row ${out ? 'out' : 'in'}" data-ts="${rawTs || ''}" onclick="openMsgActions(${i})">
-      <div class="msg-bubble">${renderChatText(m.text || m.message || '', { label: `${out ? 'You' : (senderName || '?')} · ${ts}` })}</div>
+      <div class="msg-bubble">${renderChatText(m.text || m.message || '', { label: `${out ? 'You' : (senderName || '?')} · ${ts}`, sender: out ? 'You' : (senderName || '?'), ts: rawTs })}</div>
       <div class="msg-meta">${out ? '' : sender + ' · '}${ts}${pathInfo ? ' · ' + esc(pathInfo) : ''}</div>
     </div>`;
   }).join('');
@@ -3208,6 +3208,15 @@ function clearSelfMarker() {
 // the popup X removes it. Reuses the map.setView(max(getZoom, N)) pattern.
 let _liteSharedPosMarker = null;
 
+// S546 OM-LOC2: the same Mark pin marker the main OM uses (📍, 20 px, same
+// drop-shadow, [24,24] / [6,22]); OM Lite has no Marks renderer of its own.
+function _liteSharedPosIcon() {
+  return L.divIcon({
+    html: '<div style="font-size:20px;line-height:1;filter:drop-shadow(0 1px 3px rgba(0,0,0,0.6))">📍</div>',
+    className: '', iconSize: [24, 24], iconAnchor: [6, 22],
+  });
+}
+
 function showSharedPosition(lat, lon, label) {
   const la = Number(lat), lo = Number(lon);
   if (!Number.isFinite(la) || !Number.isFinite(lo)) return false;
@@ -3229,10 +3238,7 @@ function showSharedPosition(lat, lon, label) {
     <div style="font-size:12px;font-family:monospace;margin-bottom:6px">${coords}</div>
     <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--accent)">OSM</a>
   </div>`;
-  const pin = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="38" viewBox="0 0 30 38" style="filter:drop-shadow(0 1px 4px rgba(0,0,0,0.75));overflow:visible"><path d="M15 2C8.4 2 3 7.4 3 14c0 8.4 12 22 12 22s12-13.6 12-22C27 7.4 21.6 2 15 2z" fill="#f43f5e" stroke="#fff" stroke-width="2"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>`;
-  const marker = L.marker(ll, {
-    icon: L.divIcon({ html: pin, className: 'om-shared-pos-icon', iconSize: [30, 38], iconAnchor: [15, 36], popupAnchor: [0, -34] }),
-  });
+  const marker = L.marker(ll, { icon: _liteSharedPosIcon() });
   marker.bindPopup(popup, { maxWidth: 240 });
   marker.on('popupclose', () => {
     if (_liteSharedPosMarker !== marker) return;

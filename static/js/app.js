@@ -3513,7 +3513,7 @@
       const el = document.createElement('div');
       el.className = 'chat-msg received';
       if (m.pkt_id) el.dataset.pktId = m.pkt_id;
-      el.innerHTML = `<div class="msg-meta">${meta}${logBtn}</div><div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${renderChatText(m.text, { label: 'Bot · ' + t })}</div>`;
+      el.innerHTML = `<div class="msg-meta">${meta}${logBtn}</div><div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${renderChatText(m.text, { label: 'Bot · ' + t, sender: 'Bot', ts: m.ts })}</div>`;
       return el;
     }
     // Emoji reaction — fallback standalone render (used only when target message not found in DOM)
@@ -3549,7 +3549,7 @@
     el.className = `chat-msg ${m.sent ? 'sent' : 'received'}`;
     if (m.pkt_id) el.dataset.pktId = m.pkt_id;
     const senderLabel = m.sent ? 'You' : (m.from_name || m.from_id || '?');
-    el.innerHTML = `<div class="msg-meta">${meta}${routeBtn}${replyBtn}${logBtn}</div><div class="msg-bubble">${renderChatText(m.text, { label: `${senderLabel} · ${t}` })}</div>${statusHtml}`;
+    el.innerHTML = `<div class="msg-meta">${meta}${routeBtn}${replyBtn}${logBtn}</div><div class="msg-bubble">${renderChatText(m.text, { label: `${senderLabel} · ${t}`, sender: senderLabel, ts: m.ts })}</div>${statusHtml}`;
     return el;
   }
 
@@ -6174,7 +6174,7 @@
           const sender = senderKey ? `<span style="color:var(--muted)">${escHtml(senderKey)}</span> ` : '';
           return `<div style="border-bottom:1px solid var(--border);padding:3px 0">
             <span style="color:var(--muted);font-size:10px">${escHtml(dt)} · ${escHtml(m.channel||'?')} · SNR ${typeof m.snr==='number'?m.snr.toFixed(1):'?'} dB · RSSI ${m.rssi??'?'} dBm</span><br>
-            ${sender}<span>${renderChatText(m.text||'', { label: `${senderKey || 'Collector'} · ${dt}` })}</span>
+            ${sender}<span>${renderChatText(m.text||'', { label: `${senderKey || 'Collector'} · ${dt}`, sender: senderKey || 'Collector', ts: m.ts })}</span>
           </div>`;
         }).join('');
         if (out) out.innerHTML = `<div style="max-height:280px;overflow-y:auto"><b style="color:var(--green)">${received.length} stored message${received.length!==1?'s':''}</b>${rows}</div>`;
@@ -7621,7 +7621,7 @@
     title.textContent = label || 'MT packet';
     const msgTs = entry.ts ? _formatAppDateTime(entry.ts, {seconds: true}) : '';
     const msgHtml = entry.text
-      ? `<div style="margin-top:8px"><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Message</div><div class="msg-bubble" style="background:var(--bg3);border:1px solid var(--border)">${renderChatText(entry.text, { label: `${label || '?'} · ${msgTs}` })}</div></div>`
+      ? `<div style="margin-top:8px"><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px">Message</div><div class="msg-bubble" style="background:var(--bg3);border:1px solid var(--border)">${renderChatText(entry.text, { label: `${label || '?'} · ${msgTs}`, sender: label || '?', ts: entry.ts })}</div></div>`
       : '';
     body.innerHTML = `${_detailRows(_mtSenseEntryDetailRows(entry))}${msgHtml}
       ${actions ? `<div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${actions}</div>` : ''}`;
@@ -10726,22 +10726,33 @@
     }
   }
 
+  // S546 OM-LOC2: ONE pin icon and ONE external-map link helper shared by Marks
+  // (renderWaypointMarker) and the temporary shared-position pin, so a shared
+  // position uses OM's own Mark pin and follows the user's extMapProvider.
+  function _waypointMarkerIcon(emoji) {
+    const markerEmoji = emoji || '📍';
+    return L.divIcon({
+      html: `<div style="font-size:20px;line-height:1;filter:drop-shadow(0 1px 3px rgba(0,0,0,0.6))">${escHtml(markerEmoji)}</div>`,
+      className: '', iconSize: [24, 24], iconAnchor: [6, 22]
+    });
+  }
+
+  function _extMapUrl(lat, lon) {
+    const extMap = localStorage.getItem('extMapProvider') || 'osm';
+    return extMap === 'google'
+      ? `https://maps.google.com/?q=${encodeURIComponent(lat + ',' + lon)}`
+      : `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=15#map=15/${lat}/${lon}`;
+  }
+
   function renderWaypointMarker(wp) {
     if (!wp || wp.id == null) return;
     if (!leafletMap) return;
     if (waypointMarkers[wp.id]) { leafletMap.removeLayer(waypointMarkers[wp.id]); delete waypointMarkers[wp.id]; }
     if (wp.lat == null || wp.lon == null) return;
-    const extMap = localStorage.getItem('extMapProvider') || 'osm';
-    const extUrl = extMap === 'google'
-      ? `https://maps.google.com/?q=${encodeURIComponent(wp.lat + ',' + wp.lon)}`
-      : `https://www.openstreetmap.org/?mlat=${wp.lat}&mlon=${wp.lon}&zoom=15#map=15/${wp.lat}/${wp.lon}`;
+    const extUrl = _extMapUrl(wp.lat, wp.lon);
     const fromName = wp.from_id === 'local' ? 'You' : escHtml(wp.from_id || '?');
     const ts = wp.ts ? _formatAppDateTime(wp.ts) : '';
-    const markerEmoji = wp.marker_emoji || '📍';
-    const icon = L.divIcon({
-      html: `<div style="font-size:20px;line-height:1;filter:drop-shadow(0 1px 3px rgba(0,0,0,0.6))">${escHtml(markerEmoji)}</div>`,
-      className: '', iconSize: [24, 24], iconAnchor: [6, 22]
-    });
+    const icon = _waypointMarkerIcon(wp.marker_emoji);
     const popupHtml = `
       <div style="min-width:180px;max-width:240px">
         <div style="font-weight:600;font-size:13px;color:var(--accent);margin-bottom:4px">${escHtml(wp.name)}</div>
@@ -11120,7 +11131,7 @@
       const logHtml = `<button onclick="event.stopPropagation();tocFromMtMessage('${jsSafe(m.id || m.pkt_id || '')}')" title="Prefill TOC Log from this message" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:10px;padding:0 2px">Log</button>`;
       return `<div style="display:flex;flex-direction:column;align-items:${m.sent ? 'flex-end' : 'flex-start'}">
         <div style="font-size:10px;color:var(--muted);margin-bottom:2px">${m.sent ? 'You' : escHtml(m.from_name)} · ${t} ${statusHtml} ${logHtml}</div>
-        <div style="background:${m.sent ? 'var(--accent-dim)' : 'var(--bg3)'};border:1px solid ${m.sent ? 'var(--accent)' : 'var(--border)'};border-radius:6px;padding:5px 9px;font-size:12px;max-width:90%">${renderChatText(m.text, { label: `${m.sent ? 'You' : (m.from_name || m.from_id || '?')} · ${t}` })}</div>
+        <div style="background:${m.sent ? 'var(--accent-dim)' : 'var(--bg3)'};border:1px solid ${m.sent ? 'var(--accent)' : 'var(--border)'};border-radius:6px;padding:5px 9px;font-size:12px;max-width:90%">${renderChatText(m.text, { label: `${m.sent ? 'You' : (m.from_name || m.from_id || '?')} · ${t}`, sender: m.sent ? 'You' : (m.from_name || m.from_id || '?'), ts: m.ts })}</div>
       </div>`;
     }).join('');
     _chatScrollApply(container, _scrollKey);
@@ -16831,7 +16842,7 @@
       // Jump targets for Alerts -> Chat: the exact row, not merely the newest.
       const rowMeta = `data-msg-ts="${escHtml(String(m.ts || ''))}" data-from-id="${escHtml(String(m.from_id || ''))}"`;
       if (m.subtype === 'system' && m.from_id !== 'bot') {
-        return `<div ${rowMeta} style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${_mcFormatMessageBody(m.text, { label: `System · ${ts}` })} <span style="opacity:0.6">${ts}</span></div>`;
+        return `<div ${rowMeta} style="text-align:center;font-size:11px;color:var(--muted);padding:4px 0;font-style:italic">${_mcFormatMessageBody(m.text, { label: `System · ${ts}`, sender: 'System', ts: m.ts })} <span style="opacity:0.6">${ts}</span></div>`;
       }
       // A bot reply is a normal stored channel/dm row now (from_id 'bot',
       // sent, id), so label it Bot instead of falling into the "Me" branch.
@@ -16840,7 +16851,7 @@
         const target = m.to_name || m.to_id || (m.subtype === 'dm' ? '?' : `CH${m.channel ?? 0}`);
         return `<div class="chat-msg sent" style="align-items:flex-end" ${rowMeta}>
           <div class="msg-meta"><span class="mc-msg-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa;border-color:rgba(167,139,250,0.4)">Bot</span>${escHtml(radioLabel)} → ${escHtml(target)} · ${ts}${logBtn}</div>
-          <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${_mcFormatMessageBody(m.text, { label: `Bot · ${ts}` })}</div>
+          <div class="msg-bubble" style="background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3)">${_mcFormatMessageBody(m.text, { label: `Bot · ${ts}`, sender: 'Bot', ts: m.ts })}</div>
         </div>`;
       }
       const sent = m.sent || m.from_id === 'me';
@@ -16904,7 +16915,7 @@
         const shareHtml = _omLogShareDisplay(m.text);
         return `<div class="chat-msg sent" ${rowMeta}>
           <div class="msg-meta">${escHtml(radioLabel)} · Me · ${ts}${logBtn}</div>
-          <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(m.text, { label: `You · ${ts}` })}</div>
+          <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(m.text, { label: `You · ${ts}`, sender: 'You', ts: m.ts })}</div>
           ${statusHtml}
         </div>`;
       }
@@ -16934,7 +16945,7 @@
       const shareHtml = _omLogShareDisplay(bodyText);
       return `<div class="chat-msg received" ${rowMeta}>
         <div class="msg-meta">${escHtml(m.radio_name || '')} · ${senderHtml}${escHtml(obsSnr)} · ${ts}${routeBtn}${byteBadge}${altBadge}${confBadge}${mcReplyBtn}${logBtn}</div>
-        <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(bodyText, { label: `${name || '?'} · ${ts}` })}</div>
+        <div class="msg-bubble">${shareHtml || _mcFormatMessageBody(bodyText, { label: `${name || '?'} · ${ts}`, sender: name || '?', ts: m.ts })}</div>
       </div>`;
     }).join('');
     _chatScrollApply(container, _scrollKey);
@@ -18595,7 +18606,7 @@
           <span style="color:#a78bfa;font-size:9px;font-weight:600;background:rgba(167,139,250,0.15);border:1px solid rgba(167,139,250,0.3);border-radius:3px;padding:0 3px;margin-left:4px">bot</span>
           <span style="color:var(--muted);font-size:10px;margin-left:4px">→</span>
           <span style="margin-left:4px;font-weight:600">${escHtml(e.name)}</span>
-          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `Bot · ${_mcLogTs(e)}` })}</span>
+          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `Bot · ${_mcLogTs(e)}`, sender: 'Bot', ts: e.ts_epoch })}</span>
         </div>`;
       }
       if (e.kind === 'message') {
@@ -18633,7 +18644,7 @@
           ${byteHtml}${altHtml}${confHtml}
           ${showQ ? `<span title="Route source" style="margin-left:4px;font-size:9px;color:${qColor};background:${qBg};border:1px solid ${qBorder};border-radius:3px;padding:0 3px">${q}</span>` : ''}
           ${warnText ? `<span title="${escHtml(warnText)}" style="color:#f59e0b;margin-left:4px;font-size:10px">!</span>` : ''}
-          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `${e.name || '?'} · ${_mcLogTs(e)}` })}</span>
+          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `${e.name || '?'} · ${_mcLogTs(e)}`, sender: e.name || '?', ts: e.ts_epoch })}</span>
           <a onclick="event.stopPropagation();jumpToMcChat(${e.msgTs},'${jsSafe(e.radioId)}',${e.channel},'${jsSafe(e.fromId || '')}')" style="margin-left:6px;font-size:10px;color:#3b82f6;cursor:pointer">→ Chat</a>
         </div>`;
       }
@@ -18642,7 +18653,7 @@
           <span style="color:var(--muted)">${_mcLogTs(e)}</span>
           <span style="color:#3b82f6;font-size:9px;font-weight:600;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.3);border-radius:3px;padding:0 3px;margin-left:4px">→ msg</span>
           <span style="margin-left:4px;font-weight:600">${escHtml(e.chanName)}</span>
-          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `You · ${_mcLogTs(e)}` })}</span>
+          <span style="color:var(--muted);margin-left:4px;font-size:10px">${renderChatText(e.text, { label: `You · ${_mcLogTs(e)}`, sender: 'You', ts: e.ts_epoch })}</span>
         </div>`;
       }
       // Advert entry
@@ -20035,7 +20046,7 @@
       }
       if (confMeta) rows += td('Confidence', escHtml(confMeta.label));
       rows += td('Route source', escHtml(msgMeta.quality || 'unknown') + (msgMeta.refreshed ? ' · refreshed' : ''));
-      if (entry.text) rows += td('Message', renderChatText(entry.text, { label: `${entry.name || '?'} · ${_mcLogTs(entry)}` }));
+      if (entry.text) rows += td('Message', renderChatText(entry.text, { label: `${entry.name || '?'} · ${_mcLogTs(entry)}`, sender: entry.name || '?', ts: entry.ts_epoch }));
       body.innerHTML = `<table style="border-collapse:collapse;width:100%">${rows}</table>
         ${_mcLogHopListHtml(entry, msgMeta.path, entryIdx)}
         ${_mcAltPathsHtml(entry, entryIdx)}
@@ -20218,13 +20229,14 @@
     }, 80);
   }
 
-  // ── S546 OM-LOC: shared position marker ────────────────────────────────────
+  // ── S546 OM-LOC: shared position marker (pin + actions OM-LOC2) ───────────
   // One temporary pin for a position shared in chat. It is not stored in the DB
   // and not sent anywhere. A new share replaces the previous marker, and closing
   // its popup (the X) removes it. Reuses flyToMark's setView(max(getZoom, N)) +
   // openPopup pattern and centerMcOnMap's switchTab + delayed map access.
   let _sharedPosMarker = null;
   let _sharedPosTimer = null;
+  let _sharedPosData = null;   // {lat, lon, label, sender, ts, fixAge}
 
   function _clearSharedPosMarker() {
     const marker = _sharedPosMarker;
@@ -20233,21 +20245,105 @@
     try { leafletMap.removeLayer(marker); } catch (e) {}
   }
 
+  // S546 OM-LOC2: the shared-position pin IS OM's Mark pin (📍, 20 px) — the
+  // same helper renderWaypointMarker uses, never a separate SVG/HTML copy.
   function _sharedPosIcon() {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="38" viewBox="0 0 30 38" style="filter:drop-shadow(0 1px 4px rgba(0,0,0,0.75));overflow:visible"><path d="M15 2C8.4 2 3 7.4 3 14c0 8.4 12 22 12 22s12-13.6 12-22C27 7.4 21.6 2 15 2z" fill="#f43f5e" stroke="#fff" stroke-width="2"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>`;
-    return L.divIcon({ html: svg, className: 'om-shared-pos-icon', iconSize: [30, 38], iconAnchor: [15, 36], popupAnchor: [0, -34] });
+    return _waypointMarkerIcon('📍');
+  }
+
+  // Time text shared by the note prefill and the Log body (message time, not
+  // "now"): formatted with the app's own date-time helper, like tocFromMtNode.
+  function _sharedPosTimeText(ts) {
+    const n = Number(ts);
+    return Number.isFinite(n) && n > 0 ? _formatAppDateTime(n) : '';
+  }
+
+  function _sharedPosNoteName(sender) {
+    const base = String(sender == null ? '' : sender).trim() || 'Shared';
+    return (base + ' position').slice(0, 30);
+  }
+
+  function _sharedPosNoteDesc(ts, fixAge) {
+    const timeText = _sharedPosTimeText(ts);
+    let desc = timeText ? `Shared ${timeText}` : 'Shared';
+    const age = String(fixAge == null ? '' : fixAge).trim();
+    if (age) desc += ` (${age})`;
+    return desc;
+  }
+
+  // Known MC contact -> a Log mention token (same shape as tocFromMcNode), else
+  // the plain sender name. Matching is by display name because renderChatText's
+  // ctx carries the sender name, not its id.
+  function _sharedPosSenderMention(sender) {
+    const name = String(sender == null ? '' : sender).trim();
+    if (!name) return '';
+    for (const [radioId, contacts] of Object.entries(mcContacts || {})) {
+      for (const [cid, c] of Object.entries(contacts || {})) {
+        if (!c) continue;
+        const cname = String(c.long_name || c.name || '').trim();
+        if (cname && cname === name) {
+          return _tocMentionToken('mc', name, c.id || cid, radioId || '');
+        }
+      }
+    }
+    return name;
+  }
+
+  // Same structured POSITION body tocFromMtNode() writes, so OPS-TOC reads it
+  // like any other entry in the shared toc_log table (category POSITION).
+  function _sharedPosLogBody(lat, lon, sender, ts, fixAge) {
+    const la = Number(lat), lo = Number(lon);
+    const age = String(fixAge == null ? '' : fixAge).trim();
+    return _tocStructuredMarkdown({
+      'Node / Asset': _sharedPosSenderMention(sender),
+      'Coordinates / Place': `${la.toFixed(5)}, ${lo.toFixed(5)}`,
+      Source: 'Shared in chat',
+      'Accuracy / Confidence': age ? `GPS, ${age}` : 'GPS (sender)',
+      'Last Heard / Seen': _sharedPosTimeText(ts),
+      Notes: '',
+    });
+  }
+
+  // Popup action 1: OM's existing Add Mark / Self Note dialog, on the Self Note
+  // tab, prefilled. Nothing is saved or sent until the user presses Save/Send.
+  function _openSharedPosNote() {
+    const pos = _sharedPosData;
+    if (!pos) return;
+    openWaypointModal(pos.lat, pos.lon).then(() => {
+      wpSwitchTab('note');
+      const nameEl = document.getElementById('note-name-input');
+      const descEl = document.getElementById('note-desc-input');
+      if (nameEl) nameEl.value = _sharedPosNoteName(pos.sender);
+      if (descEl) descEl.value = _sharedPosNoteDesc(pos.ts, pos.fixAge);
+      _markMarkerModalBaseline();
+    });
+  }
+
+  // Popup action 2: open the Log tab prefilled with a POSITION entry. Saved
+  // only by the user's own Save (existing tocSubmit).
+  function _sharedPosToLog() {
+    const pos = _sharedPosData;
+    if (!pos) return;
+    const body = _sharedPosLogBody(pos.lat, pos.lon, pos.sender, pos.ts, pos.fixAge);
+    _tocPrefill('POSITION', body);
   }
 
   function _sharedPosPopupHtml(lat, lon, label) {
     const la = Number(lat), lo = Number(lon);
     const coords = `${la.toFixed(5)}, ${lo.toFixed(5)}`;
     const safeLabel = escHtml(String(label || 'Shared position'));
-    const osmUrl = `https://www.openstreetmap.org/?mlat=${la}&mlon=${lo}&zoom=16#map=16/${la}/${lo}`;
-    return `<div style="min-width:170px;max-width:230px">
+    const mapUrl = _extMapUrl(la, lo);
+    return `<div style="min-width:190px;max-width:240px">
       <div style="font-weight:600;font-size:13px;color:var(--accent);margin-bottom:2px">Shared position</div>
       <div style="font-size:11px;color:var(--muted);margin-bottom:4px">${safeLabel}</div>
       <div style="font-size:12px;font-family:monospace;color:var(--text);margin-bottom:6px">${coords}</div>
-      <a href="${osmUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--accent)">OSM</a>
+      <div style="margin-bottom:6px">
+        <a href="${escHtml(mapUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;font-size:11px;padding:3px 8px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:var(--text);text-decoration:none">Open in map ↗</a>
+      </div>
+      <div class="om-shared-pos-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+        <button type="button" class="map-popup-btn" onclick="event.stopPropagation();_openSharedPosNote()" title="Open this shared point as a Self Note or Mark">Note / Mark…</button>
+        <button type="button" class="map-popup-btn" onclick="event.stopPropagation();_sharedPosToLog()" title="Prefill the Log with this position">Add to Log</button>
+      </div>
     </div>`;
   }
 
@@ -20260,6 +20356,7 @@
     marker.on('popupclose', () => {
       if (_sharedPosMarker !== marker) return;
       _sharedPosMarker = null;
+      _sharedPosData = null;
       try { leafletMap && leafletMap.removeLayer(marker); } catch (e) {}
     });
     marker.addTo(leafletMap);
@@ -20268,10 +20365,19 @@
     return true;
   }
 
-  function showSharedPosition(lat, lon, label) {
+  function showSharedPosition(lat, lon, label, sender, ts, fixAge) {
     const la = Number(lat), lo = Number(lon);
     if (!Number.isFinite(la) || !Number.isFinite(lo)) return false;
     if (la < -90 || la > 90 || lo < -180 || lo > 180 || (la === 0 && lo === 0)) return false;
+    const tsNum = ts == null || ts === '' ? NaN : Number(ts);
+    _sharedPosData = {
+      lat: la,
+      lon: lo,
+      label: label == null ? '' : String(label),
+      sender: sender == null ? '' : String(sender),
+      ts: Number.isFinite(tsNum) && tsNum > 0 ? tsNum : null,
+      fixAge: fixAge == null ? '' : String(fixAge),
+    };
     switchTab('map');
     _clearSharedPosMarker();
     if (_sharedPosTimer) { clearTimeout(_sharedPosTimer); _sharedPosTimer = null; }
@@ -21796,7 +21902,7 @@
           const sender = senderKey ? `<span style="color:var(--muted)">${escHtml(senderKey)}</span> ` : '';
           return `<div style="border-bottom:1px solid var(--border);padding:3px 0">
             <span style="color:var(--muted);font-size:10px">${escHtml(dt)} · ${escHtml(m.channel||'?')} · SNR ${typeof m.snr==='number'?m.snr.toFixed(1):'?'} dB · RSSI ${m.rssi??'?'} dBm</span><br>
-            ${sender}<span>${renderChatText(m.text||'', { label: `${senderKey || 'RPTR'} · ${dt}` })}</span>
+            ${sender}<span>${renderChatText(m.text||'', { label: `${senderKey || 'RPTR'} · ${dt}`, sender: senderKey || 'RPTR', ts: m.ts })}</span>
           </div>`;
         }).join('');
         if (out) out.innerHTML = `<div style="max-height:320px;overflow-y:auto"><b style="color:var(--green)">${received.length} stored message${received.length!==1?'s':''}</b>${rows}</div>`;
@@ -25865,7 +25971,7 @@ async function doMcStatusReq(pubkeyPrefix, radioId, name) {
     dataRow += (hasGps ? ' · 📍' : '');
     dataRow += (n.route ? ` · route: ${n.route.map(escHtml).join(' → ')}` : '');
     if (n.text) {
-      const _msgHtml = renderChatText(String(n.text), { label: `${shortName || '?'} · ${ts}` });
+      const _msgHtml = renderChatText(String(n.text), { label: `${shortName || '?'} · ${ts}`, sender: shortName || '?', ts: n.ts });
       const _msgShown = /chat-pos-(?:link|btn)/.test(_msgHtml)
         ? _msgHtml
         : escHtml(String(n.text).slice(0, 70)) + (String(n.text).length > 70 ? '…' : '');

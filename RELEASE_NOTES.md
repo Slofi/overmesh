@@ -1,5 +1,15 @@
 # OverMesh Release Notes
 
+## 2026.12.17.2
+
+### Changed
+
+- **The shared-position pin looks like OM's own.** A position opened with Show on OM map now uses the same 📍 pin as Marks, and its map link follows your OSM / Google setting.
+
+### Added
+
+- **Keep a shared position.** The pin's popup has two buttons: **Note / Mark…** opens the Mark / Self Note dialog at that spot, filled in with who sent it and when, and **Add to Log** opens the Log filled in as a POSITION entry (the Log is shared with OPS-TOC). Nothing is saved until you press Save.
+
 ## 2026.12.17.1
 
 ### Added

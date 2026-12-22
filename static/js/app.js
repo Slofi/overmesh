@@ -1983,6 +1983,9 @@
     if (opts.syncSense !== false && (_isSensePanelOpen() || _senseNet !== net)) {
       switchSenseNet(net, { syncChat: false, remember: opts.remember !== false });
     }
+    // The pill dots depend on which network is showing (updateUnreadDots hides
+    // the current side's dot), so refresh them on every network change.
+    updateUnreadDots();
   }
 
   // ── What this browser already received (S541) ──────────────────────────────

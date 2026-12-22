@@ -155,6 +155,7 @@ function makeApp(seed = {}) {
     'let _activeMtRouteEntryKey = null;',
     'let _mcRxStamp = null;',
     'function _liveFeedOpen(){}',
+    'function updateUnreadDots(){}',
     extractFunction('setChatNetwork'),
     extractFunction('_setNetChoice'),
     extractFunction('switchSenseNet'),

@@ -86,6 +86,9 @@ const STUBS = [
   // tests the network choice only, so the loader is a no-op here.
   'function _loadMtChatChannels(){}',
   'function _updateMcChatRadioLabel(){}',
+  // S552-J: setChatNetwork now refreshes the MT/MC pill unread dots. This harness
+  // tests the network choice only, so the dot refresh is a no-op here.
+  'function updateUnreadDots(){}',
   'function renderMcMessages(){}',
   // S529: setChatNetwork now lands the shown chat at the bottom. This harness
   // has no message lists; the scroll helper is a no-op here.

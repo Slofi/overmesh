@@ -383,6 +383,20 @@
     const target = e && e.target;
     if (_overlayTargetInsideBox(top, target)) return;
     if (_overlayTargetInTrigger(top, target)) return;
+    // S555 (Filip): the activity path and its detail pop-up stay while the map
+    // is panned, dragged, zoomed or clicked; only its own X closes them. A
+    // Leaflet drag ends with a native click on the map container (this capture
+    // listener runs before Leaflet can swallow it), and the zoom buttons are
+    // clicks on controls inside #map too. Other panel contents (ping, scan,
+    // neighbours) keep the old outside-click close.
+    if (top.id === 'mc-statusreq-panel') {
+      const panel = document.getElementById('mc-statusreq-panel');
+      const kind = (panel && panel.dataset && panel.dataset.detailKind) || '';
+      if ((kind === 'mc-log' || kind === 'mt-sense')
+          && target && typeof target.closest === 'function' && target.closest('#map')) {
+        return;
+      }
+    }
     top.close();
   }
   document.addEventListener('keydown', _overlayHandleEscape, true);
@@ -7625,6 +7639,7 @@
       : '';
     body.innerHTML = `${_detailRows(_mtSenseEntryDetailRows(entry))}${msgHtml}
       ${actions ? `<div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${actions}</div>` : ''}`;
+    _mcDetailApplySize(panel, 'mt-sense');
     panel.style.display = '';
   }
 
@@ -14655,6 +14670,7 @@
           const panel = document.getElementById('mc-statusreq-panel');
           if (panel && panel.dataset.detailKind === 'mc-scan-live') {
             panel.dataset.detailKind = 'mc-scan-results';
+            _mcDetailApplySize(panel, 'mc-scan-results');
             const title = document.getElementById('mc-statusreq-title');
             const body = document.getElementById('mc-statusreq-body');
             if (title) title.innerHTML = _mcScanResultsTitle(payload, payload.results, payload.summary);
@@ -19878,6 +19894,243 @@
     return parts.join('');
   }
 
+  // ── S555 (Filip): resizable MC activity / MT sense detail pop-up ───────────
+  // The pop-up is a fixed bottom-right panel (not a Leaflet popup), so it has
+  // no map tip to keep on a point; the two sticky detail kinds share one stored
+  // size, other panel contents (ping, scan, neighbours, …) keep their old size.
+  // The resize grip uses POINTER events, so a finger on the touchscreen and a
+  // mouse take the same path; touch-action: none is set on the grip in CSS and
+  // pointer capture keeps move/up events on the grip while it slides over the
+  // map. The map's drag handler is suspended for the duration of the drag so
+  // the map cannot pan underneath it.
+  const MC_DETAIL_SIZE_KEY = 'mcDetailPanelSize';
+  const MC_DETAIL_MIN_W = 240;
+  const MC_DETAIL_MIN_H = 150;
+  const MC_DETAIL_DEFAULT_WIDTH = 'min(460px, calc(100vw - 24px))';
+  const MC_DETAIL_DEFAULT_HEIGHT = '';
+  const MC_DETAIL_DEFAULT_MAX_HEIGHT = '70vh';
+  const MC_DETAIL_DEFAULT_OVERFLOW_Y = 'auto';
+
+  function _mcDetailResizableKind(kind) {
+    return kind === 'mc-log' || kind === 'mt-sense';
+  }
+
+  // Largest the pop-up may be: the visible map area (the Leaflet container),
+  // capped to the viewport so the panel cannot leave the screen.
+  function _mcDetailVisibleMapBounds() {
+    const vw = (typeof window !== 'undefined' && window.innerWidth) || 1024;
+    const vh = (typeof window !== 'undefined' && window.innerHeight) || 768;
+    let maxW = Math.max(0, vw - 24);
+    let maxH = Math.max(0, vh - 40);
+    const mapEl = document.getElementById('map');
+    if (mapEl && typeof mapEl.getBoundingClientRect === 'function') {
+      const r = mapEl.getBoundingClientRect();
+      if (r && r.width > 0) maxW = Math.min(maxW, Math.floor(r.width));
+      if (r && r.height > 0) maxH = Math.min(maxH, Math.floor(r.height));
+    }
+    maxW = Math.max(1, maxW);
+    maxH = Math.max(1, maxH);
+    return {
+      minW: Math.min(MC_DETAIL_MIN_W, maxW),
+      minH: Math.min(MC_DETAIL_MIN_H, maxH),
+      maxW,
+      maxH,
+    };
+  }
+
+  function _mcDetailClampSize(w, h) {
+    const b = _mcDetailVisibleMapBounds();
+    const numW = Number(w);
+    const numH = Number(h);
+    const nw = Number.isFinite(numW) && numW > 0 ? numW : b.minW;
+    const nh = Number.isFinite(numH) && numH > 0 ? numH : b.minH;
+    return {
+      w: Math.round(Math.max(b.minW, Math.min(b.maxW, nw))),
+      h: Math.round(Math.max(b.minH, Math.min(b.maxH, nh))),
+    };
+  }
+
+  function _mcDetailReadSize() {
+    try {
+      const raw = localStorage.getItem(MC_DETAIL_SIZE_KEY);
+      if (!raw) return null;
+      const o = JSON.parse(raw);
+      const w = Number(o && (o.w != null ? o.w : o.width));
+      const h = Number(o && (o.h != null ? o.h : o.height));
+      if (!(w > 0) || !(h > 0)) return null;
+      return { w, h };
+    } catch(e) { return null; }
+  }
+
+  function _mcDetailWriteSize(w, h) {
+    try {
+      localStorage.setItem(MC_DETAIL_SIZE_KEY, JSON.stringify({ w: Math.round(w), h: Math.round(h) }));
+    } catch(e) {}
+  }
+
+  function _mcDetailSuspendMapDrag() {
+    if (!leafletMap || !leafletMap.dragging) return false;
+    const d = leafletMap.dragging;
+    let wasEnabled = true;
+    if (typeof d.enabled === 'function') {
+      try { wasEnabled = !!d.enabled(); } catch(e) { wasEnabled = false; }
+    }
+    if (wasEnabled && typeof d.disable === 'function') {
+      try { d.disable(); } catch(e) {}
+    }
+    return wasEnabled;
+  }
+
+  function _mcDetailRestoreMapDrag(wasEnabled) {
+    if (!wasEnabled || !leafletMap || !leafletMap.dragging) return;
+    if (typeof leafletMap.dragging.enable === 'function') {
+      try { leafletMap.dragging.enable(); } catch(e) {}
+    }
+  }
+
+  // Leaflet positions an open popup from its own size. When the panel changes
+  // size, make sure any popup Leaflet has open (and any open marker popup, e.g.
+  // the hop popup opened from this panel) refreshes its anchor/tip instead of
+  // keeping the old offset. Safe no-op when none is open.
+  function _mcDetailRefreshMapPopupAnchor() {
+    if (!leafletMap) return;
+    const refresh = p => {
+      if (p && typeof p.update === 'function') {
+        try { p.update(); } catch(e) {}
+      }
+    };
+    let top = leafletMap._popup || null;
+    if (!top && typeof leafletMap.getPopup === 'function') {
+      try { top = leafletMap.getPopup(); } catch(e) {}
+    }
+    refresh(top);
+    if (typeof leafletMap.eachLayer === 'function') {
+      try {
+        leafletMap.eachLayer(layer => {
+          const p = layer && typeof layer.getPopup === 'function' ? layer.getPopup() : null;
+          if (p && p !== top && (typeof p.isOpen !== 'function' || p.isOpen())) refresh(p);
+        });
+      } catch(e) {}
+    }
+  }
+
+  function _mcDetailInitResize() {
+    const panel = document.getElementById('mc-statusreq-panel');
+    const handle = document.getElementById('mc-detail-resize-handle');
+    if (!panel || !handle || handle._mcResizeBound || typeof handle.addEventListener !== 'function') return;
+    handle._mcResizeBound = true;
+
+    let pointerId = null;
+    let drag = null;            // { x, y, w, h, moved }
+    let mapDragWasEnabled = false;
+
+    const endDrag = e => {
+      if (pointerId === null) return;
+      if (e && e.pointerId != null && e.pointerId !== pointerId) return;
+      const pid = pointerId;
+      pointerId = null;
+      drag = null;
+      try {
+        if (typeof handle.releasePointerCapture === 'function') handle.releasePointerCapture(pid);
+      } catch(err) {}
+      _mcDetailRestoreMapDrag(mapDragWasEnabled);
+      mapDragWasEnabled = false;
+      _mcDetailRefreshMapPopupAnchor();
+    };
+
+    handle.addEventListener('pointerdown', e => {
+      if (e.button != null && e.button !== 0) return;   // left mouse / touch / pen
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      pointerId = e.pointerId != null ? e.pointerId : 0;
+      const r = typeof panel.getBoundingClientRect === 'function'
+        ? panel.getBoundingClientRect()
+        : { width: 460, height: 300 };
+      const start = _mcDetailClampSize(r && r.width, r && r.height);
+      drag = { x: e.clientX || 0, y: e.clientY || 0, w: start.w, h: start.h, moved: false };
+      // Switch to border-box now: width/height then equal the rect dimensions,
+      // so the padding/border does not add 30px more on every move.
+      panel.style.boxSizing = 'border-box';
+      panel.style.width = start.w + 'px';
+      panel.style.height = start.h + 'px';
+      panel.style.maxHeight = 'none';
+      panel.style.overflowY = 'hidden';
+      mapDragWasEnabled = _mcDetailSuspendMapDrag();
+      try {
+        if (typeof handle.setPointerCapture === 'function') handle.setPointerCapture(pointerId);
+      } catch(err) {}
+      _mcDetailRefreshMapPopupAnchor();
+    });
+
+    handle.addEventListener('pointermove', e => {
+      if (pointerId === null) return;
+      if (e.pointerId != null && e.pointerId !== pointerId) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (!drag) return;
+      const c = _mcDetailClampSize(drag.w + ((e.clientX || 0) - drag.x), drag.h + ((e.clientY || 0) - drag.y));
+      drag.moved = true;
+      panel.style.width = c.w + 'px';
+      panel.style.height = c.h + 'px';
+      panel.style.maxHeight = 'none';
+      _mcDetailRefreshMapPopupAnchor();
+    });
+
+    const finishDrag = e => {
+      if (pointerId === null) return;
+      if (e && e.pointerId != null && e.pointerId !== pointerId) return;
+      if (drag && drag.moved) {
+        const w = parseFloat(panel.style.width);
+        const h = parseFloat(panel.style.height);
+        if (Number.isFinite(w) && Number.isFinite(h)) {
+          const c = _mcDetailClampSize(w, h);
+          _mcDetailWriteSize(c.w, c.h);
+        }
+      }
+      endDrag(e);
+    };
+
+    handle.addEventListener('pointerup', finishDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('lostpointercapture', endDrag);
+  }
+
+  function _mcDetailApplySize(panel, kind) {
+    if (!panel) return;
+    _mcDetailInitResize();
+    const resizable = _mcDetailResizableKind(kind);
+    if (panel.classList && typeof panel.classList.toggle === 'function') {
+      panel.classList.toggle('mc-detail-resizable', resizable);
+    }
+    if (!resizable) {
+      // Other panel contents keep today's default look and sizing.
+      panel.style.width = MC_DETAIL_DEFAULT_WIDTH;
+      panel.style.height = MC_DETAIL_DEFAULT_HEIGHT;
+      panel.style.maxHeight = MC_DETAIL_DEFAULT_MAX_HEIGHT;
+      panel.style.boxSizing = '';
+      panel.style.overflowY = MC_DETAIL_DEFAULT_OVERFLOW_Y;
+      _mcDetailRefreshMapPopupAnchor();
+      return;
+    }
+    // The panel itself stops scrolling in resizable mode: the body scrolls
+    // inside it, so the grip stays pinned to the bottom-right corner.
+    panel.style.overflowY = 'hidden';
+    const stored = _mcDetailReadSize();
+    if (stored) {
+      const c = _mcDetailClampSize(stored.w, stored.h);
+      panel.style.boxSizing = 'border-box';
+      panel.style.width = c.w + 'px';
+      panel.style.height = c.h + 'px';
+      panel.style.maxHeight = 'none';
+    } else {
+      panel.style.width = MC_DETAIL_DEFAULT_WIDTH;
+      panel.style.height = MC_DETAIL_DEFAULT_HEIGHT;
+      panel.style.maxHeight = MC_DETAIL_DEFAULT_MAX_HEIGHT;
+      panel.style.boxSizing = '';
+    }
+    _mcDetailRefreshMapPopupAnchor();
+  }
+
   function _closeDetailPanel() {
     const panel = document.getElementById('mc-statusreq-panel');
     if (panel?.dataset.detailKind === 'mt-sense') {
@@ -20055,6 +20308,7 @@
         </div>`;
     }
 
+    _mcDetailApplySize(panel, 'mc-log');
     panel.style.display = '';
   }
 
@@ -22499,6 +22753,7 @@
     if (!panel) return;
     // Show panel with pending state
     panel.dataset.detailKind = 'mc-ping';
+    _mcDetailApplySize(panel, 'mc-ping');
     title.textContent = name;
     body.innerHTML = '<span style="color:var(--muted)">Pinging…</span>';
     panel.style.display = '';
@@ -23775,6 +24030,7 @@
       const body  = document.getElementById('mc-statusreq-body');
       if (!panel) { showAlert(JSON.stringify(contacts), { title: 'Notice' }); return; }
       panel.dataset.detailKind = 'mc-neighbors';
+      _mcDetailApplySize(panel, 'mc-neighbors');
 
       const filters = [
         {v:'neighbors', l:'Direct'},
@@ -23975,6 +24231,7 @@
     const panel = document.getElementById('mc-statusreq-panel');
     if (!panel) return;
     panel.dataset.detailKind = 'mc-scan-live';
+    _mcDetailApplySize(panel, 'mc-scan-live');
     panel.style.display = '';
     // The previous list is not this scan's result, so do not offer it mid-scan.
     const rb = document.getElementById('mc-scan-results-btn');
@@ -24036,6 +24293,7 @@
     }
     const results = Array.isArray(payload.results) ? payload.results : [];
     panel.dataset.detailKind = 'mc-scan-results';
+    _mcDetailApplySize(panel, 'mc-scan-results');
     title.innerHTML = _mcScanResultsTitle(payload, results, payload.summary || {});
     body.innerHTML = _mcScanResultsHtml(payload, payload.newIds, {head: false});
     panel.style.display = '';

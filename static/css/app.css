@@ -2686,3 +2686,56 @@
       border-radius: 6px;
     }
     .mc-route-trace-busy { text-align: left; }
+
+    /* S555 (Filip): the MC activity / MT sense detail pop-up can be resized
+       from a bottom-right grip (mouse and touch use pointer events). While it is
+       resizable the panel becomes a column and the body scrolls inside it, so
+       the title + X and the grip always stay visible. Other panel contents
+       (ping, scan, neighbours) keep the old inline style and no grip. */
+    #mc-statusreq-panel.mc-detail-resizable {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+      padding-right: 4px;
+      padding-bottom: 14px;
+    }
+    #mc-detail-resize-handle {
+      display: none;
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      /* 44x44 is the finger target; the diagonal hatch stays small and subtle. */
+      width: 44px;
+      height: 44px;
+      cursor: nwse-resize;
+      z-index: 2;
+      touch-action: none;                    /* the map/page must not pan under the grip */
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-detail-resize-handle { display: block; }
+    #mc-detail-resize-handle::after {
+      content: '';
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      width: 14px;
+      height: 14px;
+      background: linear-gradient(135deg,
+        transparent 0 36%,
+        var(--muted) 36% 44%,
+        transparent 44% 58%,
+        var(--muted) 58% 66%,
+        transparent 66% 80%,
+        var(--muted) 80% 88%,
+        transparent 88%);
+      opacity: 0.55;
+      transition: opacity 0.15s;
+    }
+    #mc-detail-resize-handle:hover::after,
+    #mc-detail-resize-handle:active::after { opacity: 1; }

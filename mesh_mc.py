@@ -29,6 +29,8 @@ import threading
 import time
 
 from Crypto.Cipher import AES
+from Crypto.PublicKey import ECC
+from Crypto.Signature import eddsa
 from meshcore import MeshCore, EventType
 from meshcore.ble_cx import BLEConnection
 from meshcore.packets import AdvType, AnonReqType, BinaryReqType
@@ -2138,6 +2140,150 @@ _mc_advert_heard: dict[str, dict[str, dict]] = {}  # radio id -> adv_key -> reco
 # a copy logged just after still belongs to that advert and is pushed on its own.
 _mc_advert_waiting: dict[str, dict[str, float]] = {}
 
+# MeshCore ADVERT wire layout inside the packet payload:
+#   pub_key(32) || timestamp(4 LE) || signature(64) || app_data(<=32)
+# The Ed25519 signature covers pub_key || timestamp || app_data (upstream
+# MeshCore src/Mesh.cpp Mesh::createAdvert and Mesh::onRecvPacket; the library
+# parser meshcore_parser.py mirrors the same field layout). The radio verifies
+# this before pushing 0x80, but RX_LOG_DATA carries EVERY heard packet —
+# including forged adverts the radio rejected — so OM verifies it itself.
+_MC_ADVERT_MAX_APP_DATA = 32  # MAX_ADVERT_DATA_SIZE in MeshCore src/MeshCore.h
+_MC_ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+_MC_ADVERT_REJECT_LOG_INTERVAL_S = 300.0
+_mc_advert_reject_logged: dict[str, float] = {}
+_mc_advert_reject_log_lock = threading.Lock()
+# A verified advert timestamp further than this ahead of OM's clock is stored
+# as OM's current time, so a node whose clock jumped into the future cannot
+# lock out its own later (correct) adverts by holding a huge version.
+_MC_ADVERT_MAX_FUTURE_SKEW_S = 3600
+
+
+def _mc_advert_reject_log(key, reason):
+    """Log one line per rejected advert key (rate-limited), never the packet."""
+    key = str(key or "").lower() or "?"
+    now = time.time()
+    with _mc_advert_reject_log_lock:
+        last = _mc_advert_reject_logged.get(key)
+        if last is not None and now - last < _MC_ADVERT_REJECT_LOG_INTERVAL_S:
+            return
+        _mc_advert_reject_logged[key] = now
+        if len(_mc_advert_reject_logged) > _MC_ADVERT_HEARD_MAX_KEYS:
+            cutoff = now - _MC_ADVERT_REJECT_LOG_INTERVAL_S
+            for k, ts in list(_mc_advert_reject_logged.items()):
+                if ts < cutoff:
+                    _mc_advert_reject_logged.pop(k, None)
+            while len(_mc_advert_reject_logged) > _MC_ADVERT_HEARD_MAX_KEYS:
+                _mc_advert_reject_logged.pop(next(iter(_mc_advert_reject_logged)))
+    log.warning(f"[MC] rejected advert with invalid signature: key={key} reason={reason}")
+
+
+def _mc_advert_raw_payload(rx):
+    """Raw ADVERT payload bytes (pubkey||timestamp||signature||app_data)."""
+    raw = rx.get("pkt_payload")
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        return bytes(raw)
+    if isinstance(raw, str) and raw:
+        try:
+            return bytes.fromhex(raw)
+        except ValueError:
+            return b""
+    # Fallback when only the full MeshCore packet hex is present (reader.py
+    # stores that as "payload"): skip header/transport code/path to the payload.
+    full = rx.get("payload")
+    if isinstance(full, str) and full:
+        try:
+            full = bytes.fromhex(full)
+        except ValueError:
+            return b""
+    if isinstance(full, (bytes, bytearray, memoryview)):
+        full = bytes(full)
+        if len(full) >= 2:
+            i = 1
+            if (full[0] & 0x03) in (0, 3):
+                i += 4
+            if i < len(full):
+                path_byte = full[i]
+                i += 1
+                hash_size = ((path_byte >> 6) & 0x03) + 1
+                path_len = path_byte & 0x3F
+                i += path_len * hash_size
+                if i <= len(full):
+                    return full[i:]
+    return b""
+
+
+def _mc_advert_name_from_app_data(app_data):
+    """Parse the advert name from the verified app_data bytes.
+
+    Same layout as MeshCore AdvertDataHelpers / meshcore_parser.py: flags byte,
+    optional lat/lon, feat1, feat2, then the UTF-8 name when ADV_NAME_MASK is set.
+    """
+    if not isinstance(app_data, (bytes, bytearray)) or not app_data:
+        return ""
+    flags = app_data[0]
+    i = 1
+    if flags & 0x10:  # has location
+        i += 8
+    if flags & 0x20:  # feature 1
+        i += 2
+    if flags & 0x40:  # feature 2
+        i += 2
+    if not (flags & 0x80) or i > len(app_data):
+        return ""
+    return app_data[i:].decode("utf-8", "ignore").strip("\x00")
+
+
+def _mc_verify_advert_rx(rx):
+    """Verify the Ed25519 signature of an RX-log ADVERT record.
+
+    Returns (verified, info, reason). info carries the verified public key,
+    signed timestamp and name parsed from the signed app_data. The signature is
+    over pub_key || timestamp(4 LE) || app_data(<=32), exactly as MeshCore
+    firmware verifies it.
+    """
+    if not isinstance(rx, dict):
+        return False, None, "bad_record"
+    raw = _mc_advert_raw_payload(rx)
+    if len(raw) < 32 + 4 + 64:
+        return False, None, "short_payload"
+    pub_raw = raw[:32]
+    ts_raw = raw[32:36]
+    sig_raw = raw[36:100]
+    # MeshCore firmware caps the verified app_data at MAX_ADVERT_DATA_SIZE (32);
+    # never let unsigned trailing bytes lend a name to the contact store.
+    app_data = raw[100:100 + _MC_ADVERT_MAX_APP_DATA]
+    adv_key = str(rx.get("adv_key") or "").lower()
+    if adv_key and adv_key != pub_raw.hex():
+        return False, None, "key_mismatch"
+    adv_ts = rx.get("adv_timestamp")
+    if adv_ts is not None:
+        try:
+            rx_ts = int(adv_ts)
+        except (TypeError, ValueError):
+            return False, None, "bad_timestamp"
+        if rx_ts != int.from_bytes(ts_raw, "little"):
+            return False, None, "timestamp_mismatch"
+    sig_field = rx.get("signature")
+    if isinstance(sig_field, (bytes, bytearray, memoryview)):
+        sig_field_hex = bytes(sig_field).hex()
+    else:
+        sig_field_hex = str(sig_field or "").lower()
+    if sig_field_hex and sig_field_hex != sig_raw.hex():
+        return False, None, "signature_mismatch"
+    message = pub_raw + ts_raw + app_data
+    try:
+        # PyCryptodome has no raw-Ed25519 curve kwarg on import_key; wrap the
+        # 32-byte key in an Ed25519 SubjectPublicKeyInfo DER envelope.
+        key = ECC.import_key(encoded=_MC_ED25519_SPKI_PREFIX + pub_raw)
+        eddsa.new(key, "rfc8032").verify(message, sig_raw)
+    except Exception:
+        return False, None, "bad_signature"
+    return True, {
+        "pubkey": pub_raw.hex(),
+        "ts": int.from_bytes(ts_raw, "little"),
+        "name": _mc_advert_name_from_app_data(app_data),
+    }, ""
+
 
 def _advert_copy_from_rx(rx, now):
     size = rx.get("path_hash_size") or 1
@@ -2167,6 +2313,13 @@ def _note_advert_copy(config_id, rx, now=None):
         return None
     now = time.time() if now is None else now
     adv_ts = rx.get("adv_timestamp")
+    # RX_LOG_DATA carries every raw advert, forged ones included (the radio
+    # rejects those and never pushes ADVERTISEMENT 0x80 for them). Verify the
+    # Ed25519 signature here: only a verified advert may carry a name or signed
+    # timestamp onward. An unverified record keeps its path/rssi/snr role only.
+    verified, vinfo, reason = _mc_verify_advert_rx(rx)
+    if not verified:
+        _mc_advert_reject_log(key, reason)
     per = _mc_advert_heard.setdefault(config_id, {})
     rec = per.get(key)
     if rec is None or rec.get("adv_ts") != adv_ts:
@@ -2175,6 +2328,11 @@ def _note_advert_copy(config_id, rx, now=None):
         per[key] = rec
         while len(per) > _MC_ADVERT_HEARD_MAX_KEYS:
             per.pop(next(iter(per)))
+    if verified:
+        rec["adv_verified"] = True
+        v_name = _mc_advert_display_name((vinfo or {}).get("name"))
+        if v_name and not rec.get("adv_name"):
+            rec["adv_name"] = v_name
     copy = _advert_copy_from_rx(rx, now)
     known = {_rx_copy_key(c) for c in rec["copies"]}
     added = False
@@ -2209,6 +2367,152 @@ def _advert_take_waiting(config_id, full_key, now=None):
 
 def _advert_rx_payload(rec):
     return {"adv_ts": rec.get("adv_ts"), "copies": [dict(c) for c in rec["copies"]]}
+
+
+def _mc_advert_display_name(value):
+    """A usable advert name, or '' when empty/blank/invalid.
+
+    The MeshCore contact/advert name is a NUL-terminated UTF-8 string. A push
+    with no name (or only padding/control bytes) must never blank a good name.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = "".join(ch for ch in value if ch.isprintable()).strip()
+    return text
+
+
+def _mc_advert_ts(value):
+    """A positive advert timestamp (seconds), or 0 when absent/invalid."""
+    try:
+        ts = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return ts if ts > 0 else 0
+
+
+def _mc_adv_name_version(contact):
+    """The explicit advert timestamp that produced adv_name, or 0.
+
+    Only OM's advert-name path sets adv_name_ts. Records loaded from the radio
+    or archive do not carry it until an advert name is accepted for them.
+    """
+    return _mc_advert_ts((contact or {}).get("adv_name_ts"))
+
+
+def _mc_contact_advert_ts(contact):
+    """Best known advert timestamp for a contact (name version, then last_advert)."""
+    contact = contact or {}
+    return _mc_adv_name_version(contact) or _mc_advert_ts(contact.get("last_advert"))
+
+
+def _mc_apply_advert_name(contact, adv_name, adv_ts):
+    """Apply an advert's name only when the advert is newer than the stored one.
+
+    Returns True when the contact record changed. Empty/invalid names and older
+    or replayed adverts are ignored. The timestamp is the advert's own signed
+    timestamp from the radio/library, never local receipt time. A timestamp more
+    than 1 h ahead of OM's clock still applies the name, but the stored version
+    is capped at OM's current time so a future clock cannot lock the node's own
+    later (correct) adverts out.
+    """
+    if not isinstance(contact, dict):
+        return False
+    name = _mc_advert_display_name(adv_name)
+    ts = _mc_advert_ts(adv_ts)
+    if not name or ts <= 0:
+        return False
+    old_name = _mc_advert_display_name(contact.get("adv_name"))
+    old_ts = _mc_contact_advert_ts(contact) if old_name else _mc_adv_name_version(contact)
+    if old_ts and ts <= old_ts:
+        return False
+    now = int(time.time())
+    stored_ts = now if ts > now + _MC_ADVERT_MAX_FUTURE_SKEW_S else ts
+    if contact.get("adv_name") == name and _mc_adv_name_version(contact) == stored_ts:
+        return False
+    contact["adv_name"] = name
+    contact["adv_name_ts"] = stored_ts
+    return True
+
+
+def _mc_update_known_contact_advert(config_id, pubkey, adv_name, adv_ts):
+    """Apply a newer advert's name to a KNOWN contact in runtime state.
+
+    Returns (snapshot, changed). Never creates a contact and never writes the
+    archive (the caller persists and pushes). Used by the RX-log advert path so
+    the name is learned from the advert the library already parsed, without an
+    extra radio command. An advert carries the FULL 32-byte key, so match only
+    the full key — never a short prefix/stub.
+    """
+    name = _mc_advert_display_name(adv_name)
+    ts = _mc_advert_ts(adv_ts)
+    key = str(pubkey or "").lower()
+    if not name or ts <= 0 or not _mc_valid_pubkey(key):
+        return None, False
+    # Non-blocking: this runs inline on the asyncio event loop from RX_LOG_DATA.
+    # If a Flask route holds the lock, on_advert (which reads the same advert
+    # record) will still apply the name when that advert push arrives.
+    if not mc_connections_lock.acquire(blocking=False):
+        return None, False
+    try:
+        state = mc_connections.get(config_id)
+        if not state:
+            return None, False
+        contacts = state.setdefault("contacts", {})
+        live = state.setdefault("live_contacts", {})
+        matched = None
+        for bucket in (contacts, live):
+            if key in bucket:
+                matched = key
+                break
+            for k in bucket:
+                if str(k).lower() == key:
+                    matched = k
+                    break
+            if matched is not None:
+                break
+        if matched is None:
+            return None, False
+        existing = contacts.get(matched) or live.get(matched)
+        if existing is None:
+            return None, False
+        changed = _mc_apply_advert_name(existing, name, ts)
+        existing.setdefault("public_key", matched)
+        if changed:
+            contacts[matched] = existing
+            if matched in live:
+                live[matched] = dict(existing)
+        return dict(existing), changed
+    finally:
+        mc_connections_lock.release()
+
+
+def _mc_push_contact_update(config_id, radio_name, pubkey, contact):
+    """Push an updated known contact as mc_node (no advert/activity-log marker).
+
+    Used when the RX-log advert name corrected a contact after the sparse
+    ADVERTISEMENT push had already gone out with the old name.
+    """
+    contact = contact or {}
+    _push_mc_node({
+        "type":              "mc_node",
+        "radio_id":          config_id,
+        "radio_name":        radio_name,
+        "id":                pubkey[:12],
+        "full_key":          pubkey,
+        "long_name":         contact.get("adv_name", pubkey[:8]),
+        "short_name":        (contact.get("adv_name") or "?")[:4].upper(),
+        "latitude":          contact.get("adv_lat") or None,
+        "longitude":         contact.get("adv_lon") or None,
+        "last_heard_ts":     int(time.time()),
+        "out_path_len":      contact.get("out_path_len", -1),
+        "out_path":          contact.get("out_path", ""),
+        "out_path_hash_mode": contact.get("out_path_hash_mode"),
+        "out_path_hash_size": contact.get("out_path_hash_size"),
+        "path_manual":       bool(contact.get("path_manual", False)),
+        "always_flood":      bool(contact.get("always_flood", False)),
+        "contact_type":      contact.get("type", 0),
+        "network":           "mc",
+    })
 
 
 def _rx_sender_prefix(entry):
@@ -3531,8 +3835,30 @@ def _merge_mc_contact_records(old_contact, new_contact):
     old_key, old_clean = _mc_sanitize_contact("", old_contact or {})
     new_key, new_clean = _mc_sanitize_contact("", new_contact or {})
     merged = _mc_copy_contact(old_clean)
+
+    old_name = _mc_advert_display_name(old_clean.get("adv_name"))
+    new_name = _mc_advert_display_name(new_clean.get("adv_name"))
+    old_ver = _mc_adv_name_version(old_clean)
+    new_ver = _mc_adv_name_version(new_clean)
+    old_ts = old_ver or _mc_advert_ts(old_clean.get("last_advert"))
+    new_ts = new_ver or _mc_advert_ts(new_clean.get("last_advert"))
+    keep_old_name = False
+    if old_name and new_name:
+        if old_ver:
+            # OM already accepted an advert name at old_ver. Only an explicitly
+            # versioned, strictly newer advert may replace it; a radio contact
+            # poll/archive copy without adv_name_ts must not revert it.
+            if not new_ver or new_ver <= old_ver:
+                keep_old_name = True
+        elif old_ts and new_ver and new_ver <= old_ts:
+            keep_old_name = True
+        elif old_ts and new_ts and new_ts <= old_ts:
+            keep_old_name = True
+
     for key, value in dict(new_clean or {}).items():
         if value not in (None, "", [], {}):
+            if key in ("adv_name", "adv_name_ts"):
+                continue  # merged below with the newer-advert guard
             if key in ("adv_lat", "adv_lon"):
                 other = new_clean.get("adv_lon" if key == "adv_lat" else "adv_lat")
                 if not _mc_valid_coord(value, other):
@@ -3540,6 +3866,25 @@ def _merge_mc_contact_records(old_contact, new_contact):
             if key == "type" and not _mc_valid_contact_type(value):
                 continue
             merged[key] = copy.deepcopy(value)
+    if keep_old_name:
+        merged["adv_name"] = old_name
+        version = old_ver or old_ts
+        if version:
+            merged["adv_name_ts"] = version
+    elif new_name:
+        merged["adv_name"] = new_name
+        version = new_ver
+        if not version and new_ts and new_ts > old_ts:
+            # A radio record whose own advert timestamp advanced is accepted
+            # as the advert's name, and versioned so an older record cannot
+            # roll it back on the next merge.
+            version = new_ts
+        if not version:
+            version = old_ver or old_ts
+        if version:
+            merged["adv_name_ts"] = version
+        else:
+            merged.pop("adv_name_ts", None)
     if new_key and _mc_valid_pubkey(new_key):
         merged["public_key"] = new_key
     elif old_key and _mc_valid_pubkey(old_key):
@@ -4381,19 +4726,46 @@ def _subscribe_mc_events(mc, config_id, name):
 
     def on_advert(event):
         try:
-            n = event.payload
-            pubkey = n.get("public_key", "")
-            # ADVERTISEMENT payload only contains public_key — no name, coords, or type.
-            # Merge into the existing contact record (preserving name/coords/type learned
-            # via NEW_CONTACT or get_contacts) rather than replacing it with the sparse payload.
+            n = event.payload or {}
+            pubkey = str(n.get("public_key", "") or "").lower()
+            if not pubkey:
+                return
+            # ADVERTISEMENT (0x80) carries only the public key. The advert's own
+            # name and signed timestamp are already in the RX-log record the
+            # library parsed from that advert (RX log arrives first), but only a
+            # record whose Ed25519 advert signature verified may lend them to
+            # the contact store: RX_LOG_DATA also contains forged adverts the
+            # radio rejected. Without a verified record there is no name change.
+            rec = _advert_heard_for(config_id, pubkey)
+            trusted = rec if (rec and rec.get("adv_verified")) else None
+            adv_ts = _mc_advert_ts((trusted or {}).get("adv_ts"))
+            adv_name = (trusted or {}).get("adv_name") or ""
+            # Merge into the existing contact record (preserving coords/type
+            # learned via NEW_CONTACT or get_contacts) rather than replacing it
+            # with the sparse payload.
             existing = _touch_contact_seen(pubkey)
             if existing is None:
                 existing = {"public_key": pubkey}
-            existing["last_advert"] = int(time.time())
             archive_merge = None
             with mc_connections_lock:
-                if config_id in mc_connections:
-                    mc_connections[config_id]["contacts"][pubkey] = existing
+                state = mc_connections.get(config_id)
+                if state is not None:
+                    contacts = state.setdefault("contacts", {})
+                    live_contacts = state.setdefault("live_contacts", {})
+                    stored = contacts.get(pubkey)
+                    if stored is not None:
+                        existing = stored
+                    existing["public_key"] = pubkey
+                    # A newer advert is authoritative for the contact's name.
+                    _mc_apply_advert_name(existing, adv_name, adv_ts)
+                    old_last_advert = _mc_advert_ts(existing.get("last_advert"))
+                    if adv_ts > old_last_advert:
+                        existing["last_advert"] = adv_ts
+                    elif not existing.get("last_advert"):
+                        existing["last_advert"] = int(time.time())
+                    contacts[pubkey] = existing
+                    if pubkey in live_contacts:
+                        live_contacts[pubkey] = dict(existing)
                     archive_merge = {pubkey: dict(existing)}
             if archive_merge:
                 _mc_archive_merge_contacts(config_id, archive_merge)
@@ -4583,18 +4955,56 @@ def _subscribe_mc_events(mc, config_id, name):
 
     def on_new_contact(event):
         try:
-            c = event.payload
-            pubkey = c.get("public_key", "")
+            c = dict(event.payload or {})
+            pubkey = str(c.get("public_key", "") or "").lower()
+            if not pubkey:
+                return
+            c["public_key"] = pubkey
             c["last_seen_ts"] = int(time.time())
+            incoming_name = _mc_advert_display_name(c.get("adv_name"))
+            incoming_ts = _mc_advert_ts(c.get("last_advert"))
             with mc_connections_lock:
                 if config_id in mc_connections:
                     contacts = mc_connections[config_id].setdefault("contacts", {})
+                    live_contacts = mc_connections[config_id].setdefault("live_contacts", {})
+                    base = contacts.get(pubkey)
                     # Remove any short-key stub created by _touch_contact_seen before this full key arrived
                     stubs = [k for k in list(contacts.keys()) if len(k) < 64 and pubkey.startswith(k)]
                     for stub in stubs:
                         stub_data = contacts.pop(stub, {})
-                        c = _merge_mc_contact_records(stub_data, c)
-                    mc_connections[config_id].setdefault("live_contacts", {})[pubkey] = dict(c)
+                        base = _merge_mc_contact_records(stub_data, base) if base else stub_data
+                    if base:
+                        old_name = _mc_advert_display_name(base.get("adv_name"))
+                        old_ver = _mc_contact_advert_ts(base) if old_name else 0
+                        # Merge non-name fields first; the advert name gets the
+                        # same newer-timestamp guard as the RX-log advert path.
+                        name_free = {
+                            k: v for k, v in c.items()
+                            if k not in ("adv_name", "adv_name_ts")
+                        }
+                        merged = _merge_mc_contact_records(base, name_free)
+                        accept = bool(incoming_name) and (
+                            not old_name
+                            or (incoming_ts > 0 and (not old_ver or incoming_ts > old_ver))
+                        )
+                        if accept:
+                            merged["adv_name"] = incoming_name
+                            if incoming_ts > 0:
+                                merged["adv_name_ts"] = incoming_ts
+                        else:
+                            if old_name:
+                                merged["adv_name"] = old_name
+                            if old_ver:
+                                merged["adv_name_ts"] = old_ver
+                        c = merged
+                    else:
+                        c = _mc_copy_contact(c)
+                        c["public_key"] = pubkey
+                        if incoming_name:
+                            c["adv_name"] = incoming_name
+                            if incoming_ts > 0:
+                                c["adv_name_ts"] = incoming_ts
+                    live_contacts[pubkey] = dict(c)
                     contacts[pubkey] = c
             _mc_archive_merge_contacts(config_id, {pubkey: dict(c)})
             lora_log.log_mc_advert(name, c, pubkey)
@@ -4810,6 +5220,23 @@ def _subscribe_mc_events(mc, config_id, name):
                     "full_key":  key,
                     "advert_rx": _advert_rx_payload(rec),
                 })
+            if noted and noted[1].get("adv_verified") and noted[1].get("adv_name"):
+                key, rec, _ = noted
+                # The signature was verified in _note_advert_copy; apply this
+                # advert's name to a known contact only when its signed timestamp
+                # is newer. No radio re-read is needed. If the ADVERTISEMENT push
+                # has not been sent yet, on_advert will include the updated name
+                # in its mc_node.
+                updated, name_changed = _mc_update_known_contact_advert(
+                    config_id, key, rec.get("adv_name"), rec.get("adv_ts")
+                )
+                if name_changed and updated is not None:
+                    _mc_archive_merge_contacts(config_id, {key: dict(updated)})
+                    if rec.get("pushed"):
+                        # The advert push went out first with the stale name; send
+                        # the corrected contact now (no "via": not a second advert
+                        # activity-log entry).
+                        _mc_push_contact_update(config_id, name, key, updated)
             pubkey_pre = _rx_obs_identity(p)
             rssi = p.get("rssi")
             snr  = p.get("snr")
@@ -5583,6 +6010,19 @@ async def _import_contact_async(config_id, card_data=None, contact_dict=None):
         result = await mc.commands.import_contact(card_data)
     if result is None or result.type.name not in ("OK",):
         raise RuntimeError(f"import_contact returned: {result.type if result else 'None'} {getattr(result, 'payload', '')}")
+    # An explicit import name is an operator choice: version it above any older
+    # advert so the refresh merge cannot keep a stale contact name instead.
+    if contact_dict:
+        imported_key = str(contact_dict.get("public_key") or "").lower()
+        imported_name = _mc_advert_display_name(contact_dict.get("adv_name"))
+        if imported_key and imported_name:
+            with mc_connections_lock:
+                state = mc_connections.get(config_id) or {}
+                existing = (state.get("contacts") or {}).get(imported_key)
+                if existing is not None:
+                    prev_ver = _mc_adv_name_version(existing)
+                    existing["adv_name"] = imported_name
+                    existing["adv_name_ts"] = max(int(time.time()), prev_ver + 1)
     # Refresh contacts so the new entry shows up in our in-memory list
     await _get_contacts_async(config_id)
     # No advert here: manual-only since 2026-10-16 (Filip, S453). This call used to flood
@@ -6592,7 +7032,14 @@ def _remote_update_contact_from_command(config_id, full_key, cmd, reply):
             return
         contact = dict((state.get("contacts") or {}).get(full_key) or {})
         contact.setdefault("public_key", full_key)
+        prev_name_ver = _mc_adv_name_version(contact)
         contact.update(updates)
+        if "adv_name" in updates:
+            explicit_name = _mc_advert_display_name(contact.get("adv_name"))
+            if explicit_name:
+                contact["adv_name"] = explicit_name
+                # Operator-driven remote rename must beat older advert data.
+                contact["adv_name_ts"] = max(now, prev_name_ver + 1)
         contact["last_seen_ts"] = now
         state.setdefault("contacts", {})[full_key] = contact
         archive_merge = {full_key: dict(contact)}

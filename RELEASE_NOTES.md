@@ -1,5 +1,25 @@
 # OverMesh Release Notes
 
+## 2026.12.23.1
+
+### Fixed
+
+- **Ping gets answers from repeaters.** A MeshCore repeater only answers someone who has logged in, so Ping never got a reply. Ping now logs in as a guest first (no password needed on most repeaters), or with the password you saved in RPTR Manage. A login answer proves the repeater hears you, even when OM has no route to it yet.
+- **Renamed nodes keep their new name.** When a known contact adverts a new name, OM now takes it from the advert (after checking its signature), so you no longer have to delete the contact.
+- **MT / MC unread dots** on the chat pills refresh every time you switch networks.
+
+### Added
+
+- **Ping shows what the repeater can tell without its admin password:** the SNR both ways (hears us / we hear it), battery in volts with a rough %, uptime, noise floor, packet counts, chip temperature, its neighbours, its name and owner text, its clock (flagged when it is wrong) and its flood regions. A summary line sits at the top. When something does not answer, its section says so.
+- **Pings on the map.** With Traces on, a Ping is drawn going out and coming back.
+- **Activity pop-ups stay open.** The path from an MC Activity entry and its pop-up stay while you move and zoom the map, until you press X or Esc. The pop-up (and the Ping result) can be resized from the bottom-right corner, and OM remembers the size.
+- **OM Lite Ping** shows a short result line: reachable and the battery, or no answer.
+
+### Changed
+
+- The **Sense** button in the map pop-ups is now called **Details**. It shows what OM already knows about the node and sends nothing.
+- One Ping per node at a time. A repeater answers only 4 requests without a login every 3 minutes, and Ping tells you when you hit that limit.
+
 ## 2026.12.17.2
 
 ### Changed

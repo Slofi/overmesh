@@ -387,12 +387,12 @@
     // is panned, dragged, zoomed or clicked; only its own X closes them. A
     // Leaflet drag ends with a native click on the map container (this capture
     // listener runs before Leaflet can swallow it), and the zoom buttons are
-    // clicks on controls inside #map too. Other panel contents (ping, scan,
-    // neighbours) keep the old outside-click close.
+    // clicks on controls inside #map too. S555-Q: the Ping panel is sticky the
+    // same way; other panel contents (scan, neighbours) keep the outside-click close.
     if (top.id === 'mc-statusreq-panel') {
       const panel = document.getElementById('mc-statusreq-panel');
       const kind = (panel && panel.dataset && panel.dataset.detailKind) || '';
-      if ((kind === 'mc-log' || kind === 'mt-sense')
+      if ((kind === 'mc-log' || kind === 'mt-sense' || kind === 'mc-ping')
           && target && typeof target.closest === 'function' && target.closest('#map')) {
         return;
       }
@@ -2804,6 +2804,7 @@
             'MC path hashes may be 1, 2, or 3 bytes. Short hashes can collide on busy meshes, so OM marks uncertain matches as likely/estimated/ambiguous rather than treating every hop as confirmed.',
             'Route editing lets you pick a repeater contact as the next hop and choose the path hash size (1B/2B/3B). The Settings → MeshCore default hash mode is used as the starting point, but you can override it per-contact.',
             'Ping popups show the path hash width when it is known: 1B/hop, 2B/hop, or 3B/hop. Direct responses have no relay hashes, so the path row can be empty while the hop row correctly says direct.',
+            'For a repeater or room server, Ping logs in first (saved RPTR Manage password, or a blank guest login). The LOGIN_OK reply proves it hears us with its SNR/RSSI, route and RTT; a flood login reply also teaches the direct route. Status, telemetry and neighbours follow the login, and when the route is still flood the owner info comes from a logged-in request. Anonymous owner/clock/regions run only on a direct route (rate-limited by the repeater to 4 per 180 s) and say skipped: needs a direct route otherwise without spending a request. A login with no answer is reported honestly: MeshCore repeaters send no reply to a password they do not accept, so silence cannot tell a wrong/blank password from a lost login. If another step proved it hears us, Ping says "No answer to the guest login: this repeater most likely has a guest password. Status needs a login." and offers RPTR Manage; if nothing else answered it says "No answer: the repeater did not hear us, or it has a guest password." A saved password with no answer says "No answer to the saved login (wrong password, or not heard)." Companion/chat nodes do not answer status or anonymous requests.',
             'If a Ping only proves fallback reachability, use Trace Probe deliberately from the ping popup. It sends one MC Trace broadcast and folds any returned hop data back into the same popup.',
             'Clearing a manual route (via Route → Clear) removes the 🔒 lock and reverts to flood routing when Force Flood is on, or leaves the path empty for the firmware to re-learn when Force Flood is off.',
             'MC contacts are kept in an archive so contacts seen on previous sessions are available even after a contact list refresh or reconnect. The archive merges with live data. Live data takes priority for path and seen-time fields.',
@@ -2812,7 +2813,8 @@
             'The radio can only DM contacts stored in its own table. If a DM fails because the contact is not on the radio, OM explains it in plain language and points at the fix (Add to radio, or Auto-store in Settings → MeshCore).'
           ],
           buttons: [
-            ['Ping', 'Check MC reachability and signal; draws observed path hops when the response includes path metadata.'],
+            ['Ping', 'Repeaters/room servers: login first (LOGIN_OK proves it hears us with signal, route and RTT), then status/telemetry/neighbours, anonymous info only on a direct route, then trace. Companions: explains what can and cannot be tested.'],
+            ['Details', 'Show what OM knows about this node in the side panel.'],
             ['Trace', 'Send one deliberate MC broadcast trace packet and draw the resolved hop chain on the map.'],
             ['Trace Probe', 'Optional trace from a Ping popup when the targeted status response did not provide enough path data.'],
             ['Route', 'Open the route editor to set or clear a stored hop path for this MC contact.'],
@@ -2928,13 +2930,14 @@
           kind: 'mc',
           body: [
             'MC route lines come from adverts, messages, pings, traces, and stored contact routes. OM draws all hops it can resolve from the available path metadata.',
-            'Ping popups use the same path display as Sense. When path hashes are present, the popup lists hop IDs and the hash width (1B/hop, 2B/hop, or 3B/hop).',
+            'Ping popups use the same path display as Sense. When path hashes are present, the popup lists hop IDs and the hash width (1B/hop, 2B/hop, or 3B/hop). With Traces on, a repeater Ping also animates its request going out and its reply coming back along the RX-log path of the reply packet.',
             'A warning marker (!) means OM only knows a relay chain or partial path for this entry. The marker is not the final sender/contact position.',
             'MC path segments are SNR-colored when signal data is available in the packet metadata. Hover a segment to see its SNR value.',
             'MC map markers are differentiated by node type: client, room server, and repeater each have a distinct shape and color.'
           ],
           buttons: [
-            ['Ping', 'Run an MC reachability check from this contact popup and draw the observed path.'],
+            ['Ping', 'Repeaters/room servers: anonymous owner request first, then status via saved or blank guest login; companions are told plainly that they do not answer.'],
+            ['Details', 'Show what OM knows about this node in the side panel.'],
             ['Trace', 'Run one MC broadcast trace and draw resolved hops.'],
             ['Trace Probe', 'Optional Ping popup action for path discovery when targeted status gives no route.'],
             ['Manage', 'Open remote repeater/room-server management for supported node types.'],
@@ -3010,7 +3013,7 @@
             'Path segments use SNR-quality coloring (green/yellow/red) when signal data is available. Hover a segment to see its SNR value.',
             'Confidence labels: likely = best candidate selected but another match existed; estimated = short/ambiguous hash, treat as probable route not proof; ambiguous = candidates too close to call.',
             'MC hop count badges read "1 hop" / "2 hops" to avoid confusing "h" with hours in age labels.',
-            'Pings and status requests need the remote to know our public key. A repeater that has never heard us, or that rebooted, cannot answer, so if a ping comes back empty press Advert once and ping again. OM sends no advert by itself.'
+            'Ping to a repeater or room server logs in first: OM uses a saved RPTR Manage password when you chose Remember, otherwise it tries a blank guest login (a stock repeater with an empty guest password grants guest permissions). The LOGIN_OK reply proves it hears us and supplies its SNR/RSSI, route back and round-trip time; a flood login reply also teaches the direct out_path. Status, telemetry and neighbours follow the login, and owner info uses a logged-in request when the route is still flood. Anonymous owner/clock/regions only run on a direct route (limited to 4 per 180 s by the repeater); otherwise they are skipped with "skipped: needs a direct route" without spending a slot. TRACE runs when a route is known. A login with no answer is reported honestly: MeshCore repeaters send no reply to a password they do not accept, so silence cannot tell a wrong/blank password from a lost login. If another step proved the repeater hears us, the panel says "No answer to the guest login: this repeater most likely has a guest password. Status needs a login." and offers RPTR Manage; if nothing else answered it says "No answer: the repeater did not hear us, or it has a guest password." A saved password with no answer says "No answer to the saved login (wrong password, or not heard)." Companion/chat nodes do not answer status or anonymous requests, so Ping says so instead of transmitting.'
           ],
           buttons: [
             ['Scan', 'Send the MC scan advert and collect contact responses for the scan window (default 60 s). Does not run Trace.'],
@@ -4399,8 +4402,9 @@
         const routeButton = isLocal ? '' : (radioConnected
           ? `<button class="act-btn" title="Edit stored route path" onclick="openMcRouteEditor('${jsSafe(cid)}','${rid}')">Route</button>`
           : `<button class="act-btn" title="MC radio disconnected" disabled>Route</button>`);
+        const pingBusy = _mcPingBtnDisabled(c.full_key || c.id || '', c._rid);
         const pingButton = isLocal ? '' : (radioConnected
-          ? `<button class="act-btn" title="Ping this node (request status)" onclick="doMcPing('${pk}','${rid}','${jsSafe(c.long_name||'')}')">Ping</button>`
+          ? `<button class="act-btn" data-mc-ping-key="${escHtml(_mcPingNodeKey(c.full_key || c.id || '', c._rid))}" title="${pingBusy ? 'Ping already running' : 'Ping this node (request status)'}"${pingBusy ? ' disabled' : ''} onclick="doMcPing('${pk}','${rid}','${jsSafe(c.long_name||'')}')">${pingBusy ? 'Pinging…' : 'Ping'}</button>`
           : `<button class="act-btn" title="MC radio disconnected" disabled>Ping</button>`);
         const manageButton = !isLocal && mcCanRemoteManage(c)
           ? (radioConnected
@@ -16004,6 +16008,7 @@
     const safeName = jsSafe(label);
     const hops = _mcLastHeardPathLen(item);
     const radioConnected = mcLastStatus[item._rid]?.status === 'connected';
+    const pingBusy = _mcPingBtnDisabled(item.full_key || item.id || '', item._rid || item.radio_id || '');
     const pathButton = !isLocal ? (radioConnected
       ? `<button class="map-popup-btn" title="Set stored MC route/path" onclick="leafletMap.closePopup();openMcRouteEditor('${safeContactId}','${safeRid}')">Path</button>`
       : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Path</button>`) : '';
@@ -16027,10 +16032,10 @@
         <div style="display:flex;gap:4px;flex-wrap:wrap">
           <button class="map-popup-btn" title="Show in Nodes list" onclick="leafletMap.closePopup();showMcNodeInList('${jsSafe(item.id || '')}')">List</button>
           ${!isLocal && item.type !== 2 ? `<button class="map-popup-btn" title="Send direct message" onclick="leafletMap.closePopup();doMcDm('${safePk}','${safeRid}','${safeName}')">DM</button>` : ''}
-          ${!isLocal ? `<button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>` : ''}
+          ${!isLocal ? `<button class="map-popup-btn" data-mc-ping-key="${escHtml(_mcPingNodeKey(item.full_key || item.id || '', item._rid || item.radio_id || ''))}" title="${pingBusy ? 'Ping already running' : 'Ping (request status)'}"${pingBusy ? ' disabled' : ''} onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">${pingBusy ? 'Pinging…' : 'Ping'}</button>` : ''}
           ${pathButton}
           ${!isLocal && mcCanRemoteManage(item) ? `<button class="map-popup-btn" title="Remote repeater/room management" onclick="leafletMap.closePopup();openMcRemoteManage('${safePk}','${safeRid}','${safeName}')">Manage</button>` : ''}
-          ${!isLocal ? `<button class="map-popup-btn" title="Select in Sense panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(item.id || '')}','${safeRid}')">Sense</button>` : ''}
+          ${!isLocal ? `<button class="map-popup-btn" title="Show what OM knows about this node in the side panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(item.id || '')}','${safeRid}')">Details</button>` : ''}
           ${shareButton}
           <button class="map-popup-btn" title="Prefill TOC Log from this contact" onclick="leafletMap.closePopup();tocFromMcNode('${safePk}','${safeRid}')">Log</button>
           ${item.latitude != null ? `<button class="map-popup-btn" title="GPS movement trail" onclick="openGpsTrail('${jsSafe(item.id || '')}','${safeName}')">Trail</button>` : ''}
@@ -16185,6 +16190,7 @@
       const safeName = jsSafe(labelRaw);
       const hops = _mcLastHeardPathLen(c);
       const radioConnected = mcLastStatus[c._rid]?.status === 'connected';
+      const popupPingBusy = _mcPingBtnDisabled(c.full_key || c.id || '', c._rid);
       const popupDmButton = !isLocal && c.type !== 2
         ? (radioConnected
           ? `<button class="map-popup-btn" title="Send direct message" onclick="leafletMap.closePopup();doMcDm('${safePk}','${safeRid}','${safeName}')">DM</button>`
@@ -16192,7 +16198,7 @@
         : '';
       const popupPingButton = !isLocal
         ? (radioConnected
-          ? `<button class="map-popup-btn" title="Ping (request status)" onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">Ping</button>`
+          ? `<button class="map-popup-btn" data-mc-ping-key="${escHtml(_mcPingNodeKey(c.full_key || c.id || '', c._rid))}" title="${popupPingBusy ? 'Ping already running' : 'Ping (request status)'}"${popupPingBusy ? ' disabled' : ''} onclick="leafletMap.closePopup();doMcPing('${safePk}','${safeRid}','${safeName}')">${popupPingBusy ? 'Pinging…' : 'Ping'}</button>`
           : `<button class="map-popup-btn" title="MC radio disconnected" disabled>Ping</button>`)
         : '';
       const popupPathButton = !isLocal
@@ -16209,7 +16215,7 @@
         ? `<button class="map-popup-btn" title="Share this radio's own node (link + QR)" onclick="leafletMap.closePopup();openMcSelfShare('${safeRid}')">Share</button>`
         : '';
       const popupSenseButton = !isLocal
-        ? `<button class="map-popup-btn" title="Select in Sense panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(c.id || '')}','${safeRid}')">Sense</button>`
+        ? `<button class="map-popup-btn" title="Show what OM knows about this node in the side panel" onclick="leafletMap.closePopup();switchTab('map');toggleSensePanel(true);switchSenseNet('mc');selectMcSenseContact('${jsSafe(c.id || '')}','${safeRid}')">Details</button>`
         : '';
       const popupDeleteButton = !isLocal
         ? `<button class="map-popup-btn danger" title="Delete from device" onclick="deleteMcContact('${safePk}','${safeName}','${safeRid}')">Delete</button>`
@@ -16741,13 +16747,17 @@
         btns.push(`<button class="map-popup-btn" onclick="openMcSelfShare('${jsSafe(actionRid)}');${hide}" title="Share this radio's own node (link + QR)">Share</button>`);
       } else {
         btns.push(`<button class="map-popup-btn" onclick="doMcDm('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">DM</button>`);
-        if (c.type !== 2) btns.push(`<button class="map-popup-btn" onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">Ping</button>`);
+        if (c.type !== 2) {
+          const pingBusy = _mcPingBtnDisabled(actionId, actionRid);
+          btns.push(`<button class="map-popup-btn" data-mc-ping-key="${escHtml(_mcPingNodeKey(actionId, actionRid))}"${pingBusy ? ' disabled' : ''} onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">${pingBusy ? 'Pinging…' : 'Ping'}</button>`);
+        }
         if (mcCanRemoteManage(c)) btns.push(`<button class="map-popup-btn" onclick="openMcRemoteManage('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}">Manage</button>`);
       }
     } else if (isLocal && actionId) {
       btns.push(`<button class="map-popup-btn" onclick="openMcSelfShare('${jsSafe(actionRid)}');${hide}" title="Share this radio's own node (link + QR)">Share</button>`);
     } else if (!c && actionId) {
-      btns.push(`<button class="map-popup-btn" onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}" title="Request status from this node. May trigger it to send an advert">Ping</button>`);
+      const pingBusy = _mcPingBtnDisabled(actionId, actionRid);
+      btns.push(`<button class="map-popup-btn" data-mc-ping-key="${escHtml(_mcPingNodeKey(actionId, actionRid))}"${pingBusy ? ' disabled' : ''} onclick="doMcPing('${jsSafe(actionId)}','${jsSafe(actionRid)}','${jsSafe(name)}');${hide}" title="${pingBusy ? 'Ping already running' : 'Request status from this node. May trigger it to send an advert'}">${pingBusy ? 'Pinging…' : 'Ping'}</button>`);
     } else if (!c && !actionId) {
       btns.push(`<button class="map-popup-btn" disabled title="No pubkey in message. Cannot send targeted ping. Sender's firmware may not include pubkey in channel messages.">Ping</button>`);
     }
@@ -17163,6 +17173,7 @@
     const safeId    = jsSafe(id);
     const safeRid   = jsSafe(rid);
     const safeName  = jsSafe(name);
+    const pingBusy  = _mcPingBtnDisabled(id, rid);
 
     const pathLine = pathHex
       ? `<div style="font-size:10px;color:var(--muted);margin-top:1px;word-break:break-all;opacity:0.8">${escHtml(pathHex)}</div>`
@@ -17192,8 +17203,8 @@
       <div style="display:flex;gap:6px;margin-top:8px">
         <button class="btn-sm" style="color:var(--mc-color);border-color:rgba(56,189,248,0.4)"
           onclick="doMcDm('${safeId}','${safeRid}','${safeName}')">DM</button>
-        <button class="btn-sm"
-          onclick="doMcPing('${safeId}','${safeRid}','${safeName}')">Ping</button>
+        <button class="btn-sm" data-mc-ping-key="${escHtml(_mcPingNodeKey(id, rid))}"${pingBusy ? ' disabled' : ''}
+          onclick="doMcPing('${safeId}','${safeRid}','${safeName}')">${pingBusy ? 'Pinging…' : 'Ping'}</button>
         ${mcCanRemoteManage(c) ? `<button class="btn-sm" onclick="openMcRemoteManage('${safeId}','${safeRid}','${safeName}')">Manage</button>` : ''}
       </div>`;
     detail.style.display = 'block';
@@ -19894,10 +19905,11 @@
     return parts.join('');
   }
 
-  // ── S555 (Filip): resizable MC activity / MT sense detail pop-up ───────────
+  // ── S555 (Filip): resizable MC activity / MT sense / Ping detail pop-up ────
   // The pop-up is a fixed bottom-right panel (not a Leaflet popup), so it has
-  // no map tip to keep on a point; the two sticky detail kinds share one stored
-  // size, other panel contents (ping, scan, neighbours, …) keep their old size.
+  // no map tip to keep on a point; the three sticky detail kinds (mc-log,
+  // mt-sense, mc-ping) share one stored size, other panel contents (scan,
+  // neighbours, …) keep their old size.
   // The resize grip uses POINTER events, so a finger on the touchscreen and a
   // mouse take the same path; touch-action: none is set on the grip in CSS and
   // pointer capture keeps move/up events on the grip while it slides over the
@@ -19912,7 +19924,8 @@
   const MC_DETAIL_DEFAULT_OVERFLOW_Y = 'auto';
 
   function _mcDetailResizableKind(kind) {
-    return kind === 'mc-log' || kind === 'mt-sense';
+    // S555-Q: Ping shares the same resizable panel mode and stored size.
+    return kind === 'mc-log' || kind === 'mt-sense' || kind === 'mc-ping';
   }
 
   // Largest the pop-up may be: the visible map area (the Leaflet container),
@@ -22745,59 +22758,678 @@
   let _mcStatusReqPending = null;   // {pubkey_pre, timer, onResult?}
   let _mcPingPathActive   = false;  // true while ping-response path is drawn on map
   let _mcPingTracePending = null;   // trace probe sent as part of Ping
+  // S555-S: open Ping requests keyed by radio + target key prefix. The server
+  // allows one Ping per (radio, full key); the UI mirrors it so that node's
+  // Ping buttons show "Pinging…" and stay disabled until the request ends.
+  const MC_PING_INFLIGHT_MSG = 'A Ping to this node is already running.';
+  let _mcPingInFlight = new Set();
+
+  function _mcPingNodeKey(pubkeyPrefix, radioId) {
+    return `${radioId || ''}:${String(pubkeyPrefix || '').slice(0, 12).toLowerCase()}`;
+  }
+
+  function _mcPingBtnDisabled(pubkeyPrefix, radioId) {
+    return _mcPingInFlight.has(_mcPingNodeKey(pubkeyPrefix, radioId));
+  }
+
+  function _mcPingBtnLabel(pubkeyPrefix, radioId) {
+    return _mcPingBtnDisabled(pubkeyPrefix, radioId) ? 'Pinging…' : 'Ping';
+  }
+
+  function _mcSyncPingButtons(pubkeyPrefix, radioId) {
+    const key = _mcPingNodeKey(pubkeyPrefix, radioId);
+    const on = _mcPingInFlight.has(key);
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    document.querySelectorAll('[data-mc-ping-key]').forEach(btn => {
+      if (!btn || (typeof btn.getAttribute === 'function'
+                   && btn.getAttribute('data-mc-ping-key') !== key)) return;
+      btn.disabled = on;
+      btn.textContent = on ? 'Pinging…' : 'Ping';
+    });
+  }
+
+  function _mcPingTargetType(contact) {
+    const n = Number(contact?.type ?? contact?.contact_type ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function _mcPingResponderTarget(contact) {
+    const t = _mcPingTargetType(contact);
+    return t === 2 || t === 3;               // repeater or room server
+  }
+
+  function _mcPingFmtRtt(ms) {
+    if (ms == null || !Number.isFinite(Number(ms))) return '-';
+    const n = Number(ms);
+    return n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${Math.round(n)} ms`;
+  }
+
+  // Synthetic result for the EXISTING falling-star / traces renderer (_mcRxLaunch)
+  // so a Ping uses the same look as the Traces option instead of inventing one.
+  function _mcPingTraceRes(points, payloadType, routeLabel, rssi, snr, hopMeta, totalHops, resolvedHops) {
+    return {
+      points: points,
+      hopMeta: hopMeta || [],
+      row: {
+        payload_type: payloadType,
+        route_type: routeLabel || '',
+        rssi: rssi == null ? null : rssi,
+        snr: snr == null ? null : snr,
+        ts: Math.floor(Date.now() / 1000),
+      },
+      direct: false,
+      sender: null,
+      relayedSender: null,
+      totalHops: Number(totalHops) || 0,
+      resolvedHops: Number(resolvedHops) || 0,
+    };
+  }
+
+  // Request going OUT: draw the known direct out_path immediately. A contact
+  // with an unknown/flood route returns a flood result here, so nothing is
+  // drawn yet — the flood line is only drawn once the reply proves the route.
+  function _mcPingTraceOut(contact, radioId) {
+    if (!_mcRxTracesOn || !leafletMap || !contact) return false;
+    const [rLat, rLon] = _mcSenseRadioPos(radioId);
+    const cLat = contact.latitude ?? contact.lat ?? null;
+    const cLon = contact.longitude ?? contact.lon ?? null;
+    if (rLat == null || rLon == null || cLat == null || cLon == null) return false;
+    const pr = decodeMcPath(contact, rLat, rLon, radioId);
+    if (!pr || pr.flood || !Array.isArray(pr.points) || pr.points.length < 2) return false;
+    const hops = (pr.hops || []).map(h => ({ hash: h.hash, name: h.name }));
+    _mcRxLaunch(_mcPingTraceRes(
+      pr.points, 'REQ', 'ping request', null, null,
+      hops, Number(contact.out_path_len) || 0, hops.length
+    ));
+    return true;
+  }
+
+  // Answer coming BACK: the return route is the RX-log path of the reply
+  // packet, reversed so the falling star travels repeater -> us. Unknown hops
+  // are dropped by the shared decoder exactly as the existing traces do.
+  function _mcPingTraceOnReply(data, contact, radioId, outDrawn) {
+    if (!_mcRxTracesOn || !leafletMap) return;
+    const [rLat, rLon] = _mcSenseRadioPos(radioId);
+    const cLat = contact?.latitude ?? contact?.lat ?? null;
+    const cLon = contact?.longitude ?? contact?.lon ?? null;
+    // S555-Q2: no known route -> trace skipped -> draw nothing at all.
+    if (data?.trace?.state === 'skipped' && Number(contact?.out_path_len) < 0) return;
+    let drewOutNow = !!outDrawn;
+    if (!outDrawn && data?.reachable && rLat != null && rLon != null && cLat != null && cLon != null) {
+      // Flood/unknown outbound: draw out-to-target only now that the reply proved it.
+      _mcRxLaunch(_mcPingTraceRes(
+        [[rLat, rLon], [cLat, cLon]], 'REQ',
+        data?.request?.flood ? 'ping request (flood, route unknown)' : 'ping request',
+        null, null, [], Number(data?.request?.out_path_len) || 0, 0
+      ));
+      drewOutNow = true;
+    }
+    if (!data?.reachable) return;
+    const reply = data.reply || {};
+    const replyPath = {
+      path: reply.reply_path || data.observed_path || '',
+      path_len: reply.reply_path_len != null ? reply.reply_path_len : data.observed_path_len,
+      path_hash_size: reply.reply_path_hash_size != null ? reply.reply_path_hash_size : data.observed_path_hash_size,
+    };
+    let pr = null;
+    if (cLat != null && cLon != null) {
+      pr = decodeMcEventPath(replyPath, cLat, cLon, rLat, rLon, radioId)
+        || decodeMcRelayPath(replyPath, rLat, rLon, radioId);
+    }
+    // S555-Q2: when the TRACE step succeeded, its relay list is the actual
+    // there-and-back route. Draw the answer coming back along it (target ->
+    // relays reversed -> us) even if the anonymous reply carried no RX path.
+    let tracePoints = null;
+    let traceHops = [];
+    if (data?.trace?.state === 'ok' && rLat != null && rLon != null && cLat != null && cLon != null) {
+      const pts = [[cLat, cLon]];
+      const thops = [];
+      const relays = Array.isArray(data.trace.relays) ? data.trace.relays.slice().reverse() : [];
+      relays.forEach(r => {
+        const h = r && r.hash ? String(r.hash) : '';
+        const hc = h ? findMcContactByKeyPrefix(h, radioId) : null;
+        const lat = hc?.latitude ?? hc?.lat ?? null;
+        const lon = hc?.longitude ?? hc?.lon ?? null;
+        if (lat != null && lon != null) {
+          pts.push([lat, lon]);
+          thops.push({ hash: h, name: (r && r.name) || hc?.adv_name || hc?.name || h });
+        }
+      });
+      pts.push([rLat, rLon]);
+      if (pts.length >= 2) { tracePoints = pts; traceHops = thops; }
+    }
+    let points = null;
+    let hops = [];
+    let totalHops = Number(replyPath.path_len) || 0;
+    if (tracePoints) {
+      points = tracePoints;
+      hops = traceHops;
+      totalHops = Math.max(0, points.length - 2);
+    } else if (pr && Array.isArray(pr.points) && pr.points.length >= 2) {
+      points = pr.points.slice().reverse();                    // repeater -> us
+      hops = (pr.hops || []).slice().reverse().map(h => ({ hash: h.hash, name: h.name }));
+      if (replyPath.path_len == null) totalHops = Math.max(0, points.length - 2);
+    } else if (rLat != null && rLon != null && cLat != null && cLon != null) {
+      points = [[cLat, cLon], [rLat, rLon]];
+    }
+    if (!points || points.length < 2) return;
+    const launch = () => _mcRxLaunch(_mcPingTraceRes(
+      points, 'RESPONSE', reply.reply_route_type || 'reply',
+      reply.reply_rssi, reply.reply_snr, hops, totalHops, hops.length
+    ));
+    // If the outbound flood was just drawn, let it leave before the answer returns.
+    if (drewOutNow && !outDrawn) setTimeout(launch, 550);
+    else launch();
+  }
+
+  function _mcPingCompanionHtml(pubkeyPrefix, radioId, name, withTrace) {
+    return `<div style="color:#f59e0b;font-weight:600;margin-bottom:6px">Ping cannot test a companion/chat node</div>
+      <div style="margin-bottom:6px">MeshCore companion nodes do not answer status requests or anonymous owner/clock/region requests. The stock companion firmware only answers telemetry requests (when allowed) and message ACKs.</div>
+      <div style="color:var(--muted);margin-bottom:6px">A Ping therefore cannot prove a companion is reachable without sending traffic. What works: send a DM and wait for its ACK, or press Trace Probe to broadcast one MC trace and see which hops answer.</div>
+      ${withTrace ? '' : _mcTraceProbeButton(pubkeyPrefix, radioId, name)}`;
+  }
+
+  function _mcPingBatPctFromMv(mv) {
+    const n = Number(mv);
+    if (!Number.isFinite(n)) return null;
+    const v = n / 1000;
+    const pct = ((v - 3.30) / (4.20 - 3.30)) * 100;
+    return Math.max(0, Math.min(100, Math.round(pct)));
+  }
+
+  function _mcPingBatPctFromV(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    const pct = ((n - 3.30) / (4.20 - 3.30)) * 100;
+    return Math.max(0, Math.min(100, Math.round(pct)));
+  }
+
+  function _mcPingFmtUptimeShort(secs) {
+    const total = Math.max(0, Math.floor(Number(secs) || 0));
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    if (d) return `${d} d`;
+    if (h) return `${h} h`;
+    if (m) return `${m} m`;
+    return `${total} s`;
+  }
+
+  function _mcPingRegionsHtml(regions) {
+    const reg = regions || null;
+    if (!reg) return '<span style="color:#f59e0b">no answer</span>';
+    if (reg.state === 'skipped') {
+      return `<span style="color:#f59e0b">${escHtml(reg.note || 'skipped: needs a direct route')}</span>`;
+    }
+    if (reg.state === 'limited' || reg.rate_limited) {
+      return `<span style="color:#f59e0b">${escHtml(reg.note || reg.error || 'anonymous request limit reached (4 per 180 s)')}</span>`;
+    }
+    if (reg.state !== 'ok') return '<span style="color:#f59e0b">no answer</span>';
+    const names = Array.isArray(reg.names) ? reg.names : [];
+    if (!names.length) return '<span style="color:var(--muted)">none reported</span>';
+    return names.map(n => `<span style="display:inline-block;background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:1px 7px;margin:2px 3px 0 0;font-family:monospace;font-size:11px">${escHtml(n)}</span>`).join('');
+  }
+
+  function _mcPingClockUtc(clock) {
+    const n = Number(clock);
+    if (!Number.isFinite(n) || n <= 0) return '-';
+    try {
+      const dt = new Date(n * 1000);
+      return dt.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+    } catch (e) { return '-'; }
+  }
+
+  function _mcPingClockHtml(clock) {
+    const c = (clock && typeof clock === 'object') ? clock : null;
+    if (!c) return '<span style="color:#f59e0b">no answer</span>';
+    if (c.state === 'skipped') {
+      return `<span style="color:#f59e0b">${escHtml(c.note || 'skipped: needs a direct route')}</span>`;
+    }
+    if (c.state === 'limited' || c.rate_limited) {
+      return `<span style="color:#f59e0b">${escHtml(c.note || c.error || 'anonymous request limit reached (4 per 180 s)')}</span>`;
+    }
+    if (c.state !== 'ok' || c.clock == null) return '<span style="color:#f59e0b">no answer</span>';
+    const now = Math.floor(Date.now() / 1000);
+    const delta = c.delta_s != null ? Number(c.delta_s) : (Number(c.clock) - now);
+    const wrong = c.wrong != null ? !!c.wrong
+      : (c.clock_wrong != null ? !!c.clock_wrong : Math.abs(delta) > 300);
+    const abs = Math.abs(delta);
+    const diff = abs < 60 ? `${abs} s`
+      : (abs < 3600 ? `${Math.round(abs / 60)} min`
+        : (abs < 86400 ? `${(abs / 3600).toFixed(1)} h` : `${Math.floor(abs / 86400)} d`));
+    const rel = delta === 0 ? 'same as ours' : `${diff} ${delta < 0 ? 'behind' : 'ahead of'} ours`;
+    return `${escHtml(_mcPingClockUtc(c.clock))} · ${escHtml(rel)}`
+      + (wrong ? ' · <span style="color:#ef4444;font-weight:600">clock wrong</span>' : '');
+  }
+
+  function _mcPingSummaryText(d) {
+    // S555-R2: a silent login is never proof that the password was rejected —
+    // the repeater sends no reply both for a password it does not accept and
+    // when it did not hear us. Show the honest wording, never "has a guest
+    // password" as a fact.
+    const ss = d?.status_state || '';
+    if (ss === 'saved_login_no_answer') {
+      return 'No answer to the saved login (wrong password, or not heard).';
+    }
+    if (ss === 'login_no_answer_reachable') {
+      return 'No answer to the guest login: this repeater most likely has a guest password. Status needs a login.';
+    }
+    if (ss === 'login_no_answer_unreachable') {
+      return 'No answer: the repeater did not hear us, or it has a guest password.';
+    }
+    const parts = [];
+    const trace = d?.trace || null;
+    if (trace) {
+      if (trace.state === 'ok' && trace.it_hears_us_snr != null) {
+        parts.push(`Hears us at ${Number(trace.it_hears_us_snr).toFixed(1)} dB`);
+      } else if (trace.state === 'skipped') {
+        parts.push('no known route');
+      } else {
+        parts.push('trace no answer');
+      }
+    }
+    const st = (d?.status && typeof d.status === 'object') ? d.status : null;
+    let mv = (st && st.bat != null) ? Number(st.bat) : null;
+    if ((mv == null || !(mv > 0)) && d?.telemetry && d.telemetry.battery_v != null) {
+      mv = Number(d.telemetry.battery_v) * 1000;
+    }
+    if (mv != null && Number.isFinite(mv) && mv > 0) {
+      const pct = _mcPingBatPctFromMv(mv);
+      parts.push(`battery ${(mv / 1000).toFixed(2)} V (~${pct} %)`);
+    }
+    if (st && st.uptime != null) {
+      parts.push(`up ${_mcPingFmtUptimeShort(st.uptime)}`);
+    }
+    if (!parts.length) return d?.reachable === false ? 'No reply' : 'Ping result';
+    return parts.join(' · ');
+  }
+
+  function _mcPingTelemetryHtml(tel, state, error) {
+    const t = tel || null;
+    const st = state || (t && t.state) || (t ? 'ok' : 'no_answer');
+    if (st === 'needs_login') return '<span style="color:#f59e0b">no answer — status needs a login</span>';
+    if (st !== 'ok' || !t) {
+      const why = error || (t && t.error) || '';
+      return `<span style="color:#f59e0b">no answer${why ? ' — ' + escHtml(why) : ''}</span>`;
+    }
+    const volt = t.battery_v != null ? Number(t.battery_v) : null;
+    const temp = t.mcu_temp_c != null ? Number(t.mcu_temp_c) : null;
+    const bat = volt != null
+      ? `${volt.toFixed(2)} V (~${_mcPingBatPctFromV(volt)} %, approx.)`
+      : '-';
+    const mcu = temp != null ? `${temp.toFixed(1)} °C` : '-';
+    return `Battery ${escHtml(bat)} · MCU temperature ${escHtml(mcu)}`;
+  }
+
+  function _mcPingNeighboursHtml(nb, state, error) {
+    const n = nb || null;
+    const st = state || (n && n.state) || (n ? 'ok' : 'no_answer');
+    if (st === 'needs_login') return '<span style="color:#f59e0b">no answer — status needs a login</span>';
+    if (st !== 'ok' || !n) {
+      const why = error || (n && n.error) || '';
+      return `<span style="color:#f59e0b">no answer${why ? ' — ' + escHtml(why) : ''}</span>`;
+    }
+    const list = Array.isArray(n.list) ? n.list : [];
+    const count = n.count != null ? n.count : list.length;
+    if (!list.length) return `${escHtml(String(count))} neighbours reported`;
+    const strongest = list.slice(0, 5).map(x => {
+      const nm = x.name || x.pubkey || '?';
+      const snr = x.snr != null ? `${Number(x.snr).toFixed(1)} dB SNR` : '-';
+      return `${escHtml(nm)} ${escHtml(snr)}`;
+    }).join(', ');
+    return `${escHtml(String(count))} neighbours · strongest: ${strongest}`;
+  }
+
+  function _mcPingStatusRowsHtml(st, login) {
+    const s = st || {};
+    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+    const th = (label) => `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase">${label}</td></tr>`;
+    const fmtUptime = s => {
+      if (s == null) return '-';
+      const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+      return d ? `${d}d ${h}h` : (h ? `${h}h ${m}m` : `${m}m`);
+    };
+    const batPct = s.bat != null ? _mcPingBatPctFromMv(s.bat) : null;
+    const fmtBat = mv => (mv != null
+      ? `${(Number(mv) / 1000).toFixed(2)} V${batPct != null ? ` (~${batPct} % Li-ion, approx.)` : ''}`
+      : '-');
+    const fmtAt = s => (s != null ? `${s}s` : '-');
+    const loginText = login?.ok
+      ? `${login.source === 'saved' ? 'saved login' : 'blank guest login'}${login.is_admin ? ' · admin' : ' · guest'}`
+      : '';
+    return `<table style="border-collapse:collapse;width:100%">
+      ${th('Status')}
+      ${loginText ? td('Login', escHtml(loginText)) : ''}
+      ${td('Battery', escHtml(fmtBat(s.bat)))}
+      ${td('Uptime', escHtml(fmtUptime(s.uptime)))}
+      ${td('Noise floor', s.noise_floor != null ? escHtml(String(s.noise_floor)) + ' dBm' : '-')}
+      ${td('Last RSSI', s.last_rssi != null ? escHtml(String(s.last_rssi)) + ' dBm' : '-')}
+      ${td('Last SNR', s.last_snr != null ? Number(s.last_snr).toFixed(1) + ' dB' : '-')}
+      ${td('Packets received (rx)', s.nb_recv ?? '-')}
+      ${td('Packets sent (tx)', s.nb_sent ?? '-')}
+      ${td('TX flood / direct (relayed + own)', `${s.sent_flood ?? '-'} / ${s.sent_direct ?? '-'}`)}
+      ${td('RX flood / direct', `${s.recv_flood ?? '-'} / ${s.recv_direct ?? '-'}`)}
+      ${td('Duplicates', `flood ${s.flood_dups ?? '-'} · direct ${s.direct_dups ?? '-'}`)}
+      ${td('Airtime TX / RX', `${fmtAt(s.airtime)} / ${fmtAt(s.rx_airtime)}`)}
+      ${td('TX queue', s.tx_queue_len ?? '-')}
+      ${td('Errors (rx / full)', `${s.recv_errors ?? '-'} / ${s.full_evts ?? s.err_events ?? '-'}`)}
+    </table>`;
+  }
+
+  function _mcPingRenderResult(d, pubkeyPrefix, radioId, name, contact, withTrace) {
+    const title = document.getElementById('mc-statusreq-title');
+    const body = document.getElementById('mc-statusreq-body');
+    if (!body) return;
+    if (title) title.textContent = name;
+    const existingTrace = document.getElementById('mc-ping-trace-block');
+    const traceHtml = existingTrace ? existingTrace.outerHTML : '';
+    if (d.companion || d.status_state === 'unsupported') {
+      body.innerHTML = _mcPingCompanionHtml(pubkeyPrefix, radioId, name, withTrace);
+      return;
+    }
+    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+    const th = (label) => `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase">${label}</td></tr>`;
+    const reachable = d.reachable === true;
+    const anon = d.anonymous || {};
+    const rateLimited = !!d.rate_limited || !!anon.rate_limited;
+    const owner = d.owner || {};
+    const reply = d.reply || {};
+    const rtt = _mcPingFmtRtt(d.rtt_ms);
+    // A reply field is only a fact when the RX row was provably matched to our
+    // packet (dest hash = us, src hash = the repeater). With no match the UI
+    // must say "not captured", never fall back to a guessed route/SNR.
+    const replyCaptured = reply.reply_captured === true
+      || reply.reply_path_len != null
+      || reply.reply_snr != null
+      || reply.reply_rssi != null
+      || !!reply.reply_path;
+    const routeKnown = reply.reply_path_len != null;
+    let pathHtml = '-';
+    let hopList = '';
+    if (reachable) {
+      const logData = {
+        ...d,
+        observed_path: reply.reply_path || '',
+        observed_path_len: reply.reply_path_len,
+        observed_path_hash_size: reply.reply_path_hash_size,
+        observed_snr: reply.reply_snr,
+        last_snr: reply.reply_snr,
+        observed_rssi: reply.reply_rssi,
+      };
+      const entryIdx = _mcAddPingLogEntry(logData, contact, null);
+      const entry = _mcSenseLogEntries[entryIdx] || null;
+      const pathResult = entry?.pathResult || null;
+      pathHtml = (replyCaptured && routeKnown)
+        ? _mcInlineHopPathHtml(entry, pathResult, entryIdx, reply.reply_path || 'direct')
+        : 'not captured';
+      hopList = _mcLogHopListHtml(entry, pathResult, entryIdx);
+      _mcUpdateContactLastSeen(radioId, pubkeyPrefix, {
+        last_rx_path_len: reply.reply_path_len,
+        last_rx_path: reply.reply_path,
+        last_rx_path_hash_size: reply.reply_path_hash_size,
+        snr: reply.reply_snr,
+        rssi: reply.reply_rssi,
+      });
+    }
+    const statusLabel = rateLimited
+      ? '<span style="color:#f59e0b;font-weight:600">Rate limited</span>'
+      : (reachable
+        ? '<span style="color:#22c55e;font-weight:600">Reachable</span>'
+        : '<span style="color:#f59e0b;font-weight:600">No reply</span>');
+
+    // ── Summary line ────────────────────────────────────────────────────────
+    const summaryText = d.summary || _mcPingSummaryText(d);
+    const summaryHtml = `<div class="mc-ping-summary" style="font-weight:600;color:var(--text);margin-bottom:6px">${escHtml(summaryText)}</div>`;
+
+    // ── 1) TRACE section ────────────────────────────────────────────────────
+    const tr = d.trace || null;
+    let traceBody = '';
+    if (tr) {
+      if (tr.state === 'ok') {
+        const it = tr.it_hears_us_snr != null ? `${Number(tr.it_hears_us_snr).toFixed(1)} dB SNR` : '-';
+        const we = tr.we_hear_it_snr != null ? `${Number(tr.we_hear_it_snr).toFixed(1)} dB SNR` : '-';
+        traceBody = `<div style="color:var(--text)">It hears us at <b>${escHtml(it)}</b>, we hear it at <b>${escHtml(we)}</b>.</div>`;
+        if (Array.isArray(tr.relays) && tr.relays.length) {
+          traceBody += `<div style="font-size:11px;color:var(--muted);margin-top:2px">Route: ${tr.relays.map(r => escHtml((r && (r.name || r.hash)) || '?')).join(' → ')}</div>`;
+        }
+      } else if (tr.state === 'skipped') {
+        traceBody = `<div style="color:#f59e0b">${escHtml(tr.reason || tr.note || 'no known route, trace skipped')}</div>`;
+      } else {
+        const why = tr.note || tr.error || '';
+        traceBody = `<div style="color:#f59e0b">no answer${why && why !== 'no answer' ? ' — ' + escHtml(why) : ''}</div>`;
+      }
+    } else {
+      traceBody = '<div style="color:#f59e0b">no answer</div>';
+    }
+    const replyRows = [];
+    if (d.rtt_ms != null) replyRows.push(td('Round trip', escHtml(rtt)));
+    if (reply.reply_snr != null) replyRows.push(td('Reply SNR', Number(reply.reply_snr).toFixed(1) + ' dB'));
+    else if (reachable) replyRows.push(td('Reply SNR', '<span style="color:var(--muted)">not captured</span>'));
+    if (reply.reply_rssi != null) replyRows.push(td('Reply RSSI', escHtml(String(reply.reply_rssi)) + ' dBm'));
+    else if (reachable) replyRows.push(td('Reply RSSI', '<span style="color:var(--muted)">not captured</span>'));
+    if (reachable || reply.reply_path || d.observed_path) replyRows.push(td('Route back', pathHtml));
+    if (reply.reply_path_len != null) replyRows.push(td('Hops', escHtml(mcPathHopLabel(Number(reply.reply_path_len), true))));
+    if (reply.reply_route_type) replyRows.push(td('Route type', escHtml(reply.reply_route_type)));
+    if (replyRows.length) {
+      traceBody += `<table style="border-collapse:collapse;width:100%;margin-top:3px">${replyRows.join('')}</table>`;
+    }
+
+    // ── 2) ANONYMOUS section (owner, clock, regions) ───────────────────────
+    const anonOwner = anon.owner || null;
+    let ownerHtml = '';
+    if (anonOwner) {
+      if (anonOwner.state === 'skipped') {
+        const ownText = (owner.name || owner.owner)
+          ? `${owner.name ? `<b>${escHtml(owner.name)}</b>` : ''}${owner.owner ? (owner.name ? ' — ' : '') + escHtml(owner.owner) : ''}`
+          : '';
+        const note = anonOwner.note || 'skipped: needs a direct route';
+        ownerHtml = ownText
+          ? `${ownText} <span style="color:#f59e0b">(${escHtml(note)})</span>`
+          : `<span style="color:#f59e0b">${escHtml(note)}</span>`;
+      } else if (anonOwner.state === 'limited' || anonOwner.rate_limited) {
+        ownerHtml = `<span style="color:#f59e0b">${escHtml(anonOwner.note || anonOwner.error || 'anonymous request limit reached (4 per 180 s)')}</span>`;
+      } else if (anonOwner.state === 'ok') {
+        ownerHtml = `<b>${escHtml(anonOwner.name || '-')}</b>${anonOwner.owner ? ' — ' + escHtml(anonOwner.owner) : ''}`;
+      } else {
+        ownerHtml = `<span style="color:#f59e0b">no answer${anonOwner.error ? ' — ' + escHtml(anonOwner.error) : ''}</span>`;
+      }
+    } else if (owner.name || owner.owner) {
+      ownerHtml = `${owner.name ? `<b>${escHtml(owner.name)}</b>` : ''}${owner.owner ? (owner.name ? ' — ' : '') + escHtml(owner.owner) : ''}`;
+    } else {
+      ownerHtml = '<span style="color:#f59e0b">no answer</span>';
+    }
+    const clockInfo = anon.clock || (owner && owner.clock > 0
+      ? { state: 'ok', clock: owner.clock, delta_s: null, wrong: null, clock_wrong: null }
+      : null);
+    const clockHtml = _mcPingClockHtml(clockInfo);
+    const regionsHtml = _mcPingRegionsHtml(anon.regions || null);
+
+    // ── 3) GUEST section: login + status + telemetry + neighbours ──────────
+    const login = d.login || null;
+    const statusState = d.status_state || 'not_attempted';
+    const loginText = login?.ok
+      ? `${login.source === 'saved' ? 'saved login' : 'blank guest login'}${login.is_admin ? ' · admin' : ' · guest'}`
+      : '';
+    // LOGIN_OK is the reachability proof: show "it hears us" with the reply's
+    // SNR/RSSI/route/RTT, or "not captured" when no own-reply RX row matched.
+    let loginProofHtml = '';
+    if (login?.ok) {
+      const rep = (login.reply && typeof login.reply === 'object') ? login.reply : {};
+      const lp = [];
+      if (login.rtt_ms != null) lp.push(`RTT ${_mcPingFmtRtt(login.rtt_ms)}`);
+      lp.push(rep.reply_snr != null ? `SNR ${Number(rep.reply_snr).toFixed(1)} dB` : 'SNR not captured');
+      lp.push(rep.reply_rssi != null ? `RSSI ${String(rep.reply_rssi)} dBm` : 'RSSI not captured');
+      if (rep.reply_path_len != null) {
+        const routeTxt = rep.reply_path
+          || (Number(rep.reply_path_len) === 0 ? 'direct' : `${rep.reply_path_len} hops`);
+        lp.push(`route ${routeTxt}`);
+      } else {
+        lp.push('route not captured');
+      }
+      loginProofHtml = `<div class="mc-ping-login-proof" style="color:#22c55e;font-size:12px;margin:2px 0 6px">Login OK — it hears us · ${escHtml(lp.join(' · '))}</div>`;
+    }
+    let statusHtml = '';
+    if (statusState === 'ok' && d.status) {
+      statusHtml = _mcPingStatusRowsHtml(d.status, d.login);
+    } else if (statusState === 'needs_login'
+               || statusState === 'login_no_answer_reachable'
+               || statusState === 'login_no_answer_unreachable'
+               || statusState === 'saved_login_no_answer') {
+      const savedMsg = 'No answer to the saved login (wrong password, or not heard).';
+      const reachableMsg = 'No answer to the guest login: this repeater most likely has a guest password. Status needs a login.';
+      const unreachableMsg = 'No answer: the repeater did not hear us, or it has a guest password.';
+      const why = statusState === 'saved_login_no_answer' ? savedMsg
+        : statusState === 'login_no_answer_reachable' ? reachableMsg
+          : statusState === 'login_no_answer_unreachable' ? unreachableMsg
+            : d.status_message || (login?.source === 'saved'
+              ? savedMsg
+              : (reachable ? reachableMsg : unreachableMsg));
+      const manageBtn = statusState === 'saved_login_no_answer'
+        ? ''
+        : `<button class="btn" onclick="openMcRemoteManage('${jsSafe(pubkeyPrefix || '')}','${jsSafe(radioId || '')}','${jsSafe(name || pubkeyPrefix || 'Ping target')}')" title="Open RPTR Manage to log in to this repeater">Open RPTR Manage</button>`;
+      statusHtml = `<div style="color:#f59e0b;font-weight:600">Status needs a login</div>
+        <div style="color:var(--muted);margin:4px 0 7px">${escHtml(why)}</div>${manageBtn}`;
+    } else if (statusState === 'ok') {
+      statusHtml = '<span style="color:var(--muted)">no answer</span>';
+    } else {
+      const why = d.status_error || d.status_message || '';
+      statusHtml = `<span style="color:#f59e0b">no answer${why ? ' — ' + escHtml(why) : ''}</span>`;
+      if (d.note && d.note !== why) {
+        statusHtml += `<div style="color:var(--muted);font-size:11px;margin-top:2px">${escHtml(d.note)}</div>`;
+      }
+    }
+    const telemetryHtml = _mcPingTelemetryHtml(d.telemetry || null, d.telemetry_state || null, d.telemetry_error || null);
+    const neighboursHtml = _mcPingNeighboursHtml(d.neighbours || null, d.neighbours_state || null, d.neighbours_error || null);
+    const traceButton = (!withTrace && !reachable && !rateLimited)
+      ? _mcTraceProbeButton(pubkeyPrefix, radioId, name) : '';
+
+    body.innerHTML = `${summaryHtml}
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:2px">${statusLabel}</div>
+      <div class="mc-ping-section" style="margin-top:8px;border-top:1px solid var(--border);padding-top:7px">
+        <div style="font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:3px">Trace</div>
+        ${traceBody}
+      </div>
+      <div class="mc-ping-section" style="margin-top:8px;border-top:1px solid var(--border);padding-top:7px">
+        <div style="font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:3px">Anonymous</div>
+        <div><span style="color:var(--muted)">Owner</span>: ${ownerHtml}</div>
+        <div><span style="color:var(--muted)">Clock</span>: ${clockHtml}</div>
+        <div><span style="color:var(--muted)">Regions</span>: ${regionsHtml}</div>
+      </div>
+      <div class="mc-ping-section" style="margin-top:8px;border-top:1px solid var(--border);padding-top:7px">
+        <div style="font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:3px">Guest status</div>
+        ${loginText ? `<div style="margin-bottom:4px">Login: ${escHtml(loginText)}</div>` : ''}
+        ${loginProofHtml}
+        ${statusHtml}
+        <div style="margin-top:6px"><span style="color:var(--muted)">Telemetry</span>: ${telemetryHtml}</div>
+        <div style="margin-top:3px"><span style="color:var(--muted)">Neighbours</span>: ${neighboursHtml}</div>
+      </div>
+      ${hopList}${traceHtml}${traceButton}`;
+  }
 
   async function doMcPing(pubkeyPrefix, radioId, name, withTrace = false) {
     const panel = document.getElementById('mc-statusreq-panel');
     const title = document.getElementById('mc-statusreq-title');
     const body  = document.getElementById('mc-statusreq-body');
     if (!panel) return;
-    // Show panel with pending state
+    // Ping uses the same panel and the same sticky + resizable mode as the
+    // MC activity / MT sense detail pop-ups (S555-Q).
     panel.dataset.detailKind = 'mc-ping';
     _mcDetailApplySize(panel, 'mc-ping');
     title.textContent = name;
-    body.innerHTML = '<span style="color:var(--muted)">Pinging…</span>';
     panel.style.display = '';
-    // Clear any previous timeout and path
-    if (_mcStatusReqPending?.timer) clearTimeout(_mcStatusReqPending.timer);
+    if (_mcStatusReqPending?.timer) { clearTimeout(_mcStatusReqPending.timer); _mcStatusReqPending = null; }
     if (_mcPingPathActive) { showMcHoverPath(null, false); _mcPingPathActive = false; }
-    _mcStatusReqPending = {
-      pubkey_pre: pubkeyPrefix.slice(0, 12),
-      radioId,
-      withTrace,
-      timer: setTimeout(() => {
+    // S555-S: mirror the server's one-Ping-per-node guard in the UI. Any open
+    // request for this radio + node disables its Ping buttons and shows Pinging….
+    const pingMsg = 'A Ping to this node is already running.';
+    const pingKey = (typeof _mcPingNodeKey === 'function')
+      ? _mcPingNodeKey(pubkeyPrefix, radioId)
+      : `${radioId || ''}:${String(pubkeyPrefix || '').slice(0, 12).toLowerCase()}`;
+    const pingState = (typeof _mcPingInFlight !== 'undefined') ? _mcPingInFlight : new Set();
+    const setPingButtons = (on) => {
+      if (typeof _mcSyncPingButtons === 'function') {
+        _mcSyncPingButtons(pubkeyPrefix, radioId);
+        return;
+      }
+      if (typeof document.querySelectorAll !== 'function') return;
+      document.querySelectorAll('[data-mc-ping-key]').forEach(btn => {
+        if (!btn || (typeof btn.getAttribute === 'function'
+                     && btn.getAttribute('data-mc-ping-key') !== pingKey)) return;
+        btn.disabled = on;
+        btn.textContent = on ? 'Pinging…' : 'Ping';
+      });
+    };
+    if (pingState.has(pingKey)) {
+      body.innerHTML = `<span style="color:var(--muted)">${escHtml(pingMsg)}</span>`;
+      return;
+    }
+    body.innerHTML = '<span style="color:var(--muted)">Pinging…</span>';
+    const contact = findMcContactByKeyPrefix(pubkeyPrefix, radioId);
+    const ctype = _mcPingTargetType(contact);
+    if (ctype === 1 || ctype === 4) {
+      // Stock companions/sensors do not answer status or anonymous requests.
+      // Do not transmit anything just to prove that; say so plainly instead.
+      if (withTrace) _mcStartPingTrace(pubkeyPrefix, radioId, name);
+      body.innerHTML = _mcPingCompanionHtml(pubkeyPrefix, radioId, name, withTrace);
+      return;
+    }
+    pingState.add(pingKey);
+    setPingButtons(true);
+    let pendingTimer = null;
+    try {
+      if (withTrace) _mcStartPingTrace(pubkeyPrefix, radioId, name);
+      // S555-Q2: the Trace step only runs when a route is known (direct
+      // neighbour out_path_len 0 or a stored out_path > 0). A flood/unknown
+      // contact is reported as "no known route, trace skipped" and nothing is
+      // drawn. Traces ON: draw the request going OUT immediately when known.
+      const routeKnown = contact != null && Number(contact.out_path_len) >= 0;
+      let outDrawn = false;
+      if (_mcRxTracesOn && routeKnown && _mcPingResponderTarget(contact)) {
+        outDrawn = _mcPingTraceOut(contact, radioId);
+      }
+      pendingTimer = setTimeout(() => {
         const bodyEl = document.getElementById('mc-statusreq-body');
         if (bodyEl?.innerHTML.includes('Pinging')) {
           const traceBlock = document.getElementById('mc-ping-trace-block');
-          const msg = '<span style="color:var(--red)">No status reply arrived. Trace data below may still show the route heard by the mesh.</span>';
-          bodyEl.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : '<span style="color:var(--red)">No status reply or reachability signal arrived. This USB companion firmware may not support remote status responses on this path.</span>';
+          const msg = '<span style="color:var(--red)">No reply arrived before the timeout.</span>';
+          bodyEl.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : msg;
         }
-        _mcStatusReqPending = null;
-      }, 30000)
-    };
-    if (withTrace) _mcStartPingTrace(pubkeyPrefix, radioId, name);
-    try {
-      const r = await fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/statusreq/${encodeURIComponent(pubkeyPrefix)}`, {method: 'POST'});
+      }, 95000);
+      // The blank guest login is never stored here: only a password already
+      // saved by RPTR Manage's Remember checkbox is ever sent back.
+      const savedPw = localStorage.getItem(_mcRemotePasswordKey(pubkeyPrefix, radioId)) || '';
+      const reqBody = savedPw ? { password: savedPw } : {};
+      const r = await fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/ping/${encodeURIComponent(pubkeyPrefix)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(reqBody),
+      });
       const d = await r.json();
-      if (!r.ok) {
-        body.innerHTML = `<span style="color:var(--red)">${escHtml(d.error || 'Request failed.')}</span>`;
-        if (_mcStatusReqPending?.timer) clearTimeout(_mcStatusReqPending.timer);
-        _mcStatusReqPending = null;
-      } else if (!d.response) {
-        // Backend returned without a response — node didn't reply within timeout
-        if (_mcStatusReqPending?.timer) clearTimeout(_mcStatusReqPending.timer);
-        _mcStatusReqPending = null;
-        const traceBlock = document.getElementById('mc-ping-trace-block');
-        const msg = withTrace
-          ? '<span style="color:var(--red)">No STATUS_RESPONSE from node. Trace data below may still show the route heard by the mesh.</span>'
-          : '<span style="color:var(--red)">No STATUS_RESPONSE from node.</span>';
-        const traceBtn = withTrace ? '' : _mcTraceProbeButton(pubkeyPrefix, radioId, name);
-        body.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : `${msg}${traceBtn}`;
+      clearTimeout(pendingTimer);
+      if (r.status === 409 || d?.in_flight) {
+        // Not an error alert: another browser (or OM Lite) is already pinging.
+        body.innerHTML = `<span style="color:var(--muted)">${escHtml(pingMsg)}</span>`;
+        return;
       }
-      // else: response was pushed via SSE before HTTP returned — _mcStatusReqShowResult already handled it
+      if (!r.ok || d.error) {
+        const traceBlock = document.getElementById('mc-ping-trace-block');
+        const msg = `<span style="color:var(--red)">${escHtml(d.error || 'Request failed.')}</span>`;
+        body.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : msg;
+        return;
+      }
+      if (_mcRxTracesOn && (routeKnown || d.trace?.state === 'ok')) {
+        _mcPingTraceOnReply(d, contact, radioId, outDrawn);
+      }
+      _mcPingRenderResult(d, pubkeyPrefix, radioId, name, contact, withTrace);
     } catch(e) {
-      body.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(e.message)}</span>`;
-      if (_mcStatusReqPending?.timer) clearTimeout(_mcStatusReqPending.timer);
-      _mcStatusReqPending = null;
+      if (pendingTimer) clearTimeout(pendingTimer);
+      const traceBlock = document.getElementById('mc-ping-trace-block');
+      const msg = `<span style="color:var(--red)">Error: ${escHtml(e.message)}</span>`;
+      body.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : msg;
+    } finally {
+      if (pendingTimer) clearTimeout(pendingTimer);
+      pingState.delete(pingKey);
+      setPingButtons(false);
     }
   }
 

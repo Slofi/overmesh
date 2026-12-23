@@ -91,6 +91,15 @@ node tests/test_s543_om_info.js
 node tests/test_chat_position_links.js
 node tests/test_om_loc2_shared_position.js
 node tests/test_s555_activity_path_sticky.js
+node tests/test_s555_q_details_label.js
+node tests/test_s555_q_ping_ui.js
+node tests/test_s555_q_ping_browser.js
+node tests/test_s555_q2_ping_ui.js
+node tests/test_s555_q2_ping_browser.js
+node tests/test_s555_r_lite_ping.js
+node tests/test_s555_r_ping_ui.js
+node tests/test_s555_r2_ping_ui.js
+node tests/test_s555_s_ping_inflight_ui.js
 
 # JS lint (no-undef) — the only check that sees client-side ReferenceErrors,
 # which never reach the server journal. It MUST run with the repo as the base

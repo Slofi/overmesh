@@ -511,11 +511,15 @@ assert(api.state().hoverLines.length === 0, 'X must remove the path layers');
 assert(api.map.layers.length === 0, 'no path layer may remain on the map after X');
 assert(api.state().activePath === null, 'X must clear the active path');
 
-// ── 7. Other panel modes still close on a map click (unchanged) ────────────
+// ── 7. Scan/neighbours still close on a map click; Ping is sticky (S555-Q) ──
+panel.dataset.detailKind = 'mc-neighbors';
+panel.style.display = '';
+api.outsideClick({ target: mapTarget() });
+assert(panel.style.display === 'none', 'a neighbours pop-up must still close on a map click');
 panel.dataset.detailKind = 'mc-ping';
 panel.style.display = '';
 api.outsideClick({ target: mapTarget() });
-assert(panel.style.display === 'none', 'a ping pop-up must still close on a map click');
+assert(panel.style.display !== 'none', 'a ping pop-up must stay open on a map click (S555-Q)');
 
 // ── 8. Clicking away from the map (e.g. another tab) still closes as today ─
 api.click(1);  // ALPHA, now at index 1
@@ -561,10 +565,10 @@ function handleHandler(type) {
 R.api.click(0);
 assert(rp.style.display !== 'none', 'resize harness: the activity pop-up must be open');
 assert(rp.classList.contains('mc-detail-resizable'), 'MC activity pop-up must get the resizable class');
-assert(R.api.resizableKind('mc-log') && R.api.resizableKind('mt-sense'),
-  'both the MC activity and its MT sense twin are resizable');
-assert(!R.api.resizableKind('mc-ping') && !R.api.resizableKind('mc-scan-live') && !R.api.resizableKind('mc-neighbors'),
-  'other panel contents are not resizable');
+assert(R.api.resizableKind('mc-log') && R.api.resizableKind('mt-sense') && R.api.resizableKind('mc-ping'),
+  'MC activity, its MT sense twin and Ping are resizable');
+assert(!R.api.resizableKind('mc-scan-live') && !R.api.resizableKind('mc-neighbors'),
+  'scan/neighbours panel contents are not resizable');
 assert(rp.style.width === R.api.defaultWidth,
   `no stored size must keep today's default width, got ${rp.style.width}`);
 assert(R.store[R.api.sizeKey] == null, 'no size is stored just by opening the pop-up');
@@ -695,13 +699,17 @@ for (const ev of ['move', 'zoom', 'dragstart', 'movestart', 'zoomstart', 'moveen
     `resize survives map ${ev}`);
 }
 
-// ── 16. Other panel modes keep today's default size and no grip ─────────────
+// ── 16. Ping shares the resizable size; scan/neighbours keep default ────────
 R.api.applyDetailSize('mc-ping');
-assert(!rp.classList.contains('mc-detail-resizable'), 'ping pop-up must not be resizable');
+assert(rp.classList.contains('mc-detail-resizable'), 'ping pop-up must be resizable (S555-Q)');
+assert(rp.style.width === '580px' && rp.style.height === '350px',
+  `ping pop-up reuses the same stored size, got ${rp.style.width} x ${rp.style.height}`);
+R.api.applyDetailSize('mc-scan-live');
+assert(!rp.classList.contains('mc-detail-resizable'), 'scan pop-up must not be resizable');
 assert(rp.style.width === R.api.defaultWidth && rp.style.height === '' &&
        rp.style.maxHeight === R.api.defaultMaxHeight && rp.style.boxSizing === '' &&
        rp.style.overflowY === 'auto',
-  `ping pop-up must keep the default sizing, got ${rp.style.width} / ${rp.style.height}`);
+  `scan pop-up must keep the default sizing, got ${rp.style.width} / ${rp.style.height}`);
 R.api.applyDetailSize('mt-sense');
 assert(rp.classList.contains('mc-detail-resizable'), 'MT sense twin gets the same resizable mode');
 assert(rp.style.width === '580px' && rp.style.height === '350px',
@@ -736,7 +744,7 @@ assert(extractFunction(src, '_showLogEntryDetail').includes("_mcDetailApplySize(
 assert(extractFunction(src, '_showMtSenseEntryDetail').includes("_mcDetailApplySize(panel, 'mt-sense')"),
   'MT sense twin applies the same resizable mode/size');
 assert(extractFunction(src, 'doMcPing').includes("_mcDetailApplySize(panel, 'mc-ping')"),
-  'ping pop-up resets to the default size');
+  'ping pop-up applies the shared resizable mode/size');
 assert(extractFunction(src, 'doMcNeighbors').includes("_mcDetailApplySize(panel, 'mc-neighbors')"),
   'neighbours pop-up resets to the default size');
 assert(extractFunction(src, '_mcScanLiveShow').includes("_mcDetailApplySize(panel, 'mc-scan-live')"),

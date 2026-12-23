@@ -1833,6 +1833,36 @@ function openNodeDetail(id, type, radioId) {
   openSheet('node-sheet');
 }
 
+function _mcLitePingLine(d) {
+  if (d && d.in_flight) return 'A Ping to this node is already running.';
+  if (!d || d.error) return 'No reply';
+  if (d.status_state === 'saved_login_no_answer') {
+    return 'No answer to the saved login (wrong password, or not heard).';
+  }
+  if (d.status_state === 'login_no_answer_reachable') {
+    return 'No answer to the guest login: this repeater most likely has a guest password. Status needs a login.';
+  }
+  if (d.status_state === 'login_no_answer_unreachable') {
+    return 'No answer: the repeater did not hear us, or it has a guest password.';
+  }
+  if (d.status_state === 'needs_login' || (d.login && d.login.ok === false)) {
+    if (d.login && d.login.source === 'saved') {
+      return 'No answer to the saved login (wrong password, or not heard).';
+    }
+    return d.reachable
+      ? 'No answer to the guest login: this repeater most likely has a guest password. Status needs a login.'
+      : 'No answer: the repeater did not hear us, or it has a guest password.';
+  }
+  if (!d.reachable) return 'No reply';
+  const snr = d.login?.reply?.reply_snr ?? d.trace?.it_hears_us_snr ?? d.reply?.reply_snr ?? null;
+  const batV = d.status?.bat != null
+    ? Number(d.status.bat) / 1000
+    : (d.telemetry?.battery_v != null ? Number(d.telemetry.battery_v) : null);
+  const parts = [snr != null ? `Reachable at ${Number(snr).toFixed(1)} dB` : 'Reachable'];
+  if (batV != null && Number.isFinite(batV) && batV > 0) parts.push(`${batV.toFixed(2)} V`);
+  return parts.join(' · ');
+}
+
 function nodeAction(action) {
   const { id, type, radioId } = S.selectedNode || {};
   if (!id) return;
@@ -1862,12 +1892,25 @@ function nodeAction(action) {
           if (d.ok) addActivity('✓', 'MT ping sent', id);
         }).catch(() => { document.getElementById('ns-result').textContent = 'Error'; });
     } else if (radioId) {
-      fetch(`/api/mc/${encodeURIComponent(radioId)}/statusreq/${encodeURIComponent(id)}`, { method: 'POST' })
-        .then(() => {
-          document.getElementById('ns-result').textContent = 'Status req sent';
-          addActivity('✓', 'MC ping sent', id);
+      const pwKey = `mcRemotePassword:${radioId}:${String(id).slice(0, 12)}`;
+      const savedPw = localStorage.getItem(pwKey) || '';
+      fetch(`/api/mc/${encodeURIComponent(radioId)}/ping/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(savedPw ? { password: savedPw } : {}),
+      })
+        .then(r => r.json().then(d => ({ ok: r.ok, status: r.status, d })))
+        .then(res => {
+          const d = res.d || {};
+          if (res.status === 409 || d.in_flight) {
+            document.getElementById('ns-result').textContent = 'A Ping to this node is already running.';
+            return;
+          }
+          const line = _mcLitePingLine(d);
+          document.getElementById('ns-result').textContent = line;
+          addActivity(d && d.reachable ? '✓' : '·', 'MC Ping: ' + line, id);
         })
-        .catch(() => { document.getElementById('ns-result').textContent = 'Error'; });
+        .catch(() => { document.getElementById('ns-result').textContent = 'No reply'; });
     }
   } else if (action === 'trace') {
     document.getElementById('ns-result').textContent = 'Tracerouting…';

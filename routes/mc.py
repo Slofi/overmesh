@@ -31,7 +31,8 @@ from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
                      get_device_info, set_radio_params, set_tx_power,
                      set_device_name, set_device_coords, set_advert_loc_policy,
                      reboot_device, reboot_device_dtr, get_channels, set_channel,
-                     req_node_status, get_stats, remove_mc_contact,
+                     req_node_status, ping_mc_node, MCPingInFlightError,
+                     get_stats, remove_mc_contact,
                      remove_mc_contact_scoped,
                      send_trace_broadcast, send_discover_req, import_mc_contact, enable_mc_debug,
                      build_mc_trace_path, send_trace_path,
@@ -1269,10 +1270,20 @@ def api_mc_statusreq(radio_id, node_id):
     try:
         result = req_node_status(radio_id, node_id, prime_trace=prime_trace)
         if result:
-            log.info(
-                f"[MC] statusreq sync success: radio={radio_id} node={node_id[:12]} "
-                f"pubkey_pre={result.get('pubkey_pre', '?')}"
-            )
+            # A reachability fallback means the radio only overheard ambient RF:
+            # NO STATUS_RESPONSE came back. Never log that as a sync success
+            # (S555: the journal said success while the node had not answered).
+            if result.get("mode") == "reachability":
+                log.warning(
+                    f"[MC] statusreq got NO STATUS_RESPONSE (reachability fallback only): "
+                    f"radio={radio_id} node={node_id[:12]} "
+                    f"observed_path={result.get('observed_path')!r}"
+                )
+            else:
+                log.info(
+                    f"[MC] statusreq sync success: radio={radio_id} node={node_id[:12]} "
+                    f"pubkey_pre={result.get('pubkey_pre', '?')}"
+                )
             push_to_sse({
                 "type":         "mc_status_response",
                 "radio_id":     radio_id,
@@ -1314,6 +1325,58 @@ def api_mc_statusreq(radio_id, node_id):
         return jsonify({"error": str(e)}), 503
     except Exception as e:
         log.warning(f"[MC] statusreq failed: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@bp.route("/api/mc/<radio_id>/ping/<node_id>", methods=["POST"])
+def api_mc_ping(radio_id, node_id):
+    """S555-R Ping: LOGIN first, logged-in reads, anonymous only if direct, TRACE.
+
+    Steps are independent: LOGIN (saved RPTR Manage password when given, else
+    blank guest; works by flood and LOGIN_OK is the reachability proof with its
+    SNR/RSSI/route/RTT); STATUS, TELEMETRY, NEIGHBOURS and — when the route is
+    still flood — the logged-in REQ_TYPE_GET_OWNER_INFO; anonymous
+    OWNER/clock/REGIONS ONLY when the route is direct (4 per 180 s, skipped
+    without spending a slot otherwise); TRACE when a route is known (often
+    learned from the login PATH_RETURN). The optional `password` body field is
+    only ever the password the browser already stored under RPTR Manage's
+    Remember checkbox; a blank guest login is never stored. A login that gets
+    no answer is never reported as success and never as a refusal: MeshCore's
+    repeater returns 0 from handleLoginReq for a bad password and onAnonDataRecv
+    sends no reply at all, so silence is indistinguishable from "not heard".
+    The result uses a machine-readable status_state: login_no_answer_reachable
+    (another step proved it hears us), login_no_answer_unreachable (nothing
+    answered) or saved_login_no_answer (a saved password got no answer), each
+    with its honest wording.
+    """
+    log.info(f"[MC] ping route called: radio={radio_id} node={node_id[:12] if node_id else '?'}")
+    if not node_id or len(node_id) < 6:
+        return jsonify({"error": "node_id (pubkey prefix) required"}), 400
+    with mc_connections_lock:
+        own_key = _mc_self_full_key(mc_connections.get(radio_id) or {})
+    if own_key and _mc_key_matches_own(node_id, own_key):
+        return jsonify({"error": "Cannot ping this radio's own node."}), 400
+    data = request.get_json(silent=True) or {}
+    password = data.get("password")
+    if password is not None and not isinstance(password, str):
+        return jsonify({"error": "password must be a string"}), 400
+    try:
+        return jsonify(ping_mc_node(radio_id, node_id, password=password))
+    except MCPingInFlightError:
+        # S555-S: one Ping per (radio, target full key) at a time. Refuse before
+        # any RF traffic and let the UI show a plain one-liner.
+        return jsonify({
+            "error": "A Ping to this node is already running.",
+            "in_flight": True,
+        }), 409
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except RuntimeError as e:
+        if "Silent Running" in str(e):
+            return jsonify({"error": str(e)}), 409
+        return jsonify({"error": str(e)}), 503
+    except Exception as e:
+        log.warning(f"[MC] ping failed: {e}")
         return jsonify({"error": str(e)}), 500
 
 

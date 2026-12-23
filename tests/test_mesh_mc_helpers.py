@@ -1906,7 +1906,8 @@ class McRegionDiscoverTests(unittest.TestCase):
                     mesh_mc._mc_query_responder_regions("mc1", mc, "ab" * 32, timeout=3))
                 await asyncio.sleep(0.05)
                 mc.fire(mesh_mc.EventType.BINARY_RESPONSE,
-                        {"data": self._regions_data("si", "europe", "*")})
+                        {"tag": "deadbeef",
+                         "data": self._regions_data("si", "europe", "*")})
                 return await task
 
             names = asyncio.run(runner())
@@ -1941,7 +1942,8 @@ class McRegionDiscoverTests(unittest.TestCase):
                 async def answer():
                     await asyncio.sleep(0.05)
                     try:
-                        cb(SimpleNamespace(payload={"data": next(replies)}))
+                        cb(SimpleNamespace(payload={"tag": "deadbeef",
+                                                    "data": next(replies)}))
                     except StopIteration:
                         pass
                 asyncio.ensure_future(answer())

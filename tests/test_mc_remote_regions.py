@@ -221,12 +221,15 @@ class RegionsReadDiagnosticsTests(_RemoteTestCase):
             def subscribe(self, event_type, callback):
                 calls["event_type"] = event_type
                 if event_payload is not None:
-                    callback(_Event(mesh_mc.EventType.BINARY_RESPONSE, event_payload))
+                    payload = dict(event_payload)
+                    payload.setdefault("tag", "01020304")
+                    callback(_Event(mesh_mc.EventType.BINARY_RESPONSE, payload))
                 return _Sub()
 
             async def send_anon_req(self, contact, req_type, min_timeout=0):
                 calls["sent"] = True
-                return _Event(mesh_mc.EventType.MSG_SENT, {})
+                return _Event(mesh_mc.EventType.MSG_SENT,
+                              {"expected_ack": "01020304"})
 
         mc = _Mc()
         with mock.patch.dict(mesh_mc.mc_connections, self._contacts, clear=True):

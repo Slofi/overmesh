@@ -68,6 +68,9 @@ const fnNames = [
   '_mcPingTargetType', '_mcPingResponderTarget', '_mcPingFmtRtt',
   '_mcPingTraceRes', '_mcPingTraceOut', '_mcPingTraceOnReply',
   '_mcPingBatPctFromMv', '_mcPingBatPctFromV', '_mcPingFmtUptimeShort',
+  '_mcPingFmtSnrSigned', '_mcPingFmtWait', '_mcPingWaitSuffix',
+  '_mcPingTraceIsRelayed', '_mcPingTraceVia', '_mcPingTraceHopText',
+  '_mcPingLoginLabel', '_mcPingStoredRelays', '_mcPingRouteBackInfo',
   '_mcPingRegionsHtml', '_mcPingClockUtc', '_mcPingClockHtml',
   '_mcPingSummaryText', '_mcPingTelemetryHtml', '_mcPingNeighboursHtml',
   '_mcPingCompanionHtml', '_mcPingStatusRowsHtml', '_mcPingRenderResult',
@@ -186,7 +189,8 @@ function buildHarness(opts = {}) {
   assert(html.includes('123 ms'), 'round-trip time must be shown');
   assert(html.includes('8.3 dB'), 'reply SNR must be shown');
   assert(html.includes('-71 dBm'), 'reply RSSI must be shown');
-  assert(html.includes('aabb'), 'route back must show the reply RX-log path');
+  assert(html.includes('stored route (hops not visible in a direct reply)'),
+    'a DIRECT reply path must render as a stored route, never as zero hops');
   assert(html.includes('saved login'), 'status table must say which login was used');
   assert(html.includes('4.10 V'), 'full status must be rendered after login');
   assert(!html.includes('Status needs a login'), 'a successful status must not ask for a login');

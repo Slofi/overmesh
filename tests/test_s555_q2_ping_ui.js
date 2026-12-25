@@ -71,6 +71,9 @@ const fnNames = [
   '_mcPingTargetType', '_mcPingResponderTarget', '_mcPingFmtRtt',
   '_mcPingTraceRes', '_mcPingTraceOut', '_mcPingTraceOnReply',
   '_mcPingBatPctFromMv', '_mcPingBatPctFromV', '_mcPingFmtUptimeShort',
+  '_mcPingFmtSnrSigned', '_mcPingFmtWait', '_mcPingWaitSuffix',
+  '_mcPingTraceIsRelayed', '_mcPingTraceVia', '_mcPingTraceHopText',
+  '_mcPingLoginLabel', '_mcPingStoredRelays', '_mcPingRouteBackInfo',
   '_mcPingRegionsHtml', '_mcPingClockUtc', '_mcPingClockHtml',
   '_mcPingSummaryText', '_mcPingTelemetryHtml', '_mcPingNeighboursHtml',
   '_mcPingCompanionHtml', '_mcPingStatusRowsHtml', '_mcPingRenderResult',
@@ -209,11 +212,12 @@ function fullQ2Result(over = {}) {
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   assert(html.includes('class="mc-ping-summary"') && html.indexOf('mc-ping-summary') < html.indexOf('Trace'),
     'summary line must be at the top, before the sections');
-  assert(text.includes('Hears us at 8.3 dB'), 'summary must show Hears us at X dB');
+  assert(text.includes('Trace via Relay One'),
+    'a relayed trace summary must say Trace via <relay>, not Hears us');
+  assert(!text.includes('Hears us at') && !text.includes('It hears us'),
+    'a relayed trace must not claim it hears us / we hear it');
   assert(text.includes('battery 3.90 V (~67 %)'), 'summary must show battery V and approx %');
   assert(text.includes('up 3 d'), 'summary must show uptime in days');
-  assert(text.includes('It hears us at 8.3 dB SNR') && text.includes('we hear it at 7.5 dB SNR'),
-    'Trace section must show both SNRs');
   assert(text.includes('Relay One'), 'trace route relays rendered');
   assert(html.indexOf('>Trace<') < html.indexOf('>Anonymous<') &&
          html.indexOf('>Anonymous<') < html.indexOf('>Guest status<'),
@@ -221,7 +225,7 @@ function fullQ2Result(over = {}) {
   assert(text.includes('Krim RPTR') && text.includes('Krim team'), 'owner name/owner text shown');
   assert(text.includes('clock wrong'), 'clock more than 5 min off must be flagged');
   assert(text.includes('si') && text.includes('si-lj'), 'regions shown');
-  assert(text.includes('blank guest login'), 'guest login source shown');
+  assert(text.includes('blank login · guest'), 'guest login source shown');
   assert(text.includes('4.10 V') === false && text.includes('3.90 V'), 'battery V shown in status');
   assert(text.includes('~67 % Li-ion, approx.'), 'battery % labelled approx.');
   assert(text.includes('22.5 °C'), 'MCU temperature shown');

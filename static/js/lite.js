@@ -1835,8 +1835,29 @@ function openNodeDetail(id, type, radioId) {
 
 function _mcLitePingLine(d) {
   if (d && d.in_flight) return 'A Ping to this node is already running.';
-  if (!d || d.error) return 'No reply';
+  if (d && d.error) {
+    const err = String(d.error);
+    if (err.toLowerCase().startsWith('not sent:') || /not on the radio/i.test(err)) {
+      return err.startsWith('Not sent:') ? err : `Not sent: ${err}`;
+    }
+    return 'No reply';
+  }
+  if (!d) return 'No reply';
+  if (d.status_state === 'not_sent' || d.not_on_radio) {
+    return d.status_message || d.note || (d.not_on_radio
+      ? 'Not sent: this repeater is not on the radio\'s contact list. Add it to the radio first, then Ping.'
+      : 'Not sent: nothing was transmitted');
+  }
+  if (d.air_packets === 0 && d.reachable !== true) {
+    const why = d.status_message || d.note || '';
+    if (why) return String(why).toLowerCase().startsWith('not sent:') ? String(why) : `Not sent: ${why}`;
+    return 'Not sent: nothing was transmitted';
+  }
+  const typedPw = String(d.login?.password_source || d.login?.source || '').toLowerCase() === 'typed';
   if (d.status_state === 'saved_login_no_answer') {
+    if (typedPw || /^Not saved:/.test(String(d.status_message || d.note || ''))) {
+      return 'Not saved: no answer to this password.';
+    }
     return 'No answer to the saved login (wrong password, or not heard).';
   }
   if (d.status_state === 'login_no_answer_reachable') {
@@ -1846,6 +1867,7 @@ function _mcLitePingLine(d) {
     return 'No answer: the repeater did not hear us, or it has a guest password.';
   }
   if (d.status_state === 'needs_login' || (d.login && d.login.ok === false)) {
+    if (typedPw) return 'Not saved: no answer to this password.';
     if (d.login && d.login.source === 'saved') {
       return 'No answer to the saved login (wrong password, or not heard).';
     }
@@ -1860,7 +1882,85 @@ function _mcLitePingLine(d) {
     : (d.telemetry?.battery_v != null ? Number(d.telemetry.battery_v) : null);
   const parts = [snr != null ? `Reachable at ${Number(snr).toFixed(1)} dB` : 'Reachable'];
   if (batV != null && Number.isFinite(batV) && batV > 0) parts.push(`${batV.toFixed(2)} V`);
+  // S556-U: real backend login results carry password_source; name the role
+  // and password mode (never the password). Legacy shapes without it keep
+  // the exact previous one-line result.
+  const psource = String(d.login?.password_source || '').toLowerCase();
+  if (d.login && d.login.ok && psource) {
+    let role = d.login.role || '';
+    if (!role) {
+      if (d.login.acl_permissions != null && Number.isFinite(Number(d.login.acl_permissions))) {
+        role = ['guest', 'read-only', 'read-write', 'admin'][Number(d.login.acl_permissions) & 3] || 'guest';
+      } else {
+        role = d.login.is_admin ? 'admin' : 'guest';
+      }
+    }
+    parts.push(role);
+    parts.push(`password: ${psource}`);
+  }
   return parts.join(' · ');
+}
+
+// S556-U (Filip): OM Lite's node sheet can enter the repeater's guest/admin
+// password for Ping. Same localStorage key as the full app / RPTR Manage;
+// saved only after LOGIN_OK and only when Remember is checked. Empty clears.
+let _mcLitePingAttempt = null;
+
+function _mcLiteRemotePasswordKey(radioId, id) {
+  return `mcRemotePassword:${radioId || ''}:${String(id || '').slice(0, 12)}`;
+}
+
+function _mcLitePingPasswordControlHtml(radioId, id, opts = {}) {
+  const o = opts || {};
+  let saved = !!o.saved;
+  if (!saved) {
+    try { saved = !!localStorage.getItem(_mcLiteRemotePasswordKey(radioId, id)); }
+    catch (e) { saved = false; }
+  }
+  const placeholder = saved ? 'saved password (leave empty to clear)' : 'guest password';
+  const row = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px">
+      <input id="ns-ping-password" type="password" autocomplete="off" style="width:160px;padding:4px 6px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:var(--text)" placeholder="${esc(placeholder)}" onkeydown="if(event.key==='Enter'){event.preventDefault();_mcLitePingWithPassword();}">
+      <button class="btn btn-sm" type="button" onclick="_mcLitePingWithPassword()" title="Ping again with this password">Ping with password</button>
+      <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)" title="Save only after LOGIN_OK (same Remember rule and key as RPTR Manage)">
+        <input id="ns-ping-password-remember" type="checkbox" checked> Remember
+      </label>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin-top:3px">Leave empty to clear the saved password and use the blank guest login.</div>`;
+  if (o.prominent) {
+    const notSaved = o.typedNoAnswer
+      ? '<div class="mc-ping-password-not-saved" style="color:#f59e0b;font-weight:600;margin-top:4px">Not saved: no answer to this password.</div>'
+      : '';
+    return `<div class="mc-ping-password mc-ping-password-prominent" style="margin-top:8px;padding:8px 10px;border:1px solid #f59e0b;border-radius:6px;background:rgba(245,158,11,.08)">
+      <div style="color:#f59e0b;font-weight:600">This repeater may have a guest password. Enter it to read battery and status.</div>
+      ${row}${notSaved}
+    </div>`;
+  }
+  return `<details class="mc-ping-password" style="margin-top:6px">
+    <summary style="cursor:pointer;color:var(--accent);font-size:11px">Password…</summary>
+    <div style="margin-top:4px">${row}</div>
+  </details>`;
+}
+
+function _mcLitePingRenderHtml(line, d, radioId, id) {
+  const ss = (d && d.status_state) || '';
+  const noAnswer = ss === 'login_no_answer_reachable'
+    || ss === 'login_no_answer_unreachable'
+    || ss === 'saved_login_no_answer';
+  const typedPw = String(d?.login?.password_source || d?.login?.source || '').toLowerCase() === 'typed';
+  return `<div class="mc-lite-ping-line" style="font-family:monospace;white-space:pre-wrap">${esc(line)}</div>`
+    + _mcLitePingPasswordControlHtml(radioId, id, {
+      prominent: noAnswer,
+      typedNoAnswer: noAnswer && typedPw,
+    });
+}
+
+function _mcLitePingWithPassword() {
+  const pwEl = document.getElementById('ns-ping-password');
+  const remEl = document.getElementById('ns-ping-password-remember');
+  const password = pwEl ? String(pwEl.value || '') : '';
+  const remember = remEl ? !!remEl.checked : true;
+  _mcLitePingAttempt = { password, remember };
+  nodeAction('ping');
 }
 
 function nodeAction(action) {
@@ -1892,12 +1992,34 @@ function nodeAction(action) {
           if (d.ok) addActivity('✓', 'MT ping sent', id);
         }).catch(() => { document.getElementById('ns-result').textContent = 'Error'; });
     } else if (radioId) {
-      const pwKey = `mcRemotePassword:${radioId}:${String(id).slice(0, 12)}`;
-      const savedPw = localStorage.getItem(pwKey) || '';
+      // S556-U: a typed password comes from the node sheet's password control
+      // via _mcLitePingAttempt; a normal tap reuses the saved RPTR Manage key.
+      const attempt = (typeof _mcLitePingAttempt !== 'undefined') ? _mcLitePingAttempt : null;
+      if (typeof _mcLitePingAttempt !== 'undefined') _mcLitePingAttempt = null;
+      const pwKey = (typeof _mcLiteRemotePasswordKey === 'function')
+        ? _mcLiteRemotePasswordKey(radioId, id)
+        : `mcRemotePassword:${radioId}:${String(id).slice(0, 12)}`;
+      let reqBody;
+      let typedAttempt = null;
+      if (attempt && typeof attempt === 'object') {
+        const typed = attempt.password == null ? '' : String(attempt.password);
+        const remember = attempt.remember !== false;
+        if (typed === '') {
+          localStorage.removeItem(pwKey);
+          reqBody = {};
+          typedAttempt = { source: 'blank', remember };
+        } else {
+          reqBody = { password: typed, password_source: 'typed' };
+          typedAttempt = { source: 'typed', remember, password: typed, saved: false };
+        }
+      } else {
+        const savedPw = localStorage.getItem(pwKey) || '';
+        reqBody = savedPw ? { password: savedPw } : {};
+      }
       fetch(`/api/mc/${encodeURIComponent(radioId)}/ping/${encodeURIComponent(id)}`, {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify(savedPw ? { password: savedPw } : {}),
+        body: JSON.stringify(reqBody),
       })
         .then(r => r.json().then(d => ({ ok: r.ok, status: r.status, d })))
         .then(res => {
@@ -1906,8 +2028,24 @@ function nodeAction(action) {
             document.getElementById('ns-result').textContent = 'A Ping to this node is already running.';
             return;
           }
+          // Save ONLY after LOGIN_OK and only when Remember is checked.
+          if (typedAttempt && typedAttempt.source === 'typed') {
+            const loginOk = res.ok !== false && !!(d && d.login && d.login.ok);
+            if (loginOk && typedAttempt.remember && typedAttempt.password) {
+              localStorage.setItem(pwKey, typedAttempt.password);
+              typedAttempt.saved = true;
+            } else {
+              typedAttempt.saved = false;
+              if (loginOk && !typedAttempt.remember) localStorage.removeItem(pwKey);
+            }
+          }
           const line = _mcLitePingLine(d);
-          document.getElementById('ns-result').textContent = line;
+          const resEl = document.getElementById('ns-result');
+          if (typeof _mcLitePingRenderHtml === 'function') {
+            resEl.innerHTML = _mcLitePingRenderHtml(line, d, radioId, id);
+          } else {
+            resEl.textContent = line;
+          }
           addActivity(d && d.reachable ? '✓' : '·', 'MC Ping: ' + line, id);
         })
         .catch(() => { document.getElementById('ns-result').textContent = 'No reply'; });

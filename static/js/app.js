@@ -392,7 +392,13 @@
     if (top.id === 'mc-statusreq-panel') {
       const panel = document.getElementById('mc-statusreq-panel');
       const kind = (panel && panel.dataset && panel.dataset.detailKind) || '';
-      if ((kind === 'mc-log' || kind === 'mt-sense' || kind === 'mc-ping')
+      // S555-T2 (Filip): the Ping result window sticks across OM pages/tabs.
+      // The tab buttons are outside the panel, so this capture-phase handler
+      // would otherwise close it before switchTab() runs. Ping closes only with
+      // its own X or Esc; mc-log/mt-sense stay map-only sticky and the other
+      // panel modes keep today's outside-click close.
+      if (kind === 'mc-ping') return;
+      if ((kind === 'mc-log' || kind === 'mt-sense')
           && target && typeof target.closest === 'function' && target.closest('#map')) {
         return;
       }
@@ -19913,11 +19919,14 @@
   // no map tip to keep on a point; the three sticky detail kinds (mc-log,
   // mt-sense, mc-ping) share one stored size, other panel contents (scan,
   // neighbours, …) keep their old size.
-  // The resize grip uses POINTER events, so a finger on the touchscreen and a
-  // mouse take the same path; touch-action: none is set on the grip in CSS and
-  // pointer capture keeps move/up events on the grip while it slides over the
-  // map. The map's drag handler is suspended for the duration of the drag so
-  // the map cannot pan underneath it.
+  // The resize grip is at the panel's TOP-LEFT corner (the panel itself stays
+  // anchored bottom-right), so dragging up/left grows the pop-up and dragging
+  // down/right shrinks it while the right/bottom edges stay put. It uses
+  // POINTER events, so a finger on the touchscreen and a mouse take the same
+  // path; touch-action: none is set on the grip in CSS and pointer capture
+  // keeps move/up events on the grip while it slides over the map. The map's
+  // drag handler is suspended for the duration of the drag so the map cannot
+  // pan underneath it.
   const MC_DETAIL_SIZE_KEY = 'mcDetailPanelSize';
   const MC_DETAIL_MIN_W = 240;
   const MC_DETAIL_MIN_H = 150;
@@ -20084,7 +20093,9 @@
       if (typeof e.preventDefault === 'function') e.preventDefault();
       if (typeof e.stopPropagation === 'function') e.stopPropagation();
       if (!drag) return;
-      const c = _mcDetailClampSize(drag.w + ((e.clientX || 0) - drag.x), drag.h + ((e.clientY || 0) - drag.y));
+      // Top-left grip: moving up/left (negative dx/dy) grows the panel, and the
+      // fixed right/bottom anchors keep its bottom-right edge where it is.
+      const c = _mcDetailClampSize(drag.w - ((e.clientX || 0) - drag.x), drag.h - ((e.clientY || 0) - drag.y));
       drag.moved = true;
       panel.style.width = c.w + 'px';
       panel.style.height = c.h + 'px';
@@ -20128,8 +20139,9 @@
       _mcDetailRefreshMapPopupAnchor();
       return;
     }
-    // The panel itself stops scrolling in resizable mode: the body scrolls
-    // inside it, so the grip stays pinned to the bottom-right corner.
+    // The panel itself stops scrolling in resizable mode: the body reflows and
+    // scrolls inside it when the content is taller, so the grip stays pinned to
+    // the top-left corner and the title/X stay visible.
     panel.style.overflowY = 'hidden';
     const stored = _mcDetailReadSize();
     if (stored) {
@@ -20176,7 +20188,7 @@
     _mcRememberShownPath(entry, entry.pathResult);
 
     const td = (label, val) =>
-      `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+      `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">${label}</td><td>${val}</td></tr>`;
     const th = (label) =>
       `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:0.5px">${label}</td></tr>`;
 
@@ -21415,10 +21427,13 @@
   }
 
   // ---- RPTR status block (S479) -------------------------------------------
-  // Everything here comes from reads a repeater answers as a GUEST (binary
-  // STATUS / OWNER / TELEMETRY / NEIGHBOURS and the anonymous clock request), so
-  // the block is useful without a password. Field names and the clock layout were
-  // confirmed against a live repeater (SI-LJ-Trnovo II) rather than assumed.
+  // Read status sends the binary STATUS / OWNER / TELEMETRY / NEIGHBOURS reads
+  // WITHOUT logging in (mcRemoteRead(false) -> do_login=False). It is not a
+  // guest login: a repeater only answers a radio it already recognizes (for
+  // example after a Login / Login + Read), and one that requires a login or
+  // has a guest password gives no answer. S556-U: the wording says that truth.
+  // Field names and the clock layout were confirmed against a live repeater
+  // (SI-LJ-Trnovo II) rather than assumed.
   function _mcRemoteStatusCacheKey(pubkeyPrefix, radioId) {
     return `rptr_status:${radioId || ''}:${(pubkeyPrefix || '').slice(0, 12)}`;
   }
@@ -21494,11 +21509,11 @@
     const head = (extra = '') => `<div class="rptr-status-head">
         <span class="rptr-status-title">RPTR status</span>
         <span class="rptr-status-when">${escHtml(extra)}</span>
-        <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px" onclick="mcRemoteRead(false)" title="Read status, owner, telemetry and neighbours (no login needed)">Read status</button>
+        <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px" onclick="mcRemoteRead(false)" title="Read status, owner, telemetry and neighbours without logging in (a repeater that requires a login will not answer)">Read status</button>
       </div>`;
     if (!payload || !payload.status) {
       return `<div class="rptr-status">${head('not read yet')}
-        <div class="rptr-status-empty">No status read yet. Press <b>Read status</b> (works without a password) or <b>Login + Read</b>.</div>
+        <div class="rptr-status-empty">No status read yet. Press <b>Read status</b> (no login; a repeater that requires one will not answer) or <b>Login + Read</b>.</div>
       </div>`;
     }
     const st = (payload.status?.ok && payload.status.data) ? payload.status.data : null;
@@ -22293,7 +22308,7 @@
         </label>
         <button class="btn btn-net-mc" onclick="mcRemoteRead(true, true)" title="Authenticate only: no status read. Use ↻ or Read all afterwards.">Login</button>
         <button class="btn btn-net-mc" onclick="mcRemoteRead(true)">Login + Read</button>
-        <button class="btn" onclick="mcRemoteRead(false)" title="Read RPTR status without a password: only works if the repeater allows guest access.">Guest Read</button>
+        <button class="btn" onclick="mcRemoteRead(false)" title="Read RPTR status without logging in: only works if the repeater already answers this radio without a login.">Guest Read</button>
         <button class="btn" onclick="mcRemoteSyncClock()" title="Set the RPTR clock from this host (sends time &lt;epoch&gt;). Only forward: a repeater whose clock is AHEAD cannot be corrected remotely, only with clkreboot.">Sync clock</button>
         <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);padding-bottom:6px" title="Run clock sync automatically after every successful admin login.">
           <input id="mc-remote-auto-clock-sync" type="checkbox" onchange="mcRemoteSetAutoClockSync(this.checked)">
@@ -22304,7 +22319,7 @@
         <b>Login</b>: authenticates only, fast. Use ↻ buttons or Read all to fetch settings after.
         Leave the password <b>empty</b> when this radio is already trusted by the repeater (it sits in the repeater ACL): a blank login succeeds without one.
         <b>Login + Read</b>: authenticates and loads full status + settings.
-        <b>Guest Read</b>: no password, only works if the repeater allows public access.
+        <b>Guest Read</b>: sends the reads without logging in; a repeater that requires a login (or has a guest password) will not answer.
         <b>Sync clock</b> sends <code>time &lt;epoch&gt;</code>: a repeater refuses to move its clock backwards, so this can only correct a clock that is behind. One that is ahead needs <code>clkreboot</code> (resets to 2024-05-15 and reboots).
       </div>
       <div id="mc-remote-result" style="font-size:12px;color:var(--muted);margin-bottom:14px">Not connected.</div>
@@ -22391,7 +22406,12 @@
         body: JSON.stringify(body),
       });
       const d = await r.json();
-      if (!r.ok) throw new Error(d.error || r.status);
+      if (!r.ok) {
+        const err = new Error(d.error || r.status);
+        err.notOnRadio = !!(d.not_on_radio
+          || String(d.error || '').toLowerCase().includes('not on the radio'));
+        throw err;
+      }
       if (login && d.login?.ok) {
         if (remember && password) localStorage.setItem(passwordKey, password);
         mcRemoteReport(loginOnly ? 'login' : 'login + read',
@@ -22413,8 +22433,24 @@
         if (login && d.login?.ok) mcRemoteReadAll();
       }
     } catch (e) {
-      if (out) out.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(e.message)}</span>`;
-      mcRemoteReport(login ? 'login + read' : 'guest read', e.message, 'error');
+      const msg = String(e.message || '');
+      const notOnRadio = e.notOnRadio
+        || msg.toLowerCase().includes('not on the radio');
+      if (out && notOnRadio) {
+        const pk = _mcRemoteManage.pubkeyPrefix || '';
+        const rid = _mcRemoteManage.radioId || '';
+        // S555-T4: show the notice and offer the existing "Add to radio"
+        // action; OM never adds the contact to the radio on its own.
+        const addBtn = (pk && rid)
+          ? `<button class="btn" data-mc-add-to-radio="1" style="margin-left:8px;padding:2px 9px;font-size:11px;white-space:nowrap" onclick="storeMcContact('${jsSafe(pk)}','${jsSafe(rid)}')" title="Add this contact to the radio's contact list">Add to radio</button>`
+          : '';
+        out.innerHTML = `<div class="mc-not-on-radio" style="padding:8px 10px;border:1px solid #f59e0b;border-radius:6px;background:rgba(245,158,11,.08);color:#f59e0b;font-weight:600;display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+          <span>${escHtml(msg)}</span>${addBtn}
+        </div>`;
+      } else if (out) {
+        out.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(msg)}</span>`;
+      }
+      mcRemoteReport(login ? 'login + read' : 'guest read', msg, 'error');
     }
   }
 
@@ -22901,12 +22937,30 @@
       pts.push([rLat, rLon]);
       if (pts.length >= 2) { tracePoints = pts; traceHops = thops; }
     }
+    // A direct-routed reply arrives with path '' (every forwarder removed
+    // itself, Mesh.cpp:78-110/334-342). When TRACE did not answer, draw the
+    // answer along the stored out_path relays instead of a fake direct line.
+    let storedPoints = null;
+    let storedHops = [];
+    const directReply = String(reply.reply_route_type || '').toUpperCase().includes('DIRECT');
+    if (!tracePoints && directReply && contact && Number(contact.out_path_len) > 0
+        && rLat != null && rLon != null && cLat != null && cLon != null) {
+      const cp = decodeMcPath(contact, rLat, rLon, radioId);
+      if (cp && Array.isArray(cp.points) && cp.points.length >= 2) {
+        storedPoints = cp.points.slice().reverse();   // target -> relays -> us
+        storedHops = (cp.hops || []).slice().reverse().map(h => ({ hash: h.hash, name: h.name }));
+      }
+    }
     let points = null;
     let hops = [];
     let totalHops = Number(replyPath.path_len) || 0;
     if (tracePoints) {
       points = tracePoints;
       hops = traceHops;
+      totalHops = Math.max(0, points.length - 2);
+    } else if (storedPoints) {
+      points = storedPoints;
+      hops = storedHops;
       totalHops = Math.max(0, points.length - 2);
     } else if (pr && Array.isArray(pr.points) && pr.points.length >= 2) {
       points = pr.points.slice().reverse();                    // repeater -> us
@@ -22958,19 +23012,204 @@
     return `${total} s`;
   }
 
+  function _mcPingFmtSnrSigned(value) {
+    const n = Number(value);
+    if (value == null || !Number.isFinite(n)) return null;
+    const sign = n < 0 ? -1 : 1;
+    const abs = Math.floor(Math.abs(n) * 10 + 0.5 + 1e-9) / 10;
+    const rounded = sign * abs;
+    return `${rounded >= 0 ? '+' : ''}${rounded.toFixed(1)}`;
+  }
+
+  function _mcPingFmtWait(waitS) {
+    const n = Number(waitS);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const rounded = Math.round(n * 10) / 10;
+    return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)} s`;
+  }
+
+  function _mcPingWaitSuffix(waitS) {
+    const w = _mcPingFmtWait(waitS);
+    return w ? ` within ${w}` : '';
+  }
+
+  function _mcPingTraceIsRelayed(tr) {
+    if (!tr || typeof tr !== 'object') return false;
+    if (tr.relayed === true) return true;
+    if (tr.direct_neighbour === true) return false;
+    if (Array.isArray(tr.relays) && tr.relays.length > 0) return true;
+    if (Array.isArray(tr.hops) && tr.hops.length > 2) return true;
+    return false;
+  }
+
+  function _mcPingTraceVia(tr) {
+    if (!tr || typeof tr !== 'object') return '';
+    if (tr.via_text) return String(tr.via_text);
+    if (Array.isArray(tr.relay_names) && tr.relay_names.length) {
+      return tr.relay_names.join(' → ');
+    }
+    if (Array.isArray(tr.relays) && tr.relays.length) {
+      return tr.relays.map(r => (r && (r.name || r.hash)) || '?').join(' → ');
+    }
+    return '';
+  }
+
+  function _mcPingTraceHopText(tr) {
+    if (!tr || typeof tr !== 'object') return '';
+    if (tr.hop_text) return String(tr.hop_text);
+    if (!Array.isArray(tr.hops) || !tr.hops.length) return '';
+    return tr.hops.map(h => {
+      if (!h || typeof h !== 'object') return '';
+      if (h.label) return String(h.label);
+      const from = h.from || 'us';
+      const to = h.to || 'us';
+      const snr = h.snr != null ? _mcPingFmtSnrSigned(h.snr) : null;
+      return `${from} → ${to}${snr != null ? ` ${snr} dB` : ''}`;
+    }).filter(Boolean).join(' · ');
+  }
+
+  function _mcPingLoginLabel(login) {
+    if (!login || !login.ok) return '';
+    if (login.label) return String(login.label);
+    const source = String(login.source || '').toLowerCase();
+    const psource = String(login.password_source || '').toLowerCase();
+    let role = login.role || '';
+    if (!role) {
+      if (login.acl_permissions != null
+          && Number.isFinite(Number(login.acl_permissions))) {
+        role = ['guest', 'read-only', 'read-write', 'admin'][Number(login.acl_permissions) & 3] || 'guest';
+      } else {
+        role = login.is_admin ? 'admin' : 'guest';
+      }
+    }
+    // S556-U: name the role as before and say which password mode got it
+    // (typed / saved / blank) — never the password. Legacy payloads without
+    // password_source keep the exact previous labels.
+    if (source === 'typed' || psource === 'typed') {
+      return `typed login · ${role} · password: typed`;
+    }
+    if (source === 'saved' || psource === 'saved') {
+      return psource === 'saved'
+        ? `saved login · ${role} · password: saved`
+        : `saved login · ${role}`;
+    }
+    let base;
+    if (role === 'admin') base = 'blank login · known to this repeater as admin';
+    else if (role === 'read-only') base = 'blank login · read-only';
+    else if (role === 'read-write') base = 'blank login · read-write';
+    else base = 'blank login · guest';
+    return psource === 'blank' ? `${base} · password: blank` : base;
+  }
+
+  function _mcPingStoredRelays(d) {
+    const out = [];
+    const tr = d?.trace;
+    if (tr && tr.state === 'ok' && Array.isArray(tr.relays) && tr.relays.length) {
+      tr.relays.forEach(r => {
+        if (!r) return;
+        const h = String(r.hash || '').toLowerCase();
+        let nm = r.name || null;
+        if (!nm && h && typeof findMcContactByKeyPrefix === 'function') {
+          const c = findMcContactByKeyPrefix(h, d?.radio_id);
+          nm = c?.adv_name || c?.name || null;
+        }
+        out.push({ hash: h, name: nm || h || '?' });
+      });
+      return out;
+    }
+    const buckets = [d?.route_after_login, d?.request];
+    for (const b of buckets) {
+      if (!b || b.out_path_len == null) continue;
+      const len = Number(b.out_path_len);
+      if (!Number.isFinite(len) || len < 0) return [];
+      if (len === 0) return [];
+      const size = Number(b.out_path_hash_size || d?.route_back?.out_path_hash_size) || 1;
+      const hex = String(b.out_path || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+      const chars = Math.max(2, size * 2);
+      const n = Math.min(len, Math.floor(hex.length / chars));
+      for (let i = 0; i < n; i++) {
+        const h = hex.slice(i * chars, (i + 1) * chars);
+        let nm = null;
+        if (typeof findMcContactByKeyPrefix === 'function') {
+          const c = findMcContactByKeyPrefix(h, d?.radio_id);
+          nm = c?.adv_name || c?.name || null;
+        }
+        out.push({ hash: h, name: nm || h });
+      }
+      return out;
+    }
+    return out;
+  }
+
+  function _mcPingRouteBackInfo(d, reply, contact) {
+    const rp = reply || d?.reply || {};
+    const routeTypeRaw = String(rp.reply_route_type || '').trim();
+    const routeTypeUp = routeTypeRaw.toUpperCase();
+    const directRouted = routeTypeUp.includes('DIRECT');
+    const rb = (d?.route_back && typeof d.route_back === 'object') ? d.route_back : null;
+    let relays = [];
+    if (rb && Array.isArray(rb.relay_names) && rb.relay_names.length) {
+      relays = rb.relay_names.map((nm, i) => ({
+        name: nm, hash: Array.isArray(rb.relay_hashes) ? (rb.relay_hashes[i] || '') : '',
+      }));
+    } else {
+      relays = _mcPingStoredRelays(d);
+    }
+    if (!relays.length && Array.isArray(rb?.relays)) relays = rb.relays;
+    const via = (rb && rb.via) || relays.map(r => (r && (r.name || r.hash)) || '?').join(' → ');
+    let hops = null;
+    if (rb && rb.hops != null) hops = Number(rb.hops);
+    else if (d?.trace?.state === 'ok' && Array.isArray(d.trace.relays)) hops = d.trace.relays.length;
+    else {
+      const b = d?.route_after_login || d?.request;
+      if (b && b.out_path_len != null) {
+        const n = Number(b.out_path_len);
+        if (Number.isFinite(n) && n >= 0) hops = n;
+      }
+    }
+    if (!Number.isFinite(hops)) hops = null;
+    let hopsText = 'unknown';
+    if (hops != null) {
+      hopsText = hops === 0 ? '0 hops' : `${hops} hop${hops === 1 ? '' : 's'}${via ? ` via ${via}` : ''}`;
+    }
+    if (rb && rb.hops_text) hopsText = String(rb.hops_text);
+    const routeBackText = directRouted
+      ? ((rb && rb.route_back_text)
+          || (`stored route (hops not visible in a direct reply)${via ? ` via ${via}` : ''}`))
+      : '';
+    const routeTypeText = directRouted
+      ? ((rb && rb.route_type_text) || 'direct route (hops not visible)')
+      : (routeTypeRaw || 'unknown');
+    return {
+      directRouted, routeTypeRaw, relays, via, hops, hopsText,
+      routeBackText, routeTypeText,
+    };
+  }
+
   function _mcPingRegionsHtml(regions) {
     const reg = regions || null;
     if (!reg) return '<span style="color:#f59e0b">no answer</span>';
+    if (reg.state === 'not_sent') {
+      return `<span style="color:#f59e0b">${escHtml(reg.note || reg.error || 'Not sent: regions request was not sent')}</span>`;
+    }
     if (reg.state === 'skipped') {
       return `<span style="color:#f59e0b">${escHtml(reg.note || 'skipped: needs a direct route')}</span>`;
     }
     if (reg.state === 'limited' || reg.rate_limited) {
       return `<span style="color:#f59e0b">${escHtml(reg.note || reg.error || 'anonymous request limit reached (4 per 180 s)')}</span>`;
     }
-    if (reg.state !== 'ok') return '<span style="color:#f59e0b">no answer</span>';
-    const names = Array.isArray(reg.names) ? reg.names : [];
-    if (!names.length) return '<span style="color:var(--muted)">none reported</span>';
-    return names.map(n => `<span style="display:inline-block;background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:1px 7px;margin:2px 3px 0 0;font-family:monospace;font-size:11px">${escHtml(n)}</span>`).join('');
+    if (reg.state !== 'ok') {
+      return `<span style="color:#f59e0b">no answer${_mcPingWaitSuffix(reg.wait_s)}</span>`;
+    }
+    // One chip per region: backend returns a list parsed from
+    // RegionMap::exportNamesTo() comma-separated names; split a legacy string
+    // defensively so a glued "*name" never renders as one chip.
+    const names = Array.isArray(reg.names)
+      ? reg.names
+      : (typeof reg.names === 'string' ? reg.names.split(',') : []);
+    const clean = names.map(n => String(n == null ? '' : n).trim()).filter(Boolean);
+    if (!clean.length) return '<span style="color:var(--muted)">none reported</span>';
+    return clean.map(n => `<span style="display:inline-block;background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:1px 7px;margin:2px 3px 0 0;font-family:monospace;font-size:11px">${escHtml(n)}</span>`).join('');
   }
 
   function _mcPingClockUtc(clock) {
@@ -22985,13 +23224,18 @@
   function _mcPingClockHtml(clock) {
     const c = (clock && typeof clock === 'object') ? clock : null;
     if (!c) return '<span style="color:#f59e0b">no answer</span>';
+    if (c.state === 'not_sent') {
+      return `<span style="color:#f59e0b">${escHtml(c.note || c.error || 'Not sent: clock request was not sent')}</span>`;
+    }
     if (c.state === 'skipped') {
       return `<span style="color:#f59e0b">${escHtml(c.note || 'skipped: needs a direct route')}</span>`;
     }
     if (c.state === 'limited' || c.rate_limited) {
       return `<span style="color:#f59e0b">${escHtml(c.note || c.error || 'anonymous request limit reached (4 per 180 s)')}</span>`;
     }
-    if (c.state !== 'ok' || c.clock == null) return '<span style="color:#f59e0b">no answer</span>';
+    if (c.state !== 'ok' || c.clock == null) {
+      return `<span style="color:#f59e0b">no answer${_mcPingWaitSuffix(c.wait_s)}</span>`;
+    }
     const now = Math.floor(Date.now() / 1000);
     const delta = c.delta_s != null ? Number(c.delta_s) : (Number(c.clock) - now);
     const wrong = c.wrong != null ? !!c.wrong
@@ -23011,7 +23255,17 @@
     // when it did not hear us. Show the honest wording, never "has a guest
     // password" as a fact.
     const ss = d?.status_state || '';
+    if (ss === 'not_sent') {
+      return d?.status_message || d?.note || 'Not sent: nothing was transmitted';
+    }
+    if (d && Number(d.air_packets) === 0 && d.reachable === false
+        && (d.status_message || d.note)) {
+      const msg = String(d.status_message || d.note);
+      return msg.toLowerCase().startsWith('not sent:') ? msg : `Not sent: ${msg}`;
+    }
     if (ss === 'saved_login_no_answer') {
+      const typed = String(d?.login?.password_source || d?.login?.source || '').toLowerCase() === 'typed';
+      if (typed) return d?.status_message || 'Not saved: no answer to this password.';
       return 'No answer to the saved login (wrong password, or not heard).';
     }
     if (ss === 'login_no_answer_reachable') {
@@ -23023,12 +23277,17 @@
     const parts = [];
     const trace = d?.trace || null;
     if (trace) {
-      if (trace.state === 'ok' && trace.it_hears_us_snr != null) {
+      if (trace.state === 'ok' && _mcPingTraceIsRelayed(trace)) {
+        const via = _mcPingTraceVia(trace);
+        parts.push(via ? `Trace via ${via}` : 'Trace via relay');
+      } else if (trace.state === 'ok' && trace.it_hears_us_snr != null) {
         parts.push(`Hears us at ${Number(trace.it_hears_us_snr).toFixed(1)} dB`);
       } else if (trace.state === 'skipped') {
         parts.push('no known route');
+      } else if (trace.state === 'not_sent') {
+        parts.push(trace.note || trace.error || 'trace not sent');
       } else {
-        parts.push('trace no answer');
+        parts.push(`trace no answer${_mcPingWaitSuffix(trace.wait_s || trace.timeout_s)}`);
       }
     }
     const st = (d?.status && typeof d.status === 'object') ? d.status : null;
@@ -23043,17 +23302,28 @@
     if (st && st.uptime != null) {
       parts.push(`up ${_mcPingFmtUptimeShort(st.uptime)}`);
     }
-    if (!parts.length) return d?.reachable === false ? 'No reply' : 'Ping result';
+    if (!parts.length) {
+      if (d && Number(d.air_packets) === 0) {
+        return d.note || d.status_message || 'Not sent: nothing was transmitted';
+      }
+      return d?.reachable === false ? 'No reply' : 'Ping result';
+    }
     return parts.join(' · ');
   }
 
-  function _mcPingTelemetryHtml(tel, state, error) {
+  function _mcPingTelemetryHtml(tel, state, error, waitS) {
     const t = tel || null;
     const st = state || (t && t.state) || (t ? 'ok' : 'no_answer');
+    if (st === 'not_sent') {
+      return `<span style="color:#f59e0b">${escHtml(error || (t && (t.note || t.error)) || 'Not sent: telemetry was not sent')}</span>`;
+    }
     if (st === 'needs_login') return '<span style="color:#f59e0b">no answer — status needs a login</span>';
     if (st !== 'ok' || !t) {
       const why = error || (t && t.error) || '';
-      return `<span style="color:#f59e0b">no answer${why ? ' — ' + escHtml(why) : ''}</span>`;
+      const waitTxt = _mcPingWaitSuffix(waitS != null ? waitS : (t && t.wait_s));
+      const detail = (why && String(why).toLowerCase() !== 'no answer')
+        ? ' — ' + escHtml(why) : '';
+      return `<span style="color:#f59e0b">no answer${waitTxt}${detail}</span>`;
     }
     const volt = t.battery_v != null ? Number(t.battery_v) : null;
     const temp = t.mcu_temp_c != null ? Number(t.mcu_temp_c) : null;
@@ -23064,13 +23334,19 @@
     return `Battery ${escHtml(bat)} · MCU temperature ${escHtml(mcu)}`;
   }
 
-  function _mcPingNeighboursHtml(nb, state, error) {
+  function _mcPingNeighboursHtml(nb, state, error, waitS) {
     const n = nb || null;
     const st = state || (n && n.state) || (n ? 'ok' : 'no_answer');
+    if (st === 'not_sent') {
+      return `<span style="color:#f59e0b">${escHtml(error || (n && (n.note || n.error)) || 'Not sent: neighbours request was not sent')}</span>`;
+    }
     if (st === 'needs_login') return '<span style="color:#f59e0b">no answer — status needs a login</span>';
     if (st !== 'ok' || !n) {
       const why = error || (n && n.error) || '';
-      return `<span style="color:#f59e0b">no answer${why ? ' — ' + escHtml(why) : ''}</span>`;
+      const waitTxt = _mcPingWaitSuffix(waitS != null ? waitS : (n && n.wait_s));
+      const detail = (why && String(why).toLowerCase() !== 'no answer')
+        ? ' — ' + escHtml(why) : '';
+      return `<span style="color:#f59e0b">no answer${waitTxt}${detail}</span>`;
     }
     const list = Array.isArray(n.list) ? n.list : [];
     const count = n.count != null ? n.count : list.length;
@@ -23085,7 +23361,7 @@
 
   function _mcPingStatusRowsHtml(st, login) {
     const s = st || {};
-    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">${label}</td><td>${val}</td></tr>`;
     const th = (label) => `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase">${label}</td></tr>`;
     const fmtUptime = s => {
       if (s == null) return '-';
@@ -23097,9 +23373,7 @@
       ? `${(Number(mv) / 1000).toFixed(2)} V${batPct != null ? ` (~${batPct} % Li-ion, approx.)` : ''}`
       : '-');
     const fmtAt = s => (s != null ? `${s}s` : '-');
-    const loginText = login?.ok
-      ? `${login.source === 'saved' ? 'saved login' : 'blank guest login'}${login.is_admin ? ' · admin' : ' · guest'}`
-      : '';
+    const loginText = _mcPingLoginLabel(login);
     return `<table style="border-collapse:collapse;width:100%">
       ${th('Status')}
       ${loginText ? td('Login', escHtml(loginText)) : ''}
@@ -23119,7 +23393,46 @@
     </table>`;
   }
 
-  function _mcPingRenderResult(d, pubkeyPrefix, radioId, name, contact, withTrace) {
+  // S556-U (Filip): enter the repeater's guest (or admin) password right in
+  // the Ping panel. Same localStorage key as RPTR Manage, saved only after
+  // LOGIN_OK and only when Remember is checked. Empty entry clears the saved
+  // password and goes back to the blank guest login. The password itself is
+  // only ever placed in the POST body; it is never rendered back or logged.
+  function _mcPingPasswordControlHtml(pubkeyPrefix, radioId, name, opts = {}) {
+    const o = opts || {};
+    let saved = false;
+    try {
+      if (typeof _mcRemotePasswordKey === 'function') {
+        saved = !!localStorage.getItem(_mcRemotePasswordKey(pubkeyPrefix, radioId));
+      }
+    } catch (e) { saved = false; }
+    const call = `doMcPingWithPassword('${jsSafe(pubkeyPrefix || '')}','${jsSafe(radioId || '')}','${jsSafe(name || pubkeyPrefix || 'Ping target')}',${o.withTrace ? 'true' : 'false'})`;
+    const placeholder = saved ? 'saved password (leave empty to clear)' : 'guest password';
+    const row = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px">
+        <input id="mc-ping-password" class="settings-input" type="password" autocomplete="off" style="width:160px" placeholder="${escHtml(placeholder)}" title="Guest or admin password for this repeater" onkeydown="if(event.key==='Enter'){event.preventDefault();${call};}">
+        <button class="btn" type="button" onclick="${call}" title="Ping again with this password">Ping with password</button>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)" title="Save the password in this browser only after LOGIN_OK (same Remember rule and key as RPTR Manage)">
+          <input id="mc-ping-password-remember" type="checkbox" checked> Remember
+        </label>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:3px">Leave empty to clear the saved password and use the blank guest login.</div>`;
+    if (o.prominent) {
+      const notSaved = o.typedNoAnswer
+        ? '<div class="mc-ping-password-not-saved" style="color:#f59e0b;font-weight:600;margin-top:4px">Not saved: no answer to this password.</div>'
+        : '';
+      return `<div class="mc-ping-password mc-ping-password-prominent" style="margin:6px 0 8px;padding:8px 10px;border:1px solid #f59e0b;border-radius:6px;background:rgba(245,158,11,.08)">
+        <div style="color:#f59e0b;font-weight:600">This repeater may have a guest password. Enter it to read battery and status.</div>
+        ${row}${notSaved}
+      </div>`;
+    }
+    return `<details class="mc-ping-password" style="margin-top:6px">
+      <summary style="cursor:pointer;color:var(--accent);font-size:11px">Password…</summary>
+      <div style="margin-top:4px">${row}</div>
+    </details>`;
+  }
+
+  function _mcPingRenderResult(d, pubkeyPrefix, radioId, name, contact, withTrace,
+                               passwordInfo = null) {
     const title = document.getElementById('mc-statusreq-title');
     const body = document.getElementById('mc-statusreq-body');
     if (!body) return;
@@ -23130,7 +23443,7 @@
       body.innerHTML = _mcPingCompanionHtml(pubkeyPrefix, radioId, name, withTrace);
       return;
     }
-    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">${label}</td><td>${val}</td></tr>`;
     const th = (label) => `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase">${label}</td></tr>`;
     const reachable = d.reachable === true;
     const anon = d.anonymous || {};
@@ -23147,6 +23460,7 @@
       || reply.reply_rssi != null
       || !!reply.reply_path;
     const routeKnown = reply.reply_path_len != null;
+    const routeInfo = _mcPingRouteBackInfo(d, reply, contact);
     let pathHtml = '-';
     let hopList = '';
     if (reachable) {
@@ -23162,9 +23476,20 @@
       const entryIdx = _mcAddPingLogEntry(logData, contact, null);
       const entry = _mcSenseLogEntries[entryIdx] || null;
       const pathResult = entry?.pathResult || null;
-      pathHtml = (replyCaptured && routeKnown)
-        ? _mcInlineHopPathHtml(entry, pathResult, entryIdx, reply.reply_path || 'direct')
-        : 'not captured';
+      if (routeInfo.directRouted) {
+        // A DIRECT reply's path is empty after every forwarder removed itself
+        // (Mesh.cpp:78-110, 334-342). Never render it as zero hops/"direct".
+        pathHtml = escHtml(routeInfo.routeBackText);
+      } else {
+        pathHtml = (replyCaptured && routeKnown)
+          ? _mcInlineHopPathHtml(
+              entry, pathResult, entryIdx,
+              reply.reply_path
+                || (Number(reply.reply_path_len) === 0
+                  ? '0 hops' : mcPathHopLabel(Number(reply.reply_path_len), true))
+            )
+          : 'not captured';
+      }
       hopList = _mcLogHopListHtml(entry, pathResult, entryIdx);
       _mcUpdateContactLastSeen(radioId, pubkeyPrefix, {
         last_rx_path_len: reply.reply_path_len,
@@ -23176,31 +23501,65 @@
     }
     const statusLabel = rateLimited
       ? '<span style="color:#f59e0b;font-weight:600">Rate limited</span>'
-      : (reachable
-        ? '<span style="color:#22c55e;font-weight:600">Reachable</span>'
-        : '<span style="color:#f59e0b;font-weight:600">No reply</span>');
+      : ((d.status_state === 'not_sent' || (Number(d.air_packets) === 0 && !reachable))
+        ? '<span style="color:#f59e0b;font-weight:600">Not sent</span>'
+        : (reachable
+          ? '<span style="color:#22c55e;font-weight:600">Reachable</span>'
+          : '<span style="color:#f59e0b;font-weight:600">No reply</span>'));
 
     // ── Summary line ────────────────────────────────────────────────────────
     const summaryText = d.summary || _mcPingSummaryText(d);
     const summaryHtml = `<div class="mc-ping-summary" style="font-weight:600;color:var(--text);margin-bottom:6px">${escHtml(summaryText)}</div>`;
+    // S555-T4 (Filip): when the target is not on the radio, show the notice
+    // clearly and offer the EXISTING "Add to radio" action (storeMcContact);
+    // OM itself never adds contacts on its own.
+    const notOnRadioText = 'Not sent: this repeater is not on the radio\'s contact list. Add it to the radio first, then Ping.';
+    const notOnRadioMsg = String(d.status_message || d.note || summaryText || '');
+    const notOnRadio = d.not_on_radio === true
+      || notOnRadioMsg === notOnRadioText
+      || notOnRadioMsg.toLowerCase().includes('not on the radio');
+    const addToRadioBtn = (pubkeyPrefix && radioId)
+      ? `<button class="btn" data-mc-add-to-radio="1" style="margin-left:8px;padding:2px 9px;font-size:11px;white-space:nowrap" onclick="storeMcContact('${jsSafe(pubkeyPrefix)}','${jsSafe(radioId)}')" title="Add this contact to the radio's contact list">Add to radio</button>`
+      : '';
+    const notOnRadioHtml = notOnRadio
+      ? `<div class="mc-ping-not-on-radio" style="margin:4px 0 8px;padding:8px 10px;border:1px solid #f59e0b;border-radius:6px;background:rgba(245,158,11,.08);color:#f59e0b;font-weight:600;display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+          <span>${escHtml(notOnRadioMsg || notOnRadioText)}</span>${addToRadioBtn}
+        </div>`
+      : '';
 
     // ── 1) TRACE section ────────────────────────────────────────────────────
     const tr = d.trace || null;
     let traceBody = '';
     if (tr) {
-      if (tr.state === 'ok') {
+      if (tr.state === 'ok' && _mcPingTraceIsRelayed(tr)) {
+        const hopText = _mcPingTraceHopText(tr);
+        const via = _mcPingTraceVia(tr);
+        traceBody = hopText
+          ? `<div style="color:var(--text)">${escHtml(hopText)}</div>`
+          : `<div style="color:var(--text)">Trace via ${escHtml(via || 'relay')}</div>`;
+        if (Array.isArray(tr.relays) && tr.relays.length) {
+          traceBody += `<div style="font-size:11px;color:var(--muted);margin-top:2px">Route: ${tr.relays.map(r => escHtml((r && (r.name || r.hash)) || '?')).join(' → ')}</div>`;
+        }
+      } else if (tr.state === 'ok') {
+        // Direct neighbour: the only case where the first/last hop SNR is
+        // really "it hears us" / "we hear it".
         const it = tr.it_hears_us_snr != null ? `${Number(tr.it_hears_us_snr).toFixed(1)} dB SNR` : '-';
         const we = tr.we_hear_it_snr != null ? `${Number(tr.we_hear_it_snr).toFixed(1)} dB SNR` : '-';
         traceBody = `<div style="color:var(--text)">It hears us at <b>${escHtml(it)}</b>, we hear it at <b>${escHtml(we)}</b>.</div>`;
         if (Array.isArray(tr.relays) && tr.relays.length) {
           traceBody += `<div style="font-size:11px;color:var(--muted);margin-top:2px">Route: ${tr.relays.map(r => escHtml((r && (r.name || r.hash)) || '?')).join(' → ')}</div>`;
         }
+      } else if (tr.state === 'not_sent') {
+        traceBody = `<div style="color:#f59e0b">${escHtml(tr.note || tr.error || 'Not sent: trace was not sent')}</div>`;
       } else if (tr.state === 'skipped') {
         traceBody = `<div style="color:#f59e0b">${escHtml(tr.reason || tr.note || 'no known route, trace skipped')}</div>`;
       } else {
         const why = tr.note || tr.error || '';
-        traceBody = `<div style="color:#f59e0b">no answer${why && why !== 'no answer' ? ' — ' + escHtml(why) : ''}</div>`;
+        const waitTxt = _mcPingWaitSuffix(tr.wait_s || tr.timeout_s || d.trace_wait_s);
+        traceBody = `<div style="color:#f59e0b">no answer${waitTxt}${why && why !== 'no answer' ? ' — ' + escHtml(why) : ''}</div>`;
       }
+    } else if (Number(d.air_packets) === 0) {
+      traceBody = `<div style="color:#f59e0b">${escHtml(d.note || d.status_message || 'Not sent: trace was not sent')}</div>`;
     } else {
       traceBody = '<div style="color:#f59e0b">no answer</div>';
     }
@@ -23211,8 +23570,8 @@
     if (reply.reply_rssi != null) replyRows.push(td('Reply RSSI', escHtml(String(reply.reply_rssi)) + ' dBm'));
     else if (reachable) replyRows.push(td('Reply RSSI', '<span style="color:var(--muted)">not captured</span>'));
     if (reachable || reply.reply_path || d.observed_path) replyRows.push(td('Route back', pathHtml));
-    if (reply.reply_path_len != null) replyRows.push(td('Hops', escHtml(mcPathHopLabel(Number(reply.reply_path_len), true))));
-    if (reply.reply_route_type) replyRows.push(td('Route type', escHtml(reply.reply_route_type)));
+    if (replyCaptured || reachable) replyRows.push(td('Hops', escHtml(routeInfo.hopsText)));
+    if (reply.reply_route_type) replyRows.push(td('Route type', escHtml(routeInfo.routeTypeText)));
     if (replyRows.length) {
       traceBody += `<table style="border-collapse:collapse;width:100%;margin-top:3px">${replyRows.join('')}</table>`;
     }
@@ -23221,7 +23580,9 @@
     const anonOwner = anon.owner || null;
     let ownerHtml = '';
     if (anonOwner) {
-      if (anonOwner.state === 'skipped') {
+      if (anonOwner.state === 'not_sent') {
+        ownerHtml = `<span style="color:#f59e0b">${escHtml(anonOwner.note || anonOwner.error || 'Not sent: owner request was not sent')}</span>`;
+      } else if (anonOwner.state === 'skipped') {
         const ownText = (owner.name || owner.owner)
           ? `${owner.name ? `<b>${escHtml(owner.name)}</b>` : ''}${owner.owner ? (owner.name ? ' — ' : '') + escHtml(owner.owner) : ''}`
           : '';
@@ -23234,10 +23595,14 @@
       } else if (anonOwner.state === 'ok') {
         ownerHtml = `<b>${escHtml(anonOwner.name || '-')}</b>${anonOwner.owner ? ' — ' + escHtml(anonOwner.owner) : ''}`;
       } else {
-        ownerHtml = `<span style="color:#f59e0b">no answer${anonOwner.error ? ' — ' + escHtml(anonOwner.error) : ''}</span>`;
+        const waitTxt = _mcPingWaitSuffix(anonOwner.wait_s);
+        const why = anonOwner.error || '';
+        ownerHtml = `<span style="color:#f59e0b">no answer${waitTxt}${why && why.toLowerCase() !== 'no answer' ? ' — ' + escHtml(why) : ''}</span>`;
       }
     } else if (owner.name || owner.owner) {
       ownerHtml = `${owner.name ? `<b>${escHtml(owner.name)}</b>` : ''}${owner.owner ? (owner.name ? ' — ' : '') + escHtml(owner.owner) : ''}`;
+    } else if (Number(d.air_packets) === 0) {
+      ownerHtml = `<span style="color:#f59e0b">${escHtml(d.note || d.status_message || 'Not sent: owner request was not sent')}</span>`;
     } else {
       ownerHtml = '<span style="color:#f59e0b">no answer</span>';
     }
@@ -23250,9 +23615,9 @@
     // ── 3) GUEST section: login + status + telemetry + neighbours ──────────
     const login = d.login || null;
     const statusState = d.status_state || 'not_attempted';
-    const loginText = login?.ok
-      ? `${login.source === 'saved' ? 'saved login' : 'blank guest login'}${login.is_admin ? ' · admin' : ' · guest'}`
-      : '';
+    const loginText = _mcPingLoginLabel(login);
+    const typedPw = String(login?.password_source || login?.source || '').toLowerCase() === 'typed'
+      || String(passwordInfo?.source || '').toLowerCase() === 'typed';
     // LOGIN_OK is the reachability proof: show "it hears us" with the reply's
     // SNR/RSSI/route/RTT, or "not captured" when no own-reply RX row matched.
     let loginProofHtml = '';
@@ -23263,8 +23628,12 @@
       lp.push(rep.reply_snr != null ? `SNR ${Number(rep.reply_snr).toFixed(1)} dB` : 'SNR not captured');
       lp.push(rep.reply_rssi != null ? `RSSI ${String(rep.reply_rssi)} dBm` : 'RSSI not captured');
       if (rep.reply_path_len != null) {
-        const routeTxt = rep.reply_path
-          || (Number(rep.reply_path_len) === 0 ? 'direct' : `${rep.reply_path_len} hops`);
+        const repInfo = _mcPingRouteBackInfo(d, rep, contact);
+        const routeTxt = repInfo.directRouted
+          ? repInfo.routeBackText
+          : (rep.reply_path
+              || (Number(rep.reply_path_len) === 0
+                ? '0 hops' : `${rep.reply_path_len} hops`));
         lp.push(`route ${routeTxt}`);
       } else {
         lp.push('route not captured');
@@ -23274,6 +23643,10 @@
     let statusHtml = '';
     if (statusState === 'ok' && d.status) {
       statusHtml = _mcPingStatusRowsHtml(d.status, d.login);
+    } else if (statusState === 'not_sent') {
+      const why = d.status_error || d.status_message || d.note || 'Not sent: status was not sent';
+      statusHtml = `<div style="color:#f59e0b;font-weight:600">Not sent</div>
+        <div style="color:var(--muted);margin:4px 0 7px">${escHtml(why)}</div>`;
     } else if (statusState === 'needs_login'
                || statusState === 'login_no_answer_reachable'
                || statusState === 'login_no_answer_unreachable'
@@ -23281,12 +23654,15 @@
       const savedMsg = 'No answer to the saved login (wrong password, or not heard).';
       const reachableMsg = 'No answer to the guest login: this repeater most likely has a guest password. Status needs a login.';
       const unreachableMsg = 'No answer: the repeater did not hear us, or it has a guest password.';
-      const why = statusState === 'saved_login_no_answer' ? savedMsg
+      const typedMsg = 'Not saved: no answer to this password.';
+      const why = statusState === 'saved_login_no_answer'
+        ? (typedPw ? (d.status_message || typedMsg) : savedMsg)
         : statusState === 'login_no_answer_reachable' ? reachableMsg
           : statusState === 'login_no_answer_unreachable' ? unreachableMsg
-            : d.status_message || (login?.source === 'saved'
-              ? savedMsg
-              : (reachable ? reachableMsg : unreachableMsg));
+            : typedPw ? (d.status_message || typedMsg)
+              : d.status_message || (login?.source === 'saved'
+                ? savedMsg
+                : (reachable ? reachableMsg : unreachableMsg));
       const manageBtn = statusState === 'saved_login_no_answer'
         ? ''
         : `<button class="btn" onclick="openMcRemoteManage('${jsSafe(pubkeyPrefix || '')}','${jsSafe(radioId || '')}','${jsSafe(name || pubkeyPrefix || 'Ping target')}')" title="Open RPTR Manage to log in to this repeater">Open RPTR Manage</button>`;
@@ -23296,18 +23672,42 @@
       statusHtml = '<span style="color:var(--muted)">no answer</span>';
     } else {
       const why = d.status_error || d.status_message || '';
-      statusHtml = `<span style="color:#f59e0b">no answer${why ? ' — ' + escHtml(why) : ''}</span>`;
+      const waitTxt = _mcPingWaitSuffix(d.status_wait_s);
+      const detail = (why && String(why).toLowerCase() !== 'no answer')
+        ? ' — ' + escHtml(why) : '';
+      statusHtml = `<span style="color:#f59e0b">no answer${waitTxt}${detail}</span>`;
       if (d.note && d.note !== why) {
         statusHtml += `<div style="color:var(--muted);font-size:11px;margin-top:2px">${escHtml(d.note)}</div>`;
       }
     }
-    const telemetryHtml = _mcPingTelemetryHtml(d.telemetry || null, d.telemetry_state || null, d.telemetry_error || null);
-    const neighboursHtml = _mcPingNeighboursHtml(d.neighbours || null, d.neighbours_state || null, d.neighbours_error || null);
-    const traceButton = (!withTrace && !reachable && !rateLimited)
+    const telemetryHtml = _mcPingTelemetryHtml(
+      d.telemetry || null, d.telemetry_state || null, d.telemetry_error || null,
+      d.telemetry_wait_s != null ? d.telemetry_wait_s : (d.telemetry && d.telemetry.wait_s)
+    );
+    const neighboursHtml = _mcPingNeighboursHtml(
+      d.neighbours || null, d.neighbours_state || null, d.neighbours_error || null,
+      d.neighbours_wait_s != null ? d.neighbours_wait_s : (d.neighbours && d.neighbours.wait_s)
+    );
+    const traceButton = (!withTrace && !reachable && !rateLimited
+      && statusState !== 'not_sent')
       ? _mcTraceProbeButton(pubkeyPrefix, radioId, name) : '';
+    // S556-U: prominent password entry when the login got no answer (the
+    // three no-answer states); otherwise a small collapsible "Password…" link.
+    const noAnswerState = statusState === 'login_no_answer_reachable'
+      || statusState === 'login_no_answer_unreachable'
+      || statusState === 'saved_login_no_answer';
+    let pwControlHtml = '';
+    if (typeof _mcPingPasswordControlHtml === 'function') {
+      pwControlHtml = _mcPingPasswordControlHtml(pubkeyPrefix, radioId, name, {
+        prominent: noAnswerState,
+        typedNoAnswer: noAnswerState && typedPw,
+        withTrace: !!withTrace,
+      });
+    }
 
-    body.innerHTML = `${summaryHtml}
+    body.innerHTML = `${summaryHtml}${notOnRadioHtml}
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:2px">${statusLabel}</div>
+      ${pwControlHtml}
       <div class="mc-ping-section" style="margin-top:8px;border-top:1px solid var(--border);padding-top:7px">
         <div style="font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:3px">Trace</div>
         ${traceBody}
@@ -23329,7 +23729,8 @@
       ${hopList}${traceHtml}${traceButton}`;
   }
 
-  async function doMcPing(pubkeyPrefix, radioId, name, withTrace = false) {
+  async function doMcPing(pubkeyPrefix, radioId, name, withTrace = false,
+                          passwordAttempt = null) {
     const panel = document.getElementById('mc-statusreq-panel');
     const title = document.getElementById('mc-statusreq-title');
     const body  = document.getElementById('mc-statusreq-body');
@@ -23398,10 +23799,30 @@
           bodyEl.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : msg;
         }
       }, 95000);
-      // The blank guest login is never stored here: only a password already
-      // saved by RPTR Manage's Remember checkbox is ever sent back.
-      const savedPw = localStorage.getItem(_mcRemotePasswordKey(pubkeyPrefix, radioId)) || '';
-      const reqBody = savedPw ? { password: savedPw } : {};
+      // S556-U: the password is carried only in the POST body. A normal Ping
+      // reuses the saved RPTR Manage password; the Ping panel's password
+      // control passes a typed attempt (or an empty entry = clear + blank).
+      const pwKey = _mcRemotePasswordKey(pubkeyPrefix, radioId);
+      const attempt = (passwordAttempt && typeof passwordAttempt === 'object')
+        ? passwordAttempt : null;
+      let reqBody;
+      let passwordInfo = null;
+      if (attempt) {
+        const typed = attempt.password == null ? '' : String(attempt.password);
+        const remember = attempt.remember !== false;
+        if (typed === '') {
+          // Empty entry clears the saved password (back to blank guest login).
+          try { localStorage.removeItem(pwKey); } catch (e) { /* storage unavailable */ }
+          reqBody = {};
+          passwordInfo = { source: 'blank', cleared: true, remember };
+        } else {
+          reqBody = { password: typed, password_source: 'typed' };
+          passwordInfo = { source: 'typed', remember, saved: false };
+        }
+      } else {
+        const savedPw = localStorage.getItem(pwKey) || '';
+        reqBody = savedPw ? { password: savedPw } : {};
+      }
       const r = await fetch(BASE_PATH + `/api/mc/${encodeURIComponent(radioId)}/ping/${encodeURIComponent(pubkeyPrefix)}`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -23420,10 +23841,25 @@
         body.innerHTML = traceBlock ? `${msg}${traceBlock.outerHTML}` : msg;
         return;
       }
+      // Save ONLY after LOGIN_OK (guest or admin) and only when RPTR
+      // Manage's Remember rule allows (Remember checked + non-empty). A
+      // typed password that got no answer stays unsaved, and the panel says so.
+      if (passwordInfo && passwordInfo.source === 'typed') {
+        const loginOk = !!(d && d.login && d.login.ok);
+        if (loginOk && passwordInfo.remember && attempt && attempt.password) {
+          try { localStorage.setItem(pwKey, String(attempt.password)); } catch (e) { /* storage unavailable */ }
+          passwordInfo = { ...passwordInfo, saved: true };
+        } else {
+          passwordInfo = { ...passwordInfo, saved: false };
+          if (loginOk && !passwordInfo.remember) {
+            try { localStorage.removeItem(pwKey); } catch (e) { /* storage unavailable */ }
+          }
+        }
+      }
       if (_mcRxTracesOn && (routeKnown || d.trace?.state === 'ok')) {
         _mcPingTraceOnReply(d, contact, radioId, outDrawn);
       }
-      _mcPingRenderResult(d, pubkeyPrefix, radioId, name, contact, withTrace);
+      _mcPingRenderResult(d, pubkeyPrefix, radioId, name, contact, withTrace, passwordInfo);
     } catch(e) {
       if (pendingTimer) clearTimeout(pendingTimer);
       const traceBlock = document.getElementById('mc-ping-trace-block');
@@ -23434,6 +23870,18 @@
       pingState.delete(pingKey);
       setPingButtons(false);
     }
+  }
+
+  // S556-U: "Ping with password" / Enter in the Ping panel's password input.
+  // Reads the typed value and the Remember checkbox, then pings again. An
+  // empty value is passed through so doMcPing clears the saved password and
+  // uses the blank guest login again.
+  async function doMcPingWithPassword(pubkeyPrefix, radioId, name, withTrace = false) {
+    const pwEl = document.getElementById('mc-ping-password');
+    const remEl = document.getElementById('mc-ping-password-remember');
+    const password = pwEl ? String(pwEl.value || '') : '';
+    const remember = remEl ? !!remEl.checked : true;
+    return doMcPing(pubkeyPrefix, radioId, name, withTrace, { password, remember });
   }
 
   function doMcStatus(pk, rid, name) { return doMcPing(pk, rid, name); }  // backward compat
@@ -23482,7 +23930,7 @@
     const body = document.getElementById('mc-statusreq-body');
     if (!body) return;
     if (data.mode === 'reachability' || data.reachable) {
-      const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+      const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">${label}</td><td>${val}</td></tr>`;
       const th = (label) => `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase">${label}</td></tr>`;
       const pingContact = findMcContactByKeyPrefix(data.pubkey_pre || '', data.radio_id);
       const [radioLat, radioLon] = _mcSenseRadioPos(data.radio_id);
@@ -23543,7 +23991,7 @@
     function _fmtUptime(s) { if (!s) return '-'; const h=Math.floor(s/3600),m=Math.floor((s%3600)/60); return h?`${h}h ${m}m`:`${m}m`; }
     function _fmtBat(mv)   { return mv != null ? `${(mv/1000).toFixed(2)} V` : '-'; }
     function _fmtAt(s)     { return s != null ? `${s}s` : '-'; }
-    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">${label}</td><td>${val}</td></tr>`;
+    const td = (label, val) => `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">${label}</td><td>${val}</td></tr>`;
     const th = (label) => `<tr><td colspan="2" style="padding:6px 0 3px;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:0.5px;text-transform:uppercase">${label}</td></tr>`;
     const pingContact = findMcContactByKeyPrefix(data.pubkey_pre || '', data.radio_id);
     const [radioLat, radioLon] = _mcSenseRadioPos(data.radio_id);
@@ -24569,6 +25017,17 @@
     const finalEntry = path[hops];
     const finalSnr = (finalEntry?.snr != null) ? finalEntry.snr : null;
     if (endpointLat != null && endpointLon != null && points.length >= 2) segmentSnrs.push(finalSnr);
+    // TRACE paths are out-and-back (build_mc_trace_path); the final SNR byte is
+    // the last hop back to our radio (companion MyMesh.cpp:855-886). Close the
+    // drawn loop to the radio position so the map follows the real hops.
+    if (finalSnr != null && radioLat != null && radioLon != null
+        && !(endpointLat != null && endpointLon != null) && points.length >= 2) {
+      const last = points[points.length - 1];
+      if (!last || last[0] !== radioLat || last[1] !== radioLon) {
+        segmentSnrs.push(finalSnr);
+        points.push([radioLat, radioLon]);
+      }
+    }
     const pathResult = points.length >= 2 ? { points, partial, kind: 'trace', snr: finalSnr, segmentSnrs, hops: hopMeta } : null;
     return { pathResult, responderContact, finalSnr };
   }
@@ -24620,12 +25079,12 @@
     const traceBlock = `<div id="mc-ping-trace-block" style="margin-top:8px;border-top:1px solid var(--border);padding-top:7px">
       <div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:0.5px;text-transform:uppercase;margin-bottom:4px">Trace Probe</div>
       <table style="border-collapse:collapse;width:100%">
-        <tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">Responder</td><td>${escHtml(responderName || pending?.name || '-')}</td></tr>
-        <tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">Hops</td><td>${mcPathHopLabel(Number(data.path_len || 0), true)}</td></tr>
-        <tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">Path hash</td><td>${pathHashSizeLabel}</td></tr>
-        <tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">Path</td><td>${pathHtml || '-'}</td></tr>
-        ${trace.finalSnr != null ? `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">Final SNR</td><td>${Number(trace.finalSnr).toFixed(1)} dB</td></tr>` : ''}
-        ${warn ? `<tr><td style="padding:2px 10px 2px 0;color:var(--muted);white-space:nowrap">Path note</td><td><span style="color:#f59e0b;font-size:11px">${escHtml(warn)}</span></td></tr>` : ''}
+        <tr><td style="padding:2px 10px 2px 0;color:var(--muted)">Responder</td><td>${escHtml(responderName || pending?.name || '-')}</td></tr>
+        <tr><td style="padding:2px 10px 2px 0;color:var(--muted)">Hops</td><td>${mcPathHopLabel(Number(data.path_len || 0), true)}</td></tr>
+        <tr><td style="padding:2px 10px 2px 0;color:var(--muted)">Path hash</td><td>${pathHashSizeLabel}</td></tr>
+        <tr><td style="padding:2px 10px 2px 0;color:var(--muted)">Path</td><td>${pathHtml || '-'}</td></tr>
+        ${trace.finalSnr != null ? `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">Final SNR</td><td>${Number(trace.finalSnr).toFixed(1)} dB</td></tr>` : ''}
+        ${warn ? `<tr><td style="padding:2px 10px 2px 0;color:var(--muted)">Path note</td><td><span style="color:#f59e0b;font-size:11px">${escHtml(warn)}</span></td></tr>` : ''}
       </table>${hopList}
     </div>`;
     const existing = document.getElementById('mc-ping-trace-block');

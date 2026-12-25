@@ -69,6 +69,9 @@ function extractFunction(text, name) {
 const fnNames = [
   '_mcPingTargetType', '_mcPingResponderTarget', '_mcPingFmtRtt',
   '_mcPingBatPctFromMv', '_mcPingBatPctFromV', '_mcPingFmtUptimeShort',
+  '_mcPingFmtSnrSigned', '_mcPingFmtWait', '_mcPingWaitSuffix',
+  '_mcPingTraceIsRelayed', '_mcPingTraceVia', '_mcPingTraceHopText',
+  '_mcPingLoginLabel', '_mcPingStoredRelays', '_mcPingRouteBackInfo',
   '_mcPingRegionsHtml', '_mcPingClockUtc', '_mcPingClockHtml',
   '_mcPingSummaryText', '_mcPingTelemetryHtml', '_mcPingNeighboursHtml',
   '_mcPingCompanionHtml', '_mcPingStatusRowsHtml', '_mcPingRenderResult',

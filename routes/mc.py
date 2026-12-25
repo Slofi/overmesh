@@ -22,6 +22,7 @@ from config import CONFIG, CONFIG_LOCK, save_config
 from helpers import _as_bool, push_to_sse
 from mesh_mc import (MC_PAYLOAD_TYPE_NAMES, MC_ROUTE_TYPE_NAMES,
                      _apply_rx_copies_to_message,
+                     _mc_redact_secret_obj, _mc_redact_secret_text,
                      _mc_register_sent_channel_watch,
                      _mc_result_expected_ack,
                      _mc_result_suggested_timeout_s,
@@ -1360,8 +1361,26 @@ def api_mc_ping(radio_id, node_id):
     password = data.get("password")
     if password is not None and not isinstance(password, str):
         return jsonify({"error": "password must be a string"}), 400
+    psrc_raw = data.get("password_source")
+    if psrc_raw is not None and not isinstance(psrc_raw, str):
+        return jsonify({"error": "password_source must be a string"}), 400
+    password_source = None
+    if isinstance(password, str) and password:
+        hint = str(psrc_raw or "").strip().lower()
+        if hint in ("typed", "saved"):
+            password_source = hint
+
+    def _redact(text):
+        return _mc_redact_secret_text(text, password)
+
     try:
-        return jsonify(ping_mc_node(radio_id, node_id, password=password))
+        kwargs = {"password": password}
+        if password_source:
+            kwargs["password_source"] = password_source
+        res = ping_mc_node(radio_id, node_id, **kwargs)
+        if isinstance(res, dict):
+            res = _mc_redact_secret_obj(res, password)
+        return jsonify(res)
     except MCPingInFlightError:
         # S555-S: one Ping per (radio, target full key) at a time. Refuse before
         # any RF traffic and let the UI show a plain one-liner.
@@ -1370,14 +1389,16 @@ def api_mc_ping(radio_id, node_id):
             "in_flight": True,
         }), 409
     except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+        return jsonify({"error": _redact(str(e))}), 400
     except RuntimeError as e:
-        if "Silent Running" in str(e):
-            return jsonify({"error": str(e)}), 409
-        return jsonify({"error": str(e)}), 503
+        msg = _redact(str(e))
+        if "Silent Running" in msg:
+            return jsonify({"error": msg}), 409
+        return jsonify({"error": msg}), 503
     except Exception as e:
-        log.warning(f"[MC] ping failed: {e}")
-        return jsonify({"error": str(e)}), 500
+        msg = _redact(str(e))
+        log.warning(f"[MC] ping failed: {msg}")
+        return jsonify({"error": msg}), 500
 
 
 @bp.route("/api/mc/<radio_id>/remote/<node_id>/read", methods=["POST"])
@@ -1395,7 +1416,13 @@ def api_mc_remote_read(radio_id, node_id):
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except RuntimeError as e:
-        return jsonify({"error": str(e)}), 503
+        body = {"error": str(e)}
+        if getattr(e, "not_on_radio", False):
+            # OM never adds contacts by itself: the UI offers the existing
+            # "Add to radio" action beside this notice instead.
+            body["not_on_radio"] = True
+            body["not_sent"] = True
+        return jsonify(body), 503
     except Exception as e:
         log.warning(f"[MC] remote read failed: {e}")
         return jsonify({"error": str(e)}), 500

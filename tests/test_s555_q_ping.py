@@ -205,7 +205,7 @@ class S555QPingBackendTests(unittest.TestCase):
 
     # -- full ping sequence (Q2: trace -> anonymous -> guest, independent) ---
     def _owner_ok(self, order, clock=NOW, name="Krim RPTR", owner="Krim team"):
-        async def fake_owner(config_id, mc, full_key, contact, timeout=8):
+        async def fake_owner(config_id, mc, full_key, contact, timeout=8, **kw):
             order.append("owner")
             return {
                 "reachable": True, "rate_limited": False,

@@ -2687,28 +2687,108 @@
     }
     .mc-route-trace-busy { text-align: left; }
 
-    /* S555 (Filip): the MC activity / MT sense / Ping detail pop-up can be
-       resized from a bottom-right grip (mouse and touch use pointer events).
-       While it is resizable the panel becomes a column and the body scrolls
-       inside it, so the title + X and the grip always stay visible. Other panel
-       contents (scan, neighbours) keep the old inline style and no grip. */
+    /* S555-T3 (Filip): the MC activity / MT sense / Ping detail pop-up is
+       anchored to the bottom-right of the screen, so its resize grip lives in
+       the free TOP-LEFT corner (mouse and touch use pointer events). While it
+       is resizable the panel becomes a column: the header reserves the grip's
+       corner so the title and X stay clear, and the body fills the remaining
+       height and scrolls only when the reflowed content is taller than the
+       panel. Other panel contents (scan, neighbours) keep the old inline style
+       and no grip. */
     #mc-statusreq-panel.mc-detail-resizable {
       display: flex;
       flex-direction: column;
       overflow: hidden;
     }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-head {
+      flex: 0 0 auto;
+      min-width: 0;
+      padding-left: 32px;                    /* the 44px grip sits over the panel's top-left padding */
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-title {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-head .surface-close {
+      flex-shrink: 0;
+    }
     #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body {
       flex: 1 1 auto;
       min-height: 0;
+      min-width: 0;
       overflow: auto;
       padding-right: 4px;
-      padding-bottom: 14px;
+      padding-bottom: 4px;
+      /* Re-fit, never clip: text/tables/buttons wrap to the new width. */
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body table {
+      width: 100%;
+      max-width: 100%;
+      border-collapse: collapse;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body th,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body td {
+      white-space: normal !important;        /* table label cells are generated nowrap */
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      vertical-align: top;
+      /* The global tbody td padding adds 18px of height per row; the popup
+         keeps its own compact 2px rows. */
+      padding: 2px 8px 2px 0;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .contact-detail-grid {
+      grid-template-columns: fit-content(45%) minmax(0, 1fr);
+      min-width: 0;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .contact-detail-grid .k {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .contact-detail-grid .v {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-all;
+    }
+    /* Long node names / paths reflow instead of being ellipsized/nowrap. */
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-hop-focus-name,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-hop-focus-id,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-alt-hop-name,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-alt-hop-unknown,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-alt-hop-idx {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body button,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .btn,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-hop-focus {
+      white-space: normal;
+      max-width: 100%;
+      min-width: 0;
+    }
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-hop-details,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-hop-list,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-ping-section,
+    #mc-statusreq-panel.mc-detail-resizable #mc-statusreq-body .mc-ping-summary {
+      min-width: 0;
+      max-width: 100%;
     }
     #mc-detail-resize-handle {
       display: none;
       position: absolute;
-      right: 0;
-      bottom: 0;
+      left: 0;
+      top: 0;
       /* 44x44 is the finger target; the diagonal hatch stays small and subtle. */
       width: 44px;
       height: 44px;
@@ -2722,11 +2802,11 @@
     #mc-detail-resize-handle::after {
       content: '';
       position: absolute;
-      right: 6px;
-      bottom: 6px;
+      left: 6px;
+      top: 6px;
       width: 14px;
       height: 14px;
-      background: linear-gradient(135deg,
+      background: linear-gradient(315deg,
         transparent 0 36%,
         var(--muted) 36% 44%,
         transparent 44% 58%,

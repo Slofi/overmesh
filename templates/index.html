@@ -2514,7 +2514,7 @@
 
 <!-- MC ping / detail floating panel — lives outside all tabs so it's visible everywhere -->
 <div id="mc-statusreq-panel" style="display:none;position:fixed;bottom:20px;right:12px;z-index:900;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:12px;width:min(460px,calc(100vw - 24px));max-height:70vh;overflow-y:auto;box-shadow:0 2px 12px rgba(0,0,0,.5)">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+  <div id="mc-statusreq-head" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
     <span id="mc-statusreq-title" style="font-weight:600;color:var(--text)"></span>
     <button class="surface-close" type="button" onclick="_closeDetailPanel()" title="Close" aria-label="Close" style="margin-left:12px">&times;</button>
   </div>

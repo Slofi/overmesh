@@ -80,6 +80,9 @@ const fnNames = [
   '_overlayTargetInsideBox', '_overlayTargetInTrigger', '_overlayHandleEscape', '_overlayHandleOutsideClick',
   '_mcPingTargetType', '_mcPingResponderTarget', '_mcPingFmtRtt',
   '_mcPingBatPctFromMv', '_mcPingBatPctFromV', '_mcPingFmtUptimeShort',
+  '_mcPingFmtSnrSigned', '_mcPingFmtWait', '_mcPingWaitSuffix',
+  '_mcPingTraceIsRelayed', '_mcPingTraceVia', '_mcPingTraceHopText',
+  '_mcPingLoginLabel', '_mcPingStoredRelays', '_mcPingRouteBackInfo',
   '_mcPingRegionsHtml', '_mcPingClockUtc', '_mcPingClockHtml',
   '_mcPingSummaryText', '_mcPingTelemetryHtml', '_mcPingNeighboursHtml',
   '_mcPingCompanionHtml', '_mcPingStatusRowsHtml', '_mcPingRenderResult',
@@ -173,12 +176,12 @@ window.addEventListener('load', () => {
     const html = panel.innerHTML || '';
     check(html.includes('mc-ping-summary') && html.indexOf('mc-ping-summary') < html.indexOf('>Trace<'),
       'summary line at the top');
-    check(text.includes('Hears us at 8.3 dB') && text.includes('battery 3.90 V (~67 %)') && text.includes('up 3 d'),
+    check(text.includes('Trace via Relay One') && text.includes('battery 3.90 V (~67 %)') && text.includes('up 3 d'),
       'summary text complete');
     check(html.indexOf('>Trace<') < html.indexOf('>Anonymous<') && html.indexOf('>Anonymous<') < html.indexOf('>Guest status<'),
       'section order Trace -> Anonymous -> Guest status');
-    check(text.includes('It hears us at 8.3 dB SNR') && text.includes('we hear it at 7.5 dB SNR'),
-      'trace there-and-back SNRs');
+    check(!text.includes('It hears us') && !text.includes('we hear it'),
+      'a relayed trace never claims it hears us');
     check(text.includes('Krim RPTR') && text.includes('Krim team'), 'owner info');
     check(text.includes('clock wrong'), 'clock wrong flag');
     check(text.includes('si') && text.includes('si-lj'), 'regions');

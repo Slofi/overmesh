@@ -520,8 +520,17 @@ class S555Q2PingTests(unittest.TestCase):
         res = asyncio.run(mesh_mc._mc_ping_trace_query(
             RADIO, mc, KEY, contact, contacts, {"path_hash_mode": 0},
         ))
-        self.assertEqual(res["it_hears_us_snr"], 3.0, "SNR at the far target")
-        self.assertEqual(res["we_hear_it_snr"], 6.0, "final SNR at our radio")
+        self.assertTrue(res.get("relayed"), "two relays must be reported as a relayed trace")
+        self.assertIsNone(res.get("it_hears_us_snr"),
+                          "with relays the far hop's SNR is not 'it hears us'")
+        self.assertIsNone(res.get("we_hear_it_snr"),
+                          "with relays the final SNR is the last relay -> us link")
+        self.assertEqual(
+            res.get("hop_text"),
+            "us → Relay +1.0 dB · Relay → cc +2.0 dB · cc → Krim RPTR +3.0 dB · "
+            "Krim RPTR → cc +4.0 dB · cc → Relay +5.0 dB · Relay → us +6.0 dB",
+        )
+        self.assertEqual(res.get("via_text"), "Relay → cc")
 
     # -- summary line -------------------------------------------------------
     def test_summary_line_matches_panel_format(self):

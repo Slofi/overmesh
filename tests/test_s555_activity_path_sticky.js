@@ -16,14 +16,17 @@
 //    sticky-on-map behavior.
 //
 // S555 follow-up (Filip): "also, resizable pop-up windows for this, so map is
-// more visible". Pinned too:
-//  - the MC activity (and MT sense twin) pop-up has a bottom-right diagonal
-//    resize grip driven by POINTER events (mouse + touch), with pointer capture
-//    and touch-action: none;
+// more visible", then T3: "the resizer ... is in the wrong corner. It is in
+// lower right one, and should be in upper left corner.. also, resizing should
+// also re-fit the content of the pop-up, not just hide it". Pinned too:
+//  - the MC activity (and MT sense twin) pop-up has a TOP-LEFT diagonal resize
+//    grip driven by POINTER events (mouse + touch), with pointer capture and
+//    touch-action: none; dragging up/left grows the panel and the bottom-right
+//    anchor edge stays put; the head reserves the grip so title/X stay clear;
 //  - the map's drag handler is disabled while the grip is dragged and restored
 //    after (pointerup / pointercancel);
-//  - the new size is applied within min (X + first lines usable) and max
-//    (visible map area) bounds, and the body scrolls inside when smaller;
+//  - the new size is applied within min (240x150) and max (visible map area)
+//    bounds, and the body re-fits/wraps its content and scrolls when taller;
 //  - the chosen size is stored in localStorage under one key and reused when
 //    the pop-up opens again; a stored size that does not fit is clamped;
 //  - any open Leaflet popup has update() called after a resize so its anchor
@@ -217,11 +220,13 @@ function buildHarness() {
   panel.style.height = '';
   panel.style.maxHeight = '70vh';
   panel.style.overflowY = 'auto';
-  panel.getBoundingClientRect = () => ({
-    width: parseFloat(panel.style.width) || 490,
-    height: parseFloat(panel.style.height) || 300,
-    right: 1000, bottom: 760,
-  });
+  // Model the real fixed bottom-right anchor: width/height grow up/left, the
+  // right/bottom edges stay at 1000/760.
+  panel.getBoundingClientRect = () => {
+    const width = parseFloat(panel.style.width) || 490;
+    const height = parseFloat(panel.style.height) || 300;
+    return { width, height, left: 1000 - width, top: 760 - height, right: 1000, bottom: 760 };
+  };
   const titleEl = makeEl('mc-statusreq-title');
   const bodyEl = makeEl('mc-statusreq-body');
   const logEl = makeEl('sense-mc-log');
@@ -595,38 +600,46 @@ assert(R.api.map.draggingEnabled === false && R.api.map.dragDisables === 1,
 assert(rp.style.boxSizing === 'border-box', 'resized panel switches to border-box so width is the visible size');
 assert(rp.style.width === '490px' && rp.style.height === '300px',
   `drag start keeps the current rectangle, got ${rp.style.width} x ${rp.style.height}`);
+const anchorBefore = rp.getBoundingClientRect();
 
-// Drag down-right by 80x60 -> 570x360, within map bounds.
-hMove(pev({ pointerId: 7, clientX: 580, clientY: 460 }));
+// Top-left grip: drag UP-LEFT by 80x60 (negative dx/dy) -> grows to 570x360,
+// and the fixed right/bottom anchor edge does not move.
+hMove(pev({ pointerId: 7, clientX: 420, clientY: 340 }));
 assert(rp.style.width === '570px' && rp.style.height === '360px',
-  `mouse drag applies the new size, got ${rp.style.width} x ${rp.style.height}`);
+  `mouse drag up-left grows the pop-up, got ${rp.style.width} x ${rp.style.height}`);
+const anchorGrown = rp.getBoundingClientRect();
+assert(anchorGrown.right === anchorBefore.right && anchorGrown.bottom === anchorBefore.bottom,
+  'the bottom-right anchor edge stays where it is while the top-left grows');
+assert(anchorGrown.left < anchorBefore.left && anchorGrown.top < anchorBefore.top,
+  'the top-left corner moves up/left when the pop-up grows');
 assert(R.api.map.draggingEnabled === false, 'map dragging stays disabled during the drag');
 
 // A different pointer id must not move it.
-hMove(pev({ pointerId: 9, clientX: 1000, clientY: 1000 }));
+hMove(pev({ pointerId: 9, clientX: 0, clientY: 0 }));
 assert(rp.style.width === '570px' && rp.style.height === '360px',
   'a different pointer id cannot resize the pop-up');
 
-// Oversized drag clamps to the visible map area (700x500 here).
-hMove(pev({ pointerId: 7, clientX: 6000, clientY: 6000 }));
+// Oversized drag up-left clamps to the visible map area (700x500 here).
+hMove(pev({ pointerId: 7, clientX: -5000, clientY: -5000 }));
 assert(rp.style.width === '700px' && rp.style.height === '500px',
   `oversized drag clamps to the map area, got ${rp.style.width} x ${rp.style.height}`);
 
-// Undersized drag clamps to the minimum so X + first lines stay usable.
-hMove(pev({ pointerId: 7, clientX: -5000, clientY: -5000 }));
+// Undersized drag down-right clamps to the minimum so X + first lines stay usable.
+hMove(pev({ pointerId: 7, clientX: 6000, clientY: 6000 }));
 assert(rp.style.width === R.api.minW + 'px' && rp.style.height === R.api.minH + 'px',
   `undersized drag clamps to the minimum, got ${rp.style.width} x ${rp.style.height}`);
 
-// Choose 580x350, and check the Leaflet popup anchor refresh fired on resize.
+// Choose 580x350 (up-left by 90x50 from the 490x300 start), and check the
+// Leaflet popup anchor refresh fired on resize.
 const beforePopupUpdates = R.api.map.popupUpdates;
-hMove(pev({ pointerId: 7, clientX: 590, clientY: 450 }));
+hMove(pev({ pointerId: 7, clientX: 410, clientY: 350 }));
 assert(rp.style.width === '580px' && rp.style.height === '350px',
   `chosen drag size is 580x350, got ${rp.style.width} x ${rp.style.height}`);
 assert(R.api.map.popupUpdates > beforePopupUpdates && layerPopupUpdates > 0,
   'resizing refreshes open Leaflet popup anchors (update())');
 
 // pointerup restores map dragging, releases capture and stores the size.
-hUp(pev({ pointerId: 7, clientX: 590, clientY: 450 }));
+hUp(pev({ pointerId: 7, clientX: 410, clientY: 350 }));
 assert(R.api.map.draggingEnabled === true && R.api.map.dragEnables === 1,
   'map dragging must be restored after the handle drag');
 assert(rh._releases.includes(7), 'pointerup releases pointer capture');
@@ -667,10 +680,10 @@ let touchDown = pev({ pointerId: 11, pointerType: 'touch', clientX: 500, clientY
 hDown(touchDown);
 assert(R.api.map.draggingEnabled === false, 'touch drag disables map dragging too');
 assert(rh._captures.includes(11), 'touch pointer is captured on the grip');
-hMove(pev({ pointerId: 11, pointerType: 'touch', clientX: 520, clientY: 410 }));
+hMove(pev({ pointerId: 11, pointerType: 'touch', clientX: 480, clientY: 390 }));
 assert(rp.style.width === '520px' && rp.style.height === '330px',
-  `touch drag resizes the pop-up, got ${rp.style.width} x ${rp.style.height}`);
-hUp(pev({ pointerId: 11, pointerType: 'touch', clientX: 520, clientY: 410 }));
+  `touch drag up-left grows the pop-up, got ${rp.style.width} x ${rp.style.height}`);
+hUp(pev({ pointerId: 11, pointerType: 'touch', clientX: 480, clientY: 390 }));
 assert(R.api.map.draggingEnabled === true, 'touch pointerup restores map dragging');
 assert(R.store[R.api.sizeKey] === JSON.stringify({ w: 520, h: 330 }),
   'touch-chosen size is remembered');
@@ -716,27 +729,57 @@ assert(rp.style.width === '580px' && rp.style.height === '350px',
   `MT sense twin reuses the same stored size, got ${rp.style.width} x ${rp.style.height}`);
 
 // ── 17. Markup, CSS and call sites ──────────────────────────────────────────
-assert(/<div id="mc-statusreq-panel"[\s\S]*?<div id="mc-statusreq-body"[\s\S]*?<div id="mc-detail-resize-handle"/.test(tpl),
-  'the resize grip must sit inside the MC detail panel after its body');
+assert(/<div id="mc-statusreq-panel"[\s\S]*?<div id="mc-statusreq-head"[\s\S]*?<div id="mc-statusreq-body"[\s\S]*?<div id="mc-detail-resize-handle"/.test(tpl),
+  'the resize grip must sit inside the MC detail panel after its body, under a head row');
 assert(/id="mc-detail-resize-handle"[^>]*class="mc-detail-resize-handle"[^>]*title="Drag to resize"/.test(tpl),
   'the grip must be labelled for dragging');
 const gripCss = (css.match(/#mc-detail-resize-handle\s*\{([^}]*)\}/) || [])[1] || '';
 assert(gripCss, '#mc-detail-resize-handle CSS rule exists');
-assert(/position:\s*absolute/.test(gripCss) && /right:\s*0/.test(gripCss) && /bottom:\s*0/.test(gripCss),
-  'the grip sits at the bottom-right corner of the pop-up');
+assert(/position:\s*absolute/.test(gripCss) && /left:\s*0/.test(gripCss) && /top:\s*0/.test(gripCss),
+  'the grip sits at the top-left corner of the pop-up');
+assert(!/right:\s*0/.test(gripCss) && !/bottom:\s*0/.test(gripCss),
+  'the grip is not at the old bottom-right corner');
 const gripW = parseInt((gripCss.match(/width:\s*(\d+)px/) || [])[1], 10);
 const gripH = parseInt((gripCss.match(/height:\s*(\d+)px/) || [])[1], 10);
 assert(gripW >= 40 && gripH >= 40, `the grip is finger-sized (>=40x40), got ${gripW}x${gripH}`);
 assert(/touch-action:\s*none/.test(gripCss), 'the grip sets touch-action: none');
 assert(/cursor:\s*nwse-resize/.test(gripCss), 'the grip shows the diagonal resize cursor');
 const gripAfter = (css.match(/#mc-detail-resize-handle::after\s*\{([^}]*)\}/) || [])[1] || '';
-assert(/linear-gradient/.test(gripAfter), 'the grip has the usual diagonal hatch');
+assert(/linear-gradient/.test(gripAfter) && /left:\s*6px/.test(gripAfter) && /top:\s*6px/.test(gripAfter),
+  'the grip has the diagonal hatch drawn in the top-left corner');
+assert(!/right:\s*6px/.test(gripAfter) && !/bottom:\s*6px/.test(gripAfter),
+  'the hatch is not drawn in the old bottom-right corner');
+// The head row reserves room for the 44px grip so it never covers the title;
+// the X stays pinned to the right.
+const headCss = (css.match(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-head\s*\{([^}]*)\}/) || [])[1] || '';
+assert(headCss && /padding-left:\s*(\d+)px/.test(headCss) &&
+  parseInt((headCss.match(/padding-left:\s*(\d+)px/) || [])[1], 10) >= 30,
+  'the head row leaves room for the top-left grip so the title is not covered');
+const headTitleCss = (css.match(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-title\s*\{([^}]*)\}/) || [])[1] || '';
+assert(/min-width:\s*0/.test(headTitleCss) && /overflow-wrap:\s*anywhere/.test(headTitleCss),
+  'the title wraps inside the reserved head row instead of pushing the X out');
+const headCloseCss = (css.match(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-head \.surface-close\s*\{([^}]*)\}/) || [])[1] || '';
+assert(/flex-shrink:\s*0/.test(headCloseCss), 'the X stays visible at the top-right');
 const panelCss = (css.match(/#mc-statusreq-panel\.mc-detail-resizable\s*\{([^}]*)\}/) || [])[1] || '';
 assert(/flex-direction:\s*column/.test(panelCss) && /overflow:\s*hidden/.test(panelCss),
-  'resizable panel is a column with hidden overflow so the grip stays put');
+  'resizable panel is a column so the grip and head stay put');
 const bodyCss = (css.match(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-body\s*\{([^}]*)\}/) || [])[1] || '';
 assert(/overflow:\s*auto/.test(bodyCss) && /min-height:\s*0/.test(bodyCss) && /flex:\s*1/.test(bodyCss),
-  'body scrolls inside the resized pop-up (no clipped text)');
+  'body fills the resized pop-up height and scrolls only when taller');
+assert(/overflow-wrap:\s*anywhere/.test(bodyCss) && /word-break:\s*break-word/.test(bodyCss),
+  'body text re-fits/wraps to the new width instead of clipping');
+assert(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-body th,[\s\S]*?#mc-statusreq-body td\s*\{[^}]*white-space:\s*normal\s*!important/.test(css),
+  'table label cells wrap in the resizable pop-up (no nowrap clipping)');
+assert(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-body \.contact-detail-grid\s*\{[^}]*fit-content\(45%\)/.test(css),
+  'MT sense key/value grid reflows to the new width');
+assert(/#mc-statusreq-panel\.mc-detail-resizable #mc-statusreq-body \.mc-hop-focus-name,[\s\S]*?\.mc-hop-focus-id[\s\S]*?\{[^}]*overflow:\s*visible/.test(css),
+  'long hop names/paths wrap instead of being ellipsized away');
+assert(!/white-space:nowrap/.test(extractFunction(src, '_showLogEntryDetail').match(/const td = \(label, val\) =>[\s\S]*?;\n/)[0]),
+  'MC activity table cells no longer force nowrap');
+assert(!/white-space:nowrap/.test(extractFunction(src, '_mcPingRenderResult').match(/const td = \(label, val\) =>[\s\S]*?;\n/)[0]),
+  'Ping table cells no longer force nowrap');
+assert(!/white-space:nowrap/.test(extractFunction(src, '_mcPingStatusRowsHtml').match(/const td = \(label, val\) =>[\s\S]*?;\n/)[0]),
+  'Guest status table cells no longer force nowrap');
 assert(/#mc-statusreq-panel\.mc-detail-resizable #mc-detail-resize-handle\s*\{\s*display:\s*block/.test(css),
   'the grip is shown only in resizable detail modes');
 assert(extractFunction(src, '_showLogEntryDetail').includes("_mcDetailApplySize(panel, 'mc-log')"),
@@ -752,4 +795,4 @@ assert(extractFunction(src, '_mcScanLiveShow').includes("_mcDetailApplySize(pane
 assert(extractFunction(src, 'showMcScanResults').includes("_mcDetailApplySize(panel, 'mc-scan-results')"),
   'scan results pop-up resets to the default size');
 
-console.log('ok: MC activity path + pop-up stay through map moves/zooms/clicks and list refresh; only X clears them; a second entry replaces them; the pop-up resizes from its bottom-right grip (mouse + touch), clamps to the map area, remembers its size and restores the map drag');
+console.log('ok: MC activity path + pop-up stay through map moves/zooms/clicks and list refresh; only X clears them; a second entry replaces them; the pop-up resizes from its top-left grip (mouse + touch, bottom-right anchored), clamps to the map area, remembers its size, re-fits its content and restores the map drag');

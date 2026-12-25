@@ -9,8 +9,11 @@
 ### Fixed
 
 - **Traces through a relay are explained properly.** Each hop is listed with its SNR. "It hears us / we hear it" is shown only when the repeater is a direct neighbour, because through a relay those numbers belong to the relay.
-- **Route back** no longer says "direct" or "0 hops" for a reply that came over a stored route: a direct reply does not show its hops, so Ping names the stored route instead.
-- **Fewer "no answer" sections on longer routes.** Ping now waits as long as the radio says the route needs (and at least 1.5x the measured login time), still within one 95 s Ping. A reply that arrives very quickly is no longer missed, and a reply that comes after the wait is noted in the log.
+- **Route back** now follows the facts: it names a known stored route with its relays, says "0 hops (direct reply)" for a known zero-hop reply, and says "direct reply (hops not visible; no stored route)" when no stored route is known. The Hops and Route back rows agree.
+- **Route back keeps multi-byte hops.** Radios set to 2-byte or 3-byte path hashes show the same relays in Route back and Hops as the radio stored.
+- **A failed login keeps the stored route.** Ping still retries a direct login that got no reply once by flood. If that retry also gets no reply, the stored route is put back on the radio and in OM, so a wrong password or a silent repeater does not wipe a working route.
+- **Fewer "no answer" sections on longer routes.** Ping now waits as long as the radio says the route needs, the login included (it used to give up after 12 s), and the other requests wait at least 1.5x the measured login time. Everything stays inside one 95 s Ping. A reply that arrives very quickly is no longer missed, and a reply that comes after the wait is noted in the log.
+- **When Ping's time runs out**, later sections are not sent and say "Not sent: Ping time used up".
 - **The login line** names the role the repeater gave (guest, read-only, read-write, admin), so a blank login on a repeater that knows you as admin no longer reads "blank guest login · admin".
 - **Regions** show one chip per region.
 - **"Not on the radio's contact list"** is no longer shown when OM's own list was just out of date: OM asks the radio first.

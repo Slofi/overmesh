@@ -23015,10 +23015,11 @@
   function _mcPingFmtSnrSigned(value) {
     const n = Number(value);
     if (value == null || !Number.isFinite(n)) return null;
-    const sign = n < 0 ? -1 : 1;
+    // S556-V (nit 2): keep the original sign even when the magnitude rounds
+    // to 0.0, matching backend _mc_ping_fmt_snr_signed (-0.04 -> "-0.0").
+    const negative = n < 0 || Object.is(n, -0);
     const abs = Math.floor(Math.abs(n) * 10 + 0.5 + 1e-9) / 10;
-    const rounded = sign * abs;
-    return `${rounded >= 0 ? '+' : ''}${rounded.toFixed(1)}`;
+    return `${negative ? '-' : '+'}${abs.toFixed(1)}`;
   }
 
   function _mcPingFmtWait(waitS) {
@@ -23123,14 +23124,38 @@
       const len = Number(b.out_path_len);
       if (!Number.isFinite(len) || len < 0) return [];
       if (len === 0) return [];
-      const size = Number(b.out_path_hash_size || d?.route_back?.out_path_hash_size) || 1;
+      // S556-V (finding 3): prefer the bucket's precomputed relays/names.
+      if (Array.isArray(b.relays) && b.relays.length) {
+        b.relays.forEach(r => {
+          if (!r) return;
+          const h = String(r.hash || '').toLowerCase();
+          let nm = r.name || null;
+          if (!nm && h && typeof findMcContactByKeyPrefix === 'function') {
+            const c = findMcContactByKeyPrefix(h, d?.radio_id);
+            nm = c?.adv_name || c?.name || null;
+          }
+          if (h || nm) out.push({ hash: h, name: nm || h || '?' });
+        });
+        return out;
+      }
+      const mode = b.out_path_hash_mode != null
+        ? b.out_path_hash_mode : d?.route_back?.out_path_hash_mode;
+      const size = (typeof _mcPathHashSize === 'function')
+        ? _mcPathHashSize(b.out_path_hash_size, mode)
+        : (() => {
+            const s = Number(b.out_path_hash_size);
+            if (Number.isFinite(s) && s >= 1 && s <= 3) return s;
+            const m = Number(mode);
+            return (Number.isFinite(m) && m >= 0 && m <= 2) ? m + 1 : 1;
+          })();
       const hex = String(b.out_path || '').toLowerCase().replace(/[^0-9a-f]/g, '');
       const chars = Math.max(2, size * 2);
       const n = Math.min(len, Math.floor(hex.length / chars));
+      const preNames = Array.isArray(b.relay_names) ? b.relay_names : [];
       for (let i = 0; i < n; i++) {
         const h = hex.slice(i * chars, (i + 1) * chars);
-        let nm = null;
-        if (typeof findMcContactByKeyPrefix === 'function') {
+        let nm = preNames[i] || null;
+        if (!nm && typeof findMcContactByKeyPrefix === 'function') {
           const c = findMcContactByKeyPrefix(h, d?.radio_id);
           nm = c?.adv_name || c?.name || null;
         }
@@ -23173,12 +23198,30 @@
       hopsText = hops === 0 ? '0 hops' : `${hops} hop${hops === 1 ? '' : 's'}${via ? ` via ${via}` : ''}`;
     }
     if (rb && rb.hops_text) hopsText = String(rb.hops_text);
+    let storedKnown = false;
+    if (rb && rb.stored_known != null) {
+      storedKnown = rb.stored_known === true;
+    } else {
+      for (const b of [d?.route_after_login, d?.request, contact]) {
+        if (!b || b.out_path_len == null) continue;
+        const n = Number(b.out_path_len);
+        if (Number.isFinite(n)) { storedKnown = n >= 0; break; }
+      }
+    }
     const routeBackText = directRouted
       ? ((rb && rb.route_back_text)
-          || (`stored route (hops not visible in a direct reply)${via ? ` via ${via}` : ''}`))
+          || (hops === 0
+              ? '0 hops (direct reply)'
+              : (storedKnown
+                  ? `stored route (hops not visible in a direct reply)${via ? ` via ${via}` : ''}`
+                  : 'direct reply (hops not visible; no stored route)')))
       : '';
     const routeTypeText = directRouted
-      ? ((rb && rb.route_type_text) || 'direct route (hops not visible)')
+      ? ((rb && rb.route_type_text) || (hops === 0
+          ? 'direct route (0 hops)'
+          : (storedKnown
+              ? 'direct route (hops not visible)'
+              : 'direct route (hops not visible; no stored route)')))
       : (routeTypeRaw || 'unknown');
     return {
       directRouted, routeTypeRaw, relays, via, hops, hopsText,

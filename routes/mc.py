@@ -1406,17 +1406,26 @@ def api_mc_remote_read(radio_id, node_id):
     """Login/read remote repeater or room-server data via the selected MC radio."""
     data = request.get_json(silent=True) or {}
     password = data.get("password")
+    if password is not None and not isinstance(password, str):
+        return jsonify({"error": "password must be a string"}), 400
+
+    def _redact(text):
+        return _mc_redact_secret_text(text, password)
+
     login = _as_bool(data.get("login"))
     login_only = _as_bool(data.get("login_only"))
     try:
         kwargs = {"password": password, "login": login}
         if login_only:
             kwargs["login_only"] = True
-        return jsonify(remote_repeater_read(radio_id, node_id, **kwargs))
+        res = remote_repeater_read(radio_id, node_id, **kwargs)
+        if isinstance(res, dict):
+            res = _mc_redact_secret_obj(res, password)
+        return jsonify(res)
     except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+        return jsonify({"error": _redact(str(e))}), 400
     except RuntimeError as e:
-        body = {"error": str(e)}
+        body = {"error": _redact(str(e))}
         if getattr(e, "not_on_radio", False):
             # OM never adds contacts by itself: the UI offers the existing
             # "Add to radio" action beside this notice instead.
@@ -1424,8 +1433,9 @@ def api_mc_remote_read(radio_id, node_id):
             body["not_sent"] = True
         return jsonify(body), 503
     except Exception as e:
-        log.warning(f"[MC] remote read failed: {e}")
-        return jsonify({"error": str(e)}), 500
+        msg = _redact(str(e))
+        log.warning(f"[MC] remote read failed: {msg}")
+        return jsonify({"error": msg}), 500
 
 
 @bp.route("/api/mc/<radio_id>/remote/<node_id>/regions", methods=["POST"])

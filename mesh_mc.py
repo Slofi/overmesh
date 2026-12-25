@@ -614,7 +614,8 @@ def _mc_binary_event_matches(event, expected_tag="", expected_prefix=""):
     return False
 
 
-async def _mc_query_responder_regions(config_id, mc, full_key, timeout=15):
+async def _mc_query_responder_regions(config_id, mc, full_key, timeout=15,
+                                      redact_secret=None):
     """Ask one 0-hop responder for its region list via ANON_REQ REGIONS.
 
     The python lib's send_anon_req builds the correct frame ([57][pubkey:32]
@@ -642,15 +643,19 @@ async def _mc_query_responder_regions(config_id, mc, full_key, timeout=15):
 
         async def _send_and_wait():
             try:
-                sent = await mc.commands.send_anon_req(
-                    contact, AnonReqType.REGIONS, min_timeout=timeout
-                )
+                # S556-V: hold the library request lock only for the send until
+                # MSG_SENT gives us the tag; the reply wait is by tag below.
+                async with _mc_request_lock(mc):
+                    sent = await mc.commands.send_anon_req(
+                        contact, AnonReqType.REGIONS, min_timeout=timeout
+                    )
                 if sent is None or sent.type == EventType.ERROR:
                     _mc_note_regions_read(config_id, full_key, send_failed=True)
                     return []
             except Exception as e:
-                log.info(f"[MC:{config_id}] regions query to {full_key[:12]} failed to send: {e}")
-                _mc_note_regions_read(config_id, full_key, send_failed=True, error=str(e))
+                err_text = _mc_redact_secret_text(str(e), redact_secret)
+                log.info(f"[MC:{config_id}] regions query to {full_key[:12]} failed to send: {err_text}")
+                _mc_note_regions_read(config_id, full_key, send_failed=True, error=err_text)
                 return []
             expected_tag = _mc_result_expected_ack(sent)
             # Wait for OUR BINARY_RESPONSE, then give it a short grace window in
@@ -969,6 +974,20 @@ _MC_PING_LOGIN_NO_ANSWER_STATES = (
     "saved_login_no_answer",
 )
 _MC_PING_PASSWORD_REDACTED = "[redacted]"
+# S556-V (finding 4): a password can only be echoed by a dynamic error/log
+# string, never by a key, path, hash, name or OM-built label. Scrub only
+# strings under these error/display keys so a short password ("aa", "1234",
+# "guest") cannot corrupt full_key, pubkey_pre, out_path or login.label.
+_MC_SECRET_TEXT_KEYS = {
+    "error", "errors", "reason", "note", "message", "detail",
+    "summary", "status_error", "status_message", "telemetry_error",
+    "neighbours_error", "login_error", "device_error", "last_error",
+}
+_MC_SECRET_TEXT_SUFFIXES = ("_error", "_errors", "_reason", "_note", "_message", "_detail")
+# S556-V (finding 5): bound the zero-RF pre-send contact lookup.
+_MC_RADIO_LOOKUP_TIMEOUT_S = 3.0
+# S556-V (nit 1): budget-expired sections are skipped, not transmitted.
+_MC_PING_TIME_UP = "Not sent: Ping time used up"
 
 
 def _mc_redact_secret_text(text, secret):
@@ -986,19 +1005,76 @@ def _mc_redact_secret_text(text, secret):
         return text
 
 
-def _mc_redact_secret_obj(obj, secret):
-    """Recursively scrub one exact secret from a JSON-like result object."""
+def _mc_redact_secret_obj(obj, secret, _in_error=False):
+    """Scrub one exact secret from error/display strings in a result object.
+
+    S556-V (finding 4): the old version replaced the secret in EVERY string,
+    so a short or common password rewrote full_key (an all-"aa" key), hex
+    paths, names and OM-built labels. Only error/display text can echo the
+    password; structural fields are always left untouched.
+    """
     if not secret:
         return obj
     if isinstance(obj, str):
-        return _mc_redact_secret_text(obj, secret)
+        return _mc_redact_secret_text(obj, secret) if _in_error else obj
     if isinstance(obj, list):
-        return [_mc_redact_secret_obj(v, secret) for v in obj]
+        return [_mc_redact_secret_obj(v, secret, _in_error) for v in obj]
     if isinstance(obj, tuple):
-        return tuple(_mc_redact_secret_obj(v, secret) for v in obj)
+        return tuple(_mc_redact_secret_obj(v, secret, _in_error) for v in obj)
     if isinstance(obj, dict):
-        return {k: _mc_redact_secret_obj(v, secret) for k, v in obj.items()}
+        out = {}
+        for k, v in obj.items():
+            key = str(k).lower()
+            # Claude, S556 review: any *_error / *_reason / ... key is error text
+            # too, so a section added later cannot slip past this second layer.
+            nested_error = (_in_error or key in _MC_SECRET_TEXT_KEYS
+                            or key.endswith(_MC_SECRET_TEXT_SUFFIXES))
+            out[k] = _mc_redact_secret_obj(v, secret, nested_error)
+        return out
     return obj
+
+
+class _McNullRequestLock:
+    """No-op async context for fakes without a meshcore request lock."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+def _mc_request_lock(mc):
+    """The radio's meshcore per-request lock, or a no-op context.
+
+    Installed meshcore CommandHandlerBase creates ``_mesh_request_lock``
+    (venv meshcore/commands/base.py:138-143) and its req_*_sync helpers hold
+    it across send + wait (binary.py:22,52,172). ``send()`` itself does not
+    take it (base.py:213-322), so OM must hold it from the send until the
+    MSG_SENT tag is returned. It is NOT reentrant: no OM caller holds it
+    (grep: OM only takes it here, release-before-wait), and every caller below
+    uses it only around the send call, never around a library req_*_sync.
+    """
+    cmds = getattr(mc, "commands", None)
+    if cmds is None:
+        return _McNullRequestLock()
+    try:
+        lock = getattr(cmds, "_mesh_request_lock", None)
+    except Exception:
+        lock = None
+    if lock is not None and hasattr(lock, "__aenter__") and hasattr(lock, "__aexit__"):
+        return lock
+    return _McNullRequestLock()
+
+
+def _mc_ping_time_up(deadline_mono):
+    """True when the Ping budget has actually been spent (never floored)."""
+    if deadline_mono is None:
+        return False
+    try:
+        return time.monotonic() >= float(deadline_mono)
+    except (TypeError, ValueError):
+        return False
 
 
 _MC_ACL_ROLE_NAMES = {0: "guest", 1: "read-only", 2: "read-write", 3: "admin"}
@@ -1419,6 +1495,12 @@ async def _mc_anon_request(config_id, mc, full_key, contact, req_type,
     tag, matching the sender pubkey prefix). Any other in-flight binary reply
     (status, remote read, another ping) is ignored.
     """
+    if _mc_ping_time_up(ping_deadline):
+        return {
+            "ok": False, "sent": False, "rate_limited": False,
+            "time_up": True, "error": _MC_PING_TIME_UP,
+            "note": _MC_PING_TIME_UP, "data": None, "rtt_ms": None, "reply": {},
+        }
     allowed, retry = _mc_anon_rate_check(config_id, full_key)
     label = getattr(req_type, "name", str(req_type)).lower()
     if not allowed:
@@ -1470,9 +1552,13 @@ async def _mc_anon_request(config_id, mc, full_key, contact, req_type,
             }
         async with _mc_region_discover_serial_lock(config_id):
             try:
-                sent = await mc.commands.send_anon_req(
-                    contact, req_type, min_timeout=timeout
-                )
+                # S556-V: hold the library's per-radio request lock only
+                # until MSG_SENT supplies our tag; the reply is matched by
+                # tag below, outside the lock.
+                async with _mc_request_lock(mc):
+                    sent = await mc.commands.send_anon_req(
+                        contact, req_type, min_timeout=timeout
+                    )
             except Exception as e:
                 _mc_anon_rate_release(config_id, full_key)
                 log.warning(
@@ -1582,6 +1668,7 @@ async def _mc_anon_owner_query(config_id, mc, full_key, contact, timeout=8,
             "rate_limited": bool(res.get("rate_limited")),
             "retry_after_s": res.get("retry_after_s"),
             "error": res.get("error"),
+            "time_up": bool(res.get("time_up")),
             "owner": None,
             "reply": res.get("reply") or {},
             "rtt_ms": None,
@@ -1615,7 +1702,10 @@ async def _mc_anon_regions_query(config_id, mc, full_key, contact,
         login_rtt_ms=login_rtt_ms, ping_deadline=ping_deadline,
     )
     if not res.get("ok"):
-        state = "limited" if res.get("rate_limited") else "no_answer"
+        if res.get("time_up"):
+            state = "skipped"
+        else:
+            state = "limited" if res.get("rate_limited") else "no_answer"
         return {
             "ok": False, "state": state, "sent": bool(res.get("sent")),
             "rate_limited": bool(res.get("rate_limited")),
@@ -1643,7 +1733,10 @@ async def _mc_anon_clock_query(config_id, mc, full_key, contact,
         login_rtt_ms=login_rtt_ms, ping_deadline=ping_deadline,
     )
     if not res.get("ok"):
-        state = "limited" if res.get("rate_limited") else "no_answer"
+        if res.get("time_up"):
+            state = "skipped"
+        else:
+            state = "limited" if res.get("rate_limited") else "no_answer"
         return {
             "ok": False, "state": state, "sent": bool(res.get("sent")),
             "rate_limited": bool(res.get("rate_limited")),
@@ -2494,6 +2587,55 @@ def _mc_disable_debug_logging_locked(meshcore_log):
     meshcore_log.propagate = True
 
 
+# S556-V (finding 6): the installed meshcore library logs every outgoing
+# command as "Sending raw data: <hex>" under the "meshcore" logger
+# (commands/base.py:273-276 and 317-320). A login frame is
+# [CMD_SEND_LOGIN = 0x1a = 26][32-byte pubkey][password UTF-8]
+# (commands/messaging.py:30; firmware examples/companion_radio/MyMesh.cpp:34
+# defines CMD_SEND_LOGIN 26 and :1577 handles it). Mask the password bytes on
+# the raw debug handler, always stripping everything after the fixed 33-byte
+# header of a login frame; leave every other frame byte-for-byte unchanged.
+_MC_CMD_SEND_LOGIN = 0x1A
+_MC_RAW_LOGIN_HEADER_BYTES = 1 + 32
+_MC_RAW_SEND_RE = re.compile(r"(Sending raw data:\s*)([0-9a-fA-F]+)")
+
+
+def _mc_mask_raw_log_message(message):
+    text = str(message or "")
+
+    def _mask(match):
+        prefix, hex_text = match.group(1), match.group(2)
+        if len(hex_text) % 2:
+            return match.group(0)
+        try:
+            frame = bytes.fromhex(hex_text)
+        except ValueError:
+            return match.group(0)
+        if len(frame) <= _MC_RAW_LOGIN_HEADER_BYTES:
+            return match.group(0)
+        if frame[0] != _MC_CMD_SEND_LOGIN:
+            return match.group(0)
+        header = frame[:_MC_RAW_LOGIN_HEADER_BYTES].hex()
+        return f"{prefix}{header}<login-password-redacted>"
+
+    return _MC_RAW_SEND_RE.sub(_mask, text)
+
+
+class _McRawLogPasswordFilter(logging.Filter):
+    """Mask login passwords in raw meshcore debug log records."""
+
+    def filter(self, record):
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        masked = _mc_mask_raw_log_message(message)
+        if masked != message:
+            record.msg = masked
+            record.args = ()
+        return True
+
+
 def _mc_ensure_debug_logging_locked(meshcore_log):
     global _mc_debug_raw_handler, _mc_debug_atexit_registered
     meshcore_log.setLevel(logging.DEBUG)
@@ -2502,6 +2644,7 @@ def _mc_ensure_debug_logging_locked(meshcore_log):
         handler = logging.FileHandler("/tmp/overmesh-meshcore-raw.log")
         handler.setLevel(logging.DEBUG)
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        handler.addFilter(_McRawLogPasswordFilter())
         meshcore_log.addHandler(handler)
         _mc_debug_raw_handler = handler
         atexit.register(handler.close)
@@ -8282,7 +8425,8 @@ def _mc_stored_contact_for_radio(config_id, full_key, contact=None):
     return rec
 
 
-async def _mc_radio_lookup_contact_async(mc, full_key):
+async def _mc_radio_lookup_contact_async(mc, full_key, timeout_s=None,
+                                         deadline_mono=None):
     """Local (zero RF) lookup of full_key in the radio's contact table.
 
     CMD_GET_CONTACT_BY_KEY (0x1e) and CMD_GET_CONTACTS (0x04) are local serial
@@ -8292,6 +8436,11 @@ async def _mc_radio_lookup_contact_async(mc, full_key):
     absence, and let the send pre-check refuse only when the radio itself
     confirms it does not hold the key.
 
+    S556-V (finding 5): bounded by about 3 s or the remaining Ping deadline,
+    whichever is less. A timeout means "cannot ask" (None, None) and never
+    blocks the send. Both getters run under the library's per-radio request
+    lock, so their send() cannot interleave with another MSG_SENT request.
+
     Returns (present, record): (True, dict) when the radio holds the key,
     (False, None) when the radio's table confirms absence, or (None, None)
     when the radio cannot be asked (error/timeout/unavailable).
@@ -8300,43 +8449,77 @@ async def _mc_radio_lookup_contact_async(mc, full_key):
     full_key = str(full_key or "").strip().lower()
     if commands is None or not _mc_valid_pubkey(full_key):
         return None, None
-    getter = getattr(commands, "get_contact_by_key", None)
-    if callable(getter):
+    try:
+        wait_s = float(_MC_RADIO_LOOKUP_TIMEOUT_S if timeout_s is None else timeout_s)
+    except (TypeError, ValueError):
+        wait_s = float(_MC_RADIO_LOOKUP_TIMEOUT_S)
+    if deadline_mono is not None:
         try:
-            ev = await getter(bytes.fromhex(full_key))
-        except Exception:
-            ev = None
-        if ev is not None:
-            payload = getattr(ev, "payload", None) or {}
-            etype = getattr(getattr(ev, "type", None), "name", None)
-            if etype == "ERROR":
-                if _mc_payload_is_not_found(payload):
-                    return False, None
+            remaining = float(deadline_mono) - time.monotonic()
+        except (TypeError, ValueError):
+            remaining = None
+        if remaining is not None:
+            if remaining <= 0:
                 return None, None
-            if etype in ("NEXT_CONTACT", "CONTACT"):
-                record = dict(payload) if isinstance(payload, dict) else {}
-                return True, record
+            wait_s = min(wait_s, remaining)
+    if wait_s <= 0:
+        return None, None
+
+    getter = getattr(commands, "get_contact_by_key", None)
     list_getter = getattr(commands, "get_contacts", None)
-    if callable(list_getter):
-        try:
-            r = await list_getter()
-        except Exception:
-            return None, None
-        etype = getattr(getattr(r, "type", None), "name", None)
-        if etype == "CONTACTS":
-            payload = getattr(r, "payload", None) or {}
-            if isinstance(payload, dict):
-                key = _mc_find_contact_key(payload, full_key)
-                if key is not None:
-                    rec = payload.get(key)
-                    return True, dict(rec) if isinstance(rec, dict) else {}
-                return False, None
-    return None, None
+
+    async def _lookup():
+        if callable(getter):
+            ev = None
+            try:
+                async with _mc_request_lock(mc):
+                    ev = await getter(bytes.fromhex(full_key))
+            except Exception:
+                ev = None
+            if ev is not None:
+                payload = getattr(ev, "payload", None) or {}
+                etype = getattr(getattr(ev, "type", None), "name", None)
+                if etype == "ERROR":
+                    if _mc_payload_is_not_found(payload):
+                        return False, None
+                    return None, None
+                if etype in ("NEXT_CONTACT", "CONTACT"):
+                    record = dict(payload) if isinstance(payload, dict) else {}
+                    return True, record
+        if callable(list_getter):
+            try:
+                async with _mc_request_lock(mc):
+                    r = await list_getter()
+            except Exception:
+                return None, None
+            etype = getattr(getattr(r, "type", None), "name", None)
+            if etype == "CONTACTS":
+                payload = getattr(r, "payload", None) or {}
+                if isinstance(payload, dict):
+                    key = _mc_find_contact_key(payload, full_key)
+                    if key is not None:
+                        rec = payload.get(key)
+                        return True, dict(rec) if isinstance(rec, dict) else {}
+                    return False, None
+        return None, None
+
+    try:
+        return await asyncio.wait_for(_lookup(), timeout=max(0.01, wait_s))
+    except asyncio.TimeoutError:
+        log.info(
+            f"[MC] local contact lookup for {full_key[:12]} timed out after "
+            f"{wait_s:.2f}s; cannot ask the radio"
+        )
+        return None, None
+    except Exception:
+        return None, None
 
 
-async def _mc_radio_has_contact_async(mc, full_key):
+async def _mc_radio_has_contact_async(mc, full_key, timeout_s=None,
+                                      deadline_mono=None):
     """Presence-only view of _mc_radio_lookup_contact_async (True/False/None)."""
-    present, _record = await _mc_radio_lookup_contact_async(mc, full_key)
+    present, _record = await _mc_radio_lookup_contact_async(
+        mc, full_key, timeout_s=timeout_s, deadline_mono=deadline_mono)
     return present
 
 
@@ -8442,7 +8625,9 @@ def _mc_outcome_maybe_missing(result):
     return getattr(result, "type", None) == EventType.ERROR or etype == "ERROR"
 
 
-async def _mc_run_with_radio_contact_async(config_id, mc, full_key, contact, op, label="send"):
+async def _mc_run_with_radio_contact_async(config_id, mc, full_key, contact, op,
+                                           label="send", deadline_mono=None,
+                                           lookup_cache=None):
     """Run one radio send only when the target is on the radio's contact list.
 
     OM must never change the radio's contact list on its own, so this helper
@@ -8487,8 +8672,19 @@ async def _mc_run_with_radio_contact_async(config_id, mc, full_key, contact, op,
     # MyMesh.cpp:1373-1382). Refresh and proceed when the radio holds it;
     # refuse only when the radio confirms absence; never let a failed local
     # query block the send (the device's NOT_FOUND fallback decides).
+    # S556-V: bounded and cached per Ping so a timed-out lookup is not
+    # repeated for every section.
+    cache_key = full_key
     if membership is not True:
-        present, radio_record = await _mc_radio_lookup_contact_async(mc, full_key)
+        cached = (lookup_cache.get(cache_key)
+                  if isinstance(lookup_cache, dict) else None)
+        if isinstance(cached, tuple) and len(cached) == 2:
+            present, radio_record = cached
+        else:
+            present, radio_record = await _mc_radio_lookup_contact_async(
+                mc, full_key, deadline_mono=deadline_mono)
+            if isinstance(lookup_cache, dict):
+                lookup_cache[cache_key] = (present, radio_record)
         if present is True:
             _mc_mark_contact_on_radio(config_id, full_key, contact, radio_record)
             membership = True
@@ -8536,7 +8732,15 @@ async def _mc_run_with_radio_contact_async(config_id, mc, full_key, contact, op,
 
     # 3) Library swallowed an ERROR into None/failed: check locally (zero RF).
     if membership is not False and _mc_outcome_maybe_missing(result):
-        present = await _mc_radio_has_contact_async(mc, full_key)
+        cached = (lookup_cache.get(cache_key)
+                  if isinstance(lookup_cache, dict) else None)
+        if isinstance(cached, tuple) and len(cached) == 2:
+            present = cached[0]
+        else:
+            present = await _mc_radio_has_contact_async(
+                mc, full_key, deadline_mono=deadline_mono)
+            if isinstance(lookup_cache, dict):
+                lookup_cache[cache_key] = (present, None)
         if present is False:
             _mc_mark_contact_not_on_radio(config_id, full_key)
             log.info(
@@ -8562,9 +8766,11 @@ async def _mc_reset_contact_path_for_flood_async(config_id, mc, full_key, reason
     if not callable(reset):
         return {"ok": False, "error": "the companion library has no reset_path"}
     try:
-        result = await reset(full_key)
+        async with _mc_request_lock(mc):
+            result = await reset(full_key)
     except Exception as e:
         return {"ok": False, "error": str(e)}
+    reset_not_found = False
     if result is not None:
         etype = getattr(getattr(result, "type", None), "name", None)
         if getattr(result, "type", None) == EventType.ERROR or etype == "ERROR":
@@ -8572,6 +8778,7 @@ async def _mc_reset_contact_path_for_flood_async(config_id, mc, full_key, reason
             if not isinstance(err_payload, dict):
                 err_payload = {"reason": err_payload} if err_payload is not None else {}
             if _mc_payload_is_not_found(err_payload):
+                reset_not_found = True
                 log.info(
                     f"[MC:{config_id}] reset_path NOT_FOUND for {full_key[:12]} "
                     f"({reason}) — no stored path on the radio"
@@ -8603,12 +8810,142 @@ async def _mc_reset_contact_path_for_flood_async(config_id, mc, full_key, reason
         f"[MC:{config_id}] reset stale direct path for {full_key[:12]} ({reason}) — "
         f"retrying login once by flood (local CMD_RESET_PATH, RF packets: 0)"
     )
-    return {"ok": True}
+    return {"ok": True, "not_found": reset_not_found}
+
+
+async def _mc_restore_contact_route_async(config_id, mc, full_key, snapshot,
+                                          reason="login", update_radio=True):
+    """Put a snapshotted stored route back after a silent flood retry.
+
+    S556-V (finding 1): a wrong password is as silent as a lost packet, so
+    silence alone must not leave a good stored route destroyed. The radio is
+    restored with the library's existing local update_contact() call
+    (CMD_ADD_UPDATE_CONTACT = 9, commands/contact.py:112-175; firmware
+    examples/companion_radio/MyMesh.cpp:1328-1348 updates the existing contact
+    and schedules dirty_contacts_expiry, i.e. persists it — zero RF). OM's
+    contacts/live_contacts and the archive are restored too.
+    """
+    full_key = str(full_key or "").strip().lower()
+    snap = _mc_copy_contact(snapshot or {})
+    snap["public_key"] = full_key
+    if snap.get("out_path_len") is None:
+        snap["out_path_len"] = -1
+    if not isinstance(snap.get("out_path"), str):
+        snap["out_path"] = str(snap.get("out_path") or "")
+    try:
+        mode = int(snap.get("out_path_hash_mode"))
+    except (TypeError, ValueError):
+        mode = -1
+    if mode not in (0, 1, 2):
+        try:
+            size = int(snap.get("out_path_hash_size"))
+            mode = size - 1 if size in (1, 2, 3) else 0
+        except (TypeError, ValueError):
+            mode = 0
+    snap["out_path_hash_mode"] = mode
+    path_len = snap.get("out_path_len")
+    out_path = snap.get("out_path") or ""
+    hash_size = snap.get("out_path_hash_size")
+    hash_mode = snap.get("out_path_hash_mode")
+
+    # update_contact() writes the WHOLE record (name, type, flags, path,
+    # last_advert, position: commands/contact.py:112-175), and the firmware
+    # stores every field. Claude, S556 review: build it from the radio's OWN
+    # current record (local CMD_GET_CONTACT_BY_KEY, zero RF, bounded) and
+    # change only the route fields, so a stale or partial OM copy can never
+    # rename or move the contact on the radio. No fresh record -> no write.
+    radio_ok = False
+    radio_error = None
+    radio_contact = None
+    commands = getattr(mc, "commands", None)
+    update = getattr(commands, "update_contact", None)
+    if update_radio and callable(update):
+        present, record = await _mc_radio_lookup_contact_async(
+            mc, full_key, timeout_s=_MC_RADIO_LOOKUP_TIMEOUT_S)
+        needed = ("type", "flags", "adv_name", "last_advert", "adv_lat", "adv_lon")
+        if present is True and isinstance(record, dict) and all(
+                record.get(k) is not None for k in needed):
+            radio_contact = dict(record)
+            radio_contact["public_key"] = full_key
+            radio_contact["out_path_len"] = snap["out_path_len"]
+            radio_contact["out_path"] = snap["out_path"]
+            radio_contact["out_path_hash_mode"] = snap["out_path_hash_mode"]
+        else:
+            radio_error = ("the radio's own record could not be read, so the "
+                           "route was not written back (left reset to flood)")
+    if not update_radio:
+        radio_error = "radio confirmed it has no such contact; not adding one"
+    elif radio_contact is None:
+        if radio_error is None:
+            radio_error = "the companion library has no update_contact"
+    elif callable(update):
+        try:
+            async with _mc_request_lock(mc):
+                result = await update(radio_contact)
+            etype = getattr(getattr(result, "type", None), "name", None)
+            if (result is not None
+                    and getattr(result, "type", None) != EventType.ERROR
+                    and etype != "ERROR"):
+                radio_ok = True
+            else:
+                payload = getattr(result, "payload", None)
+                radio_error = _mc_device_error_text(payload) if payload else "no response"
+        except Exception as e:
+            radio_error = str(e)
+    else:
+        radio_error = "the companion library has no update_contact"
+
+    # OM's own view follows the radio: restore it only when the radio was
+    # restored, or when the radio holds no such contact at all (nothing there
+    # to disagree with). A failed radio write leaves OM showing the reset.
+    route_restored = bool(radio_ok or not update_radio)
+    if not route_restored:
+        reset_view = dict(snap)
+        reset_view["out_path_len"] = -1
+        reset_view["out_path"] = ""
+        return {
+            "ok": False, "route_restored": False, "radio_error": radio_error,
+            "contact": reset_view, "restored": None,
+        }
+    with mc_connections_lock:
+        state = mc_connections.get(config_id)
+        if isinstance(state, dict):
+            for bucket in ("contacts", "live_contacts"):
+                mapping = state.get(bucket)
+                k = _mc_find_contact_key(mapping, full_key)
+                if k is not None and isinstance(mapping.get(k), dict):
+                    mapping[k]["out_path_len"] = path_len
+                    mapping[k]["out_path"] = out_path
+                    if hash_size is not None:
+                        mapping[k]["out_path_hash_size"] = hash_size
+                    if hash_mode is not None:
+                        mapping[k]["out_path_hash_mode"] = hash_mode
+    with _mc_contact_archive_lock:
+        archive = _mc_archive_load_locked()
+        radio_archive = archive.get(str(config_id))
+        k = _mc_find_contact_key(radio_archive, full_key)
+        if k is not None and isinstance(radio_archive.get(k), dict):
+            c = radio_archive[k]
+            c["out_path_len"] = path_len
+            c["out_path"] = out_path
+            if hash_size is not None:
+                c["out_path_hash_size"] = hash_size
+            if hash_mode is not None:
+                c["out_path_hash_mode"] = hash_mode
+            _mc_archive_save_locked()
+    return {
+        "ok": radio_ok, "route_restored": True, "radio_error": radio_error,
+        "contact": snap, "restored": {
+            "out_path_len": path_len, "out_path": out_path,
+            "out_path_hash_size": hash_size, "out_path_hash_mode": hash_mode,
+        },
+    }
 
 
 async def _remote_login_async(mc, full_key, password, timeout=12,
                               capture_reply=False, own_key="", config_id=None,
-                              contact=None):
+                              contact=None, ping_deadline=None,
+                              deadline_mono=None, radio_lookup_cache=None):
     dispatcher = getattr(mc.commands, "dispatcher", None)
     if dispatcher is None:
         raise RuntimeError("MeshCore dispatcher not available")
@@ -8630,6 +8967,16 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
     sub_rx = None
     packets_sent = 0
 
+    def _redact(text):
+        return _mc_redact_secret_text(text, password)
+
+    # S556-V (finding 8): the login wait is not fixed at 12 s. The library's
+    # rule is suggested_timeout / 800 (commands/binary.py:33); keep the fixed
+    # timeout as a floor and cap by the Ping deadline / RPTR Manage budget.
+    # The event tasks get a generous hard timeout because suggested_timeout
+    # is only known after MSG_SENT; they are always cancelled in finally.
+    hard_task_timeout = max(float(timeout or 0.0) + 1.0, _MC_PING_BUDGET_S + 10.0)
+
     def _on_rx(ev):
         try:
             rx_events.append((time.monotonic(), dict(getattr(ev, "payload", {}) or {})))
@@ -8642,20 +8989,42 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
         except Exception:
             sub_rx = None
 
+    def _login_wait_s(sent_payload):
+        wait_s = max(0.0, float(timeout or 0.0))
+        suggested_ms = None
+        if isinstance(sent_payload, dict):
+            suggested_ms = sent_payload.get("suggested_timeout")
+        if suggested_ms is not None:
+            try:
+                ms = float(suggested_ms)
+                if ms > 0:
+                    wait_s = max(wait_s, ms / 800.0)
+            except (TypeError, ValueError):
+                pass
+        for dl in (ping_deadline, deadline_mono):
+            if dl is None:
+                continue
+            try:
+                remaining = float(dl) - time.monotonic()
+            except (TypeError, ValueError):
+                continue
+            wait_s = min(wait_s, max(0.05, remaining))
+        return max(0.0, wait_s)
+
     async def _attempt(ct):
         nonlocal packets_sent
         success_task = asyncio.create_task(
             dispatcher.wait_for_event(
                 EventType.LOGIN_SUCCESS,
                 attribute_filters={"pubkey_prefix": pubkey_prefix},
-                timeout=timeout,
+                timeout=hard_task_timeout,
             )
         )
         failed_task = asyncio.create_task(
             dispatcher.wait_for_event(
                 EventType.LOGIN_FAILED,
                 attribute_filters={"pubkey_prefix": pubkey_prefix},
-                timeout=timeout,
+                timeout=hard_task_timeout,
             )
         )
         sent_wall = int(time.time())
@@ -8663,15 +9032,19 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
         rx_events.clear()
         try:
             try:
-                sent = await mc.commands.send_login(full_key, password or "")
+                # S556-V: serialise the send until MSG_SENT is in hand, then
+                # release the lock and wait for LOGIN_SUCCESS/FAILED outside.
+                async with _mc_request_lock(mc):
+                    sent = await mc.commands.send_login(full_key, password or "")
             except Exception as e:
+                err_text = _redact(str(e))
                 if _mc_exception_is_not_found(e):
                     return {
-                        "ok": False, "sent": False, "error": str(e),
+                        "ok": False, "sent": False, "error": err_text,
                         "not_found": True,
                         "device_error": None, "pubkey_prefix": pubkey_prefix,
                     }
-                raise
+                raise RuntimeError(err_text)
             if sent is None:
                 return {
                     "ok": False, "sent": False,
@@ -8685,14 +9058,17 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
                 payload = getattr(sent, "payload", None)
                 if not isinstance(payload, dict):
                     payload = {"reason": payload} if payload is not None else {}
-                err_text = (f"Device rejected remote login: "
-                            f"{_mc_device_error_text(payload)}")
+                err_text = _redact(
+                    f"Device rejected remote login: "
+                    f"{_mc_device_error_text(payload)}"
+                )
                 if _mc_payload_is_not_found(payload):
                     return {
                         "ok": False, "sent": False,
                         "error": err_text,
                         "not_found": True,
-                        "device_error": payload, "pubkey_prefix": pubkey_prefix,
+                        "device_error": _mc_redact_secret_obj(payload, password),
+                        "pubkey_prefix": pubkey_prefix,
                     }
                 # Keep the real device error text for RPTR Manage (503) and
                 # for Ping's "Not sent: ..." wording (tx_packets == 0).
@@ -8707,9 +9083,10 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
                     sent_flood = (int(sent_payload.get("type")) == 1)
                 except (TypeError, ValueError):
                     sent_flood = None
+            login_wait_s = _login_wait_s(sent_payload)
             done, pending = await asyncio.wait(
                 [success_task, failed_task],
-                timeout=timeout,
+                timeout=login_wait_s,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             for task in pending:
@@ -8804,13 +9181,15 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
     async def _login_op(ct):
         return await _attempt(ct)
 
+    lookup_deadline = deadline_mono if deadline_mono is not None else ping_deadline
     try:
         outcome = await _mc_run_with_radio_contact_async(
             config_id, mc, full_key, contact, _login_op, label="remote login",
+            deadline_mono=lookup_deadline, lookup_cache=radio_lookup_cache,
         )
         if not outcome.get("ok"):
-            detail = outcome.get("reason") or _mc_not_sent_message(
-                "the login was not transmitted")
+            detail = _redact(outcome.get("reason") or _mc_not_sent_message(
+                "the login was not transmitted"))
             raise MCContactSendError(
                 detail,
                 not_on_radio=outcome.get("not_on_radio"),
@@ -8823,6 +9202,10 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
         # (a repeater in the next room cannot be reached on an old route).
         # Reset the path locally and retry ONCE by flood before reporting the
         # honest no-answer wording.
+        # S556-V (finding 1): a wrong password is silent like a lost packet,
+        # so SNAPSHOT the stored route before reset_path and restore it on the
+        # radio and in OM when the flood retry also gets no reply. If the
+        # retry answers, keep the new state.
         if login.get("timed_out") and config_id is not None:
             sent_flood = login.get("sent_flood")
             if sent_flood is True:
@@ -8835,30 +9218,97 @@ async def _remote_login_async(mc, full_key, password, timeout=12,
                 except (TypeError, ValueError):
                     was_direct = False
             if was_direct:
-                reset_res = await _mc_reset_contact_path_for_flood_async(
-                    config_id, mc, full_key,
-                    reason="direct login timed out (no reply)",
-                )
-                if reset_res.get("ok"):
-                    contact = dict(contact or {})
-                    contact["out_path_len"] = -1
-                    contact["out_path"] = ""
-                    retry_outcome = await _mc_run_with_radio_contact_async(
-                        config_id, mc, full_key, contact, _login_op,
-                        label="remote login flood retry",
+                if _mc_ping_time_up(lookup_deadline):
+                    login["flood_retry_skipped"] = _MC_PING_TIME_UP
+                    log.info(
+                        f"[MC:{config_id}] login to {full_key[:12]}: "
+                        f"{_MC_PING_TIME_UP.lower()}; stored route kept "
+                        f"(out_path_len={contact.get('out_path_len')})"
                     )
-                    if not retry_outcome.get("ok"):
-                        detail = retry_outcome.get("reason") or _mc_not_sent_message(
-                            "the flood login retry was not transmitted")
-                        raise MCContactSendError(
-                            detail,
-                            not_on_radio=retry_outcome.get("not_on_radio"),
-                            device_error=retry_outcome.get("device_error"),
+                else:
+                    route_snapshot = _mc_copy_contact(contact)
+                    reset_res = await _mc_reset_contact_path_for_flood_async(
+                        config_id, mc, full_key,
+                        reason="direct login timed out (no reply)",
+                    )
+                    if reset_res.get("ok"):
+                        contact = dict(contact or {})
+                        contact["out_path_len"] = -1
+                        contact["out_path"] = ""
+                        retry_outcome = await _mc_run_with_radio_contact_async(
+                            config_id, mc, full_key, contact, _login_op,
+                            label="remote login flood retry",
+                            deadline_mono=lookup_deadline,
+                            lookup_cache=radio_lookup_cache,
                         )
-                    contact = retry_outcome.get("contact") or contact
-                    login = dict(retry_outcome.get("result") or {})
-                    login["flood_retry"] = True
-                    login["direct_timed_out"] = True
+                        if not retry_outcome.get("ok"):
+                            restored = await _mc_restore_contact_route_async(
+                                config_id, mc, full_key, route_snapshot,
+                                reason="flood login retry was not transmitted",
+                                update_radio=not reset_res.get("not_found"),
+                            )
+                            if restored.get("route_restored"):
+                                log.info(
+                                    f"[MC:{config_id}] login to {full_key[:12]}: flood retry "
+                                    f"was not transmitted; restored stored route "
+                                    f"out_path_len={route_snapshot.get('out_path_len')} "
+                                    f"out_path={route_snapshot.get('out_path', '')!r} "
+                                    f"(RF packets: 0)"
+                                )
+                            else:
+                                log.info(
+                                    f"[MC:{config_id}] login to {full_key[:12]}: flood retry "
+                                    f"was not transmitted; route left reset to flood ("
+                                    f"{restored.get('radio_error') or 'radio not restored'}, "
+                                    f"RF packets: 0)"
+                                )
+                            detail = _redact(
+                                retry_outcome.get("reason")
+                                or _mc_not_sent_message(
+                                    "the flood login retry was not transmitted"))
+                            raise MCContactSendError(
+                                detail,
+                                not_on_radio=retry_outcome.get("not_on_radio"),
+                                device_error=retry_outcome.get("device_error"),
+                            )
+                        contact = retry_outcome.get("contact") or contact
+                        login = dict(retry_outcome.get("result") or {})
+                        login["flood_retry"] = True
+                        login["direct_timed_out"] = True
+                        if login.get("timed_out"):
+                            restored = await _mc_restore_contact_route_async(
+                                config_id, mc, full_key, route_snapshot,
+                                reason="flood login retry also got no reply",
+                                update_radio=not reset_res.get("not_found"),
+                            )
+                            contact = dict(restored.get("contact") or route_snapshot)
+                            login["route_restored"] = bool(restored.get("route_restored"))
+                            if restored.get("route_restored"):
+                                radio_note = (
+                                    "radio restored via CMD_ADD_UPDATE_CONTACT/update_contact"
+                                    if restored.get("ok") else
+                                    "radio holds no such contact; OM view restored")
+                                log.info(
+                                    f"[MC:{config_id}] login to {full_key[:12]}: flood retry "
+                                    f"got no reply; restored stored route "
+                                    f"out_path_len={route_snapshot.get('out_path_len')} "
+                                    f"out_path={route_snapshot.get('out_path', '')!r} "
+                                    f"({radio_note}, RF packets: 0)"
+                                )
+                            else:
+                                log.info(
+                                    f"[MC:{config_id}] login to {full_key[:12]}: flood retry "
+                                    f"got no reply; route left reset to flood ("
+                                    f"{restored.get('radio_error') or 'radio not restored'}, "
+                                    f"RF packets: 0)"
+                                )
+                        else:
+                            log.info(
+                                f"[MC:{config_id}] login to {full_key[:12]}: flood retry "
+                                f"answered; keeping new route state "
+                                f"out_path_len={contact.get('out_path_len')} "
+                                f"out_path={contact.get('out_path', '')!r}"
+                            )
 
         login["packets_sent"] = packets_sent
         login["pubkey_prefix"] = login.get("pubkey_prefix") or pubkey_prefix
@@ -8889,7 +9339,7 @@ def _next_remote_cmd_timestamp(config_id, full_key, now=None):
     return ts
 
 
-async def _sync_remote_login_clock(mc, config_id):
+async def _sync_remote_login_clock(mc, config_id, redact_secret=None):
     # The MC radio builds remote-login packets and stamps them with its own RTC.
     # CLI commands are stamped by OM/Python. Keep the radio clock just ahead so a
     # command cannot make the next login look like a replay to older RPTR builds.
@@ -8904,24 +9354,29 @@ async def _sync_remote_login_clock(mc, config_id):
     ts = max(now, prev + 1, floor + 1)
     _remote_login_clock_floor[config_id] = ts
     try:
-        await mc.commands.set_time(ts)
+        async with _mc_request_lock(mc):
+            await mc.commands.set_time(ts)
     except Exception as e:
-        log.info(f"[MC:{config_id}] pre-login clock sync skipped: {e}")
+        err_text = _mc_redact_secret_text(str(e), redact_secret)
+        log.info(f"[MC:{config_id}] pre-login clock sync skipped: {err_text}")
     return ts
 
 
-async def _remote_best_effort(label, func):
+async def _remote_best_effort(label, func, redact_secret=None):
     try:
         data = await func()
         if data is None:
             return {"ok": False, "error": "No response"}
         return {"ok": True, "data": data}
     except Exception as e:
-        log.info(f"[MC] remote {label} failed: {e}")
-        return {"ok": False, "error": str(e)}
+        err_text = _mc_redact_secret_text(str(e), redact_secret)
+        log.info(f"[MC] remote {label} failed: {err_text}")
+        return {"ok": False, "error": err_text}
 
 
-async def _remote_best_effort_on_radio(config_id, mc, full_key, contact, label, func):
+async def _remote_best_effort_on_radio(config_id, mc, full_key, contact, label, func,
+                                       redact_secret=None, deadline_mono=None,
+                                       lookup_cache=None):
     """Run one remote read section through the shared contact-on-radio helper.
 
     Returns (section_result, updated_contact). A target that is not on the
@@ -8932,13 +9387,16 @@ async def _remote_best_effort_on_radio(config_id, mc, full_key, contact, label, 
     try:
         outcome = await _mc_run_with_radio_contact_async(
             config_id, mc, full_key, contact, func, label=label,
+            deadline_mono=deadline_mono, lookup_cache=lookup_cache,
         )
     except Exception as e:
-        log.info(f"[MC] remote {label} failed: {e}")
-        return {"ok": False, "error": str(e)}, contact
+        err_text = _mc_redact_secret_text(str(e), redact_secret)
+        log.info(f"[MC] remote {label} failed: {err_text}")
+        return {"ok": False, "error": err_text}, contact
     updated = outcome.get("contact") or contact
     if not outcome.get("ok"):
         reason = outcome.get("reason") or _mc_not_sent_message(f"{label} was not sent")
+        reason = _mc_redact_secret_text(reason, redact_secret)
         return {"ok": False, "error": reason, "not_sent": True,
                 "not_on_radio": bool(outcome.get("not_on_radio"))}, updated
     data = outcome.get("result")
@@ -8948,11 +9406,16 @@ async def _remote_best_effort_on_radio(config_id, mc, full_key, contact, label, 
 
 
 async def _remote_read_async(config_id, pubkey_prefix, password=None, do_login=False,
-                             login_only=False, capture_reply=False):
+                             login_only=False, capture_reply=False,
+                             ping_deadline=None, deadline_mono=None,
+                             radio_lookup_cache=None):
     mc, _ = _get_mc(config_id)
+    if radio_lookup_cache is None:
+        radio_lookup_cache = {}
     with mc_connections_lock:
         contacts = dict(mc_connections.get(config_id, {}).get("contacts", {}))
     full_key, contact = _resolve_mc_contact(contacts, pubkey_prefix)
+    lookup_deadline = deadline_mono if deadline_mono is not None else ping_deadline
     async with _remote_admin_lock(config_id, full_key):
         result = {
             "target": full_key[:12],
@@ -8961,13 +9424,17 @@ async def _remote_read_async(config_id, pubkey_prefix, password=None, do_login=F
             "type": contact.get("type", 0),
         }
         if do_login:
-            login_ts = await _sync_remote_login_clock(mc, config_id)
+            login_ts = await _sync_remote_login_clock(
+                mc, config_id, redact_secret=password)
             login = await _remote_login_async(
                 mc, full_key, password or "",
                 capture_reply=capture_reply,
                 own_key=_mc_self_own_key(config_id),
                 config_id=config_id,
                 contact=contact,
+                ping_deadline=ping_deadline,
+                deadline_mono=deadline_mono,
+                radio_lookup_cache=radio_lookup_cache,
             )
             result["login"] = login
             if isinstance(login.get("contact"), dict):
@@ -8979,17 +9446,23 @@ async def _remote_read_async(config_id, pubkey_prefix, password=None, do_login=F
                 login_ts, int(_remote_cmd_clock_floor.get((config_id, full_key), 0))
             )
             if login_only or not login.get("ok"):
-                return result
+                return _mc_redact_secret_obj(result, password)
 
         async def _read(label, func):
             nonlocal contact
             section, updated = await _remote_best_effort_on_radio(
                 config_id, mc, full_key, contact, label, func,
+                redact_secret=password,
+                deadline_mono=lookup_deadline,
+                lookup_cache=radio_lookup_cache,
             )
             contact = updated or contact
             if section.get("not_sent"):
                 raise MCContactSendError(
-                    section.get("error") or _mc_not_sent_message(f"{label} was not sent"),
+                    _mc_redact_secret_text(
+                        section.get("error") or _mc_not_sent_message(f"{label} was not sent"),
+                        password,
+                    ),
                     not_on_radio=section.get("not_on_radio"),
                 )
             return section
@@ -9009,7 +9482,8 @@ async def _remote_read_async(config_id, pubkey_prefix, password=None, do_login=F
         # uses and the one this module already trusts for region discovery.
         result["regions"] = await _read(
             "regions",
-            lambda c: _mc_query_responder_regions(config_id, mc, full_key, timeout=8),
+            lambda c: _mc_query_responder_regions(
+                config_id, mc, full_key, timeout=8, redact_secret=password),
         )
         result["status"] = await _read(
             "status",
@@ -9027,7 +9501,7 @@ async def _remote_read_async(config_id, pubkey_prefix, password=None, do_login=F
             "acl",
             lambda c: mc.commands.req_acl_sync(c, min_timeout=8),
         )
-        return result
+        return _mc_redact_secret_obj(result, password)
 
 
 def _validate_remote_admin_command(command):
@@ -9183,7 +9657,10 @@ async def _remote_command_async(config_id, pubkey_prefix, command):
             log.info(f"[MC:{config_id}] remote command {cmd!r} to {full_key[:12]} "
                      f"(dst_type={dst['type']})")
             cmd_ts = _next_remote_cmd_timestamp(config_id, full_key)
-            sent = await mc.commands.send_cmd(dst, cmd, timestamp=cmd_ts)
+            # S556-V: serialise the send until MSG_SENT is in hand; the reply
+            # is matched by the CONTACT_MSG_RECV task outside the lock.
+            async with _mc_request_lock(mc):
+                sent = await mc.commands.send_cmd(dst, cmd, timestamp=cmd_ts)
             _raise_if_mc_error(sent, f"remote command {cmd}")
             reply = None
             if reply_task is not None:
@@ -9510,15 +9987,66 @@ def _mc_ping_route_back_info(result, contact=None, contacts=None):
 
     stored_relays = []
     stored_known = False
+    stored_via = ""
     for bucket in (result.get("route_after_login"), result.get("request"), contact):
         if not isinstance(bucket, dict) or bucket.get("out_path_len") is None:
             continue
-        hashes = _mc_path_relay_hashes(bucket)
-        stored_known = hashes is not None
-        stored_relays = [
-            (h, _mc_ping_hash_name(contacts, h, full_key, target_name))
-            for h in (hashes or [])
-        ]
+        # S556-V (finding 3): carry/prefer the path hash mode. Mode m means
+        # m+1 bytes (1, 2, 3), exactly as _mc_path_relay_hashes does. An older
+        # bucket without a mode falls back to the contact's mode/size.
+        effective = dict(bucket)
+        size_ok = False
+        try:
+            size_ok = int(effective.get("out_path_hash_size")) in (1, 2, 3)
+        except (TypeError, ValueError):
+            size_ok = False
+        mode_ok = False
+        try:
+            mode_ok = 0 <= int(effective.get("out_path_hash_mode")) <= 2
+        except (TypeError, ValueError):
+            mode_ok = False
+        if not size_ok and not mode_ok:
+            for src in (contact,):
+                try:
+                    if int(src.get("out_path_hash_size")) in (1, 2, 3):
+                        effective["out_path_hash_size"] = src.get("out_path_hash_size")
+                except (TypeError, ValueError):
+                    pass
+                try:
+                    if 0 <= int(src.get("out_path_hash_mode")) <= 2:
+                        effective["out_path_hash_mode"] = src.get("out_path_hash_mode")
+                except (TypeError, ValueError):
+                    pass
+        hashes = _mc_path_relay_hashes(effective)
+        pre_relays = bucket.get("relays")
+        pre_names = bucket.get("relay_names")
+        pre_via = bucket.get("via_text")
+        pairs = []
+        if isinstance(pre_relays, list) and pre_relays:
+            for r in pre_relays:
+                if not isinstance(r, dict):
+                    continue
+                h = str(r.get("hash") or "").strip().lower()
+                nm = (r.get("name")
+                      or _mc_ping_hash_name(contacts, h, full_key, target_name))
+                if h or nm:
+                    pairs.append((h, nm))
+        if not pairs and hashes:
+            if isinstance(pre_names, list) and len(pre_names) == len(hashes):
+                pairs = [
+                    (h, pre_names[i] or _mc_ping_hash_name(
+                        contacts, h, full_key, target_name))
+                    for i, h in enumerate(hashes)
+                ]
+            else:
+                pairs = [
+                    (h, _mc_ping_hash_name(contacts, h, full_key, target_name))
+                    for h in hashes
+                ]
+        stored_known = hashes is not None or bool(pairs)
+        stored_relays = pairs
+        if pairs and isinstance(pre_via, str) and pre_via.strip():
+            stored_via = pre_via.strip()
         break
 
     if trace_relays:
@@ -9544,6 +10072,8 @@ def _mc_ping_route_back_info(result, contact=None, contacts=None):
     relay_hashes = [h for h, _ in relay_pairs]
     relay_names = [nm for _, nm in relay_pairs]
     via = " → ".join(relay_names) if relay_names else ""
+    if not trace_relays and stored_relays and stored_via:
+        via = stored_via
     if hops is None:
         hops_text = "unknown"
     elif hops == 0:
@@ -9554,11 +10084,24 @@ def _mc_ping_route_back_info(result, contact=None, contacts=None):
             f" via {via}" if (via and direct_routed) else ""
         )
     if direct_routed:
-        route_back_text = (
-            "stored route (hops not visible in a direct reply)"
-            + (f" via {via}" if via else "")
-        )
-        route_type_text = "direct route (hops not visible)"
+        # S556-V (finding 7): wording comes from facts and never contradicts
+        # the Hops row.
+        if stored_known:
+            if hops == 0:
+                route_back_text = "0 hops (direct reply)"
+                route_type_text = "direct route (0 hops)"
+            else:
+                route_back_text = (
+                    "stored route (hops not visible in a direct reply)"
+                    + (f" via {via}" if via else "")
+                )
+                route_type_text = "direct route (hops not visible)"
+        elif hops == 0:
+            route_back_text = "0 hops (direct reply)"
+            route_type_text = "direct route (0 hops)"
+        else:
+            route_back_text = "direct reply (hops not visible; no stored route)"
+            route_type_text = "direct route (hops not visible; no stored route)"
     else:
         route_back_text = ""
         route_type_text = route_type_raw or "unknown"
@@ -9568,6 +10111,7 @@ def _mc_ping_route_back_info(result, contact=None, contacts=None):
         "route_type": route_type_raw,
         "route_type_text": route_type_text,
         "hops": hops,
+        "stored_known": bool(stored_known),
         "relay_hashes": relay_hashes,
         "relay_names": relay_names,
         "via": via,
@@ -9687,6 +10231,16 @@ def _mc_ping_trace_plan(full_key, contact, contacts, node_info):
 async def _mc_ping_trace_query(config_id, mc, full_key, contact, contacts, node_info,
                                ping_deadline=None):
     """Step 1: TRACE to the repeater when a route is known."""
+    if _mc_ping_time_up(ping_deadline):
+        return {
+            "state": "skipped", "sent": False, "skipped": True,
+            "reason": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP,
+            "error": None, "path": [], "relays": [], "entries": 0,
+            "it_hears_us_snr": None, "we_hear_it_snr": None,
+            "target_index": None, "relayed": False, "direct_neighbour": None,
+            "hops": [], "hop_text": "", "via_text": "",
+            "first_hop_snr": None, "final_snr": None,
+        }
     plan = _mc_ping_trace_plan(full_key, contact, contacts, node_info)
     target_name = (
         contact.get("adv_name") or contact.get("name")
@@ -9738,10 +10292,13 @@ async def _mc_ping_trace_query(config_id, mc, full_key, contact, contacts, node_
     sub = None
     try:
         sub = mc.subscribe(EventType.TRACE_DATA, _on_trace)
-        sent = await mc.commands.send_trace(
-            auth_code=0, tag=tag, flags=plan["flags"],
-            path=bytes.fromhex(plan["path"]),
-        )
+        # S556-V: hold the radio request lock only until MSG_SENT is in hand;
+        # TRACE_DATA is matched by tag outside the lock.
+        async with _mc_request_lock(mc):
+            sent = await mc.commands.send_trace(
+                auth_code=0, tag=tag, flags=plan["flags"],
+                path=bytes.fromhex(plan["path"]),
+            )
         if sent is None or getattr(sent, "type", None) == EventType.ERROR:
             return {
                 "state": "no_answer", "sent": False,
@@ -9946,6 +10503,13 @@ async def _mc_ping_binary_sync(mc, contact, req_type, event_type, *,
     reply that arrives before MSG_SENT returns is not lost to the tag race;
     generic replies are decoded with generic_parser.
     """
+    if _mc_ping_time_up(ping_deadline):
+        return {
+            "ok": False, "sent": False, "error": _MC_PING_TIME_UP,
+            "not_found": False, "wait_s": 0.0, "tag": "",
+            "sent_mono": time.monotonic(), "payload": None,
+            "suggested_ms": None, "state": "not_sent",
+        }
     events = []
     subs = []
 
@@ -9969,10 +10533,14 @@ async def _mc_ping_binary_sync(mc, contact, req_type, event_type, *,
             }
         reg_timeout = _mc_ping_remaining_s(ping_deadline) or max(float(timeout_s or 0), 30.0)
         try:
-            sent = await mc.commands.send_binary_req(
-                contact, req_type, data=data, context=context or {},
-                min_timeout=reg_timeout,
-            )
+            # S556-V (finding 2): hold the library's per-radio request lock
+            # from the send until MSG_SENT returns our tag, then release it
+            # and wait for the matching reply by tag outside the lock.
+            async with _mc_request_lock(mc):
+                sent = await mc.commands.send_binary_req(
+                    contact, req_type, data=data, context=context or {},
+                    min_timeout=reg_timeout,
+                )
         except Exception as e:
             return {
                 "ok": False, "sent": False, "error": str(e),
@@ -10053,6 +10621,9 @@ async def _mc_ping_status_query(config_id, mc, full_key, contact,
                                 timeout=_MC_PING_LINK_TIMEOUT_S,
                                 login_rtt_ms=None, ping_deadline=None):
     """Step 3a: binary STATUS after login (guests may read it, MyMesh.cpp:216)."""
+    if _mc_ping_time_up(ping_deadline):
+        return {"state": "not_sent", "sent": False, "status": None,
+                "error": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP}
     if _mc_ping_has_real_library(mc):
         r = await _mc_ping_binary_sync(
             mc, contact, BinaryReqType.STATUS, EventType.STATUS_RESPONSE,
@@ -10150,6 +10721,10 @@ async def _mc_ping_telemetry_query(config_id, mc, full_key, contact,
                                    timeout=_MC_PING_LINK_TIMEOUT_S,
                                    login_rtt_ms=None, ping_deadline=None):
     """Step 3b: binary TELEMETRY (guest gets battery V + MCU temp)."""
+    if _mc_ping_time_up(ping_deadline):
+        return {"state": "not_sent", "sent": False, "readings": [],
+                "battery_v": None, "mcu_temp_c": None,
+                "error": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP}
     if _mc_ping_has_real_library(mc):
         r = await _mc_ping_binary_sync(
             mc, contact, BinaryReqType.TELEMETRY, EventType.TELEMETRY_RESPONSE,
@@ -10219,6 +10794,10 @@ async def _mc_ping_neighbours_query(config_id, mc, full_key, contact, contacts,
     so a guest can ask. Stock room-server MyMesh.cpp:151-217 implements only
     STATUS/TELEMETRY/ACL and never answers it, so skip the packet there.
     """
+    if _mc_ping_time_up(ping_deadline):
+        return {"state": "not_sent", "sent": False, "count": 0,
+                "results_count": 0, "list": [],
+                "error": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP}
     if int(target_type or 0) == 3:
         return {
             "state": "no_answer", "sent": False, "count": 0,
@@ -10331,6 +10910,10 @@ async def _mc_ping_owner_info_query(config_id, mc, full_key, contact,
     (commands/base.py send_binary_req) and reader.py exposes the same tag on
     BINARY_RESPONSE. Only a tag match is accepted.
     """
+    if _mc_ping_time_up(ping_deadline):
+        return {"state": "not_sent", "sent": False, "name": "", "owner": "",
+                "firmware": "", "error": _MC_PING_TIME_UP,
+                "note": _MC_PING_TIME_UP, "rtt_ms": None}
     if not hasattr(mc, "commands") or not hasattr(mc.commands, "send_binary_req"):
         return {"state": "no_answer", "sent": False, "name": "", "owner": "",
                 "firmware": "", "error": "Library has no send_binary_req",
@@ -10346,9 +10929,11 @@ async def _mc_ping_owner_info_query(config_id, mc, full_key, contact,
         if hasattr(mc, "subscribe"):
             sub = mc.subscribe(EventType.BINARY_RESPONSE, _on_binary)
         try:
-            sent = await mc.commands.send_binary_req(
-                contact, _McOwnerInfoReqType, min_timeout=timeout
-            )
+            # S556-V: serialise the send until MSG_SENT gives us our tag.
+            async with _mc_request_lock(mc):
+                sent = await mc.commands.send_binary_req(
+                    contact, _McOwnerInfoReqType, min_timeout=timeout
+                )
         except Exception as e:
             return {"state": "no_answer", "sent": False, "name": "", "owner": "",
                     "firmware": "", "error": str(e), "note": "no answer", "rtt_ms": None,
@@ -10487,7 +11072,8 @@ async def _mc_ping_refresh_contact(config_id, mc, full_key, contact, wait_s=2.0)
             and hasattr(mc, "commands")
             and hasattr(mc.commands, "get_contacts")):
         try:
-            r = await mc.commands.get_contacts()
+            async with _mc_request_lock(mc):
+                r = await mc.commands.get_contacts()
             if r is not None and getattr(r, "type", None) == EventType.CONTACTS:
                 fresh = dict(getattr(r, "payload", {}) or {})
                 new_contact = fresh.get(full_key)
@@ -10754,6 +11340,7 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
     _ensure_mc_tx_allowed("MC ping")
     ping_started = time.monotonic()
     ping_deadline = ping_started + _MC_PING_BUDGET_S - _MC_PING_BUDGET_SAFETY_S
+    radio_lookup_cache = {}
     out_len = contact.get("out_path_len")
     try:
         out_len_num = int(out_len) if out_len is not None else -1
@@ -10763,6 +11350,7 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
         "out_path": contact.get("out_path", "") or "",
         "out_path_len": out_len_num,
         "out_path_hash_size": contact.get("out_path_hash_size"),
+        "out_path_hash_mode": contact.get("out_path_hash_mode"),
         "direct": out_len_num >= 0,
         "flood": out_len_num < 0,
     }
@@ -10826,20 +11414,32 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
     not_sent_reason = None
     not_on_radio = False
     try:
-        try:
-            login_res = await _remote_read_async(
-                config_id, pubkey_prefix, password=login_password,
-                do_login=True, login_only=True, capture_reply=True,
-            )
-        except TypeError as te:
-            # A monkeypatched/older _remote_read_async may not accept the new
-            # capture_reply keyword; fall back to the plain login-only call.
-            if "capture_reply" not in str(te):
-                raise
-            login_res = await _remote_read_async(
-                config_id, pubkey_prefix, password=login_password,
-                do_login=True, login_only=True,
-            )
+        if _mc_ping_time_up(ping_deadline):
+            raise MCContactSendError(_MC_PING_TIME_UP)
+        login_res = None
+        last_type_error = None
+        for extra in (
+            {"capture_reply": True, "ping_deadline": ping_deadline,
+             "radio_lookup_cache": radio_lookup_cache},
+            {"capture_reply": True},
+            {},
+        ):
+            try:
+                login_res = await _remote_read_async(
+                    config_id, pubkey_prefix, password=login_password,
+                    do_login=True, login_only=True, **extra,
+                )
+                last_type_error = None
+                break
+            except TypeError as te:
+                msg = str(te)
+                if not any(k in msg for k in (
+                        "capture_reply", "ping_deadline",
+                        "radio_lookup_cache", "unexpected keyword")):
+                    raise
+                last_type_error = te
+        if login_res is None and last_type_error is not None:
+            raise last_type_error
         login = dict(_mc_redact_secret_obj(
             (login_res or {}).get("login") or {}, password
         ) or {})
@@ -10966,6 +11566,7 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
         "out_path": contact.get("out_path", "") or "",
         "out_path_len": out_len_after,
         "out_path_hash_size": contact.get("out_path_hash_size"),
+        "out_path_hash_mode": contact.get("out_path_hash_mode"),
         "direct": route_direct,
         "direct_routed": route_direct,
         "zero_hop": route_direct and out_len_after == 0 and not route_relays,
@@ -10994,6 +11595,7 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
         nonlocal contact
         outcome = await _mc_run_with_radio_contact_async(
             config_id, mc, full_key, contact, fn, label=label,
+            deadline_mono=ping_deadline, lookup_cache=radio_lookup_cache,
         )
         if not outcome.get("ok"):
             reason = outcome.get("reason") or _mc_not_sent_message(f"{label} was not sent")
@@ -11012,18 +11614,24 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
             f"answer; status needs a login ({_redact(login.get('error') or 'no reply')})"
         )
     else:
-        try:
-            status_res, status_not_sent = await _step_with_contact(
-                "status",
-                lambda c: _mc_ping_status_query(
-                    config_id, mc, full_key, c, login_rtt_ms=login_rtt_ms,
-                    ping_deadline=ping_deadline,
-                ),
-            )
-        except Exception as e:
-            status_res, status_not_sent = ({"state": "no_answer", "sent": True,
-                                            "status": None, "error": str(e),
-                                            "note": "no answer"}, None)
+        if _mc_ping_time_up(ping_deadline):
+            status_res, status_not_sent = ({
+                "state": "not_sent", "sent": False, "status": None,
+                "error": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP,
+            }, None)
+        else:
+            try:
+                status_res, status_not_sent = await _step_with_contact(
+                    "status",
+                    lambda c: _mc_ping_status_query(
+                        config_id, mc, full_key, c, login_rtt_ms=login_rtt_ms,
+                        ping_deadline=ping_deadline,
+                    ),
+                )
+            except Exception as e:
+                status_res, status_not_sent = ({"state": "no_answer", "sent": True,
+                                                "status": None, "error": str(e),
+                                                "note": "no answer"}, None)
         if status_not_sent:
             status_res = {"state": "not_sent", "sent": False, "status": None,
                           "error": status_not_sent, "note": status_not_sent}
@@ -11043,19 +11651,26 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
             result["status_wait_s"] = status_res.get("wait_s")
             _mc_ping_watch_late(late_replies, status_res, "status")
 
-        try:
-            telem_res, telem_not_sent = await _step_with_contact(
-                "telemetry",
-                lambda c: _mc_ping_telemetry_query(
-                    config_id, mc, full_key, c, login_rtt_ms=login_rtt_ms,
-                    ping_deadline=ping_deadline,
-                ),
-            )
-        except Exception as e:
-            telem_res, telem_not_sent = ({"state": "no_answer", "sent": True,
-                                          "readings": [], "battery_v": None,
-                                          "mcu_temp_c": None, "error": str(e),
-                                          "note": "no answer"}, None)
+        if _mc_ping_time_up(ping_deadline):
+            telem_res, telem_not_sent = ({
+                "state": "not_sent", "sent": False, "readings": [],
+                "battery_v": None, "mcu_temp_c": None,
+                "error": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP,
+            }, None)
+        else:
+            try:
+                telem_res, telem_not_sent = await _step_with_contact(
+                    "telemetry",
+                    lambda c: _mc_ping_telemetry_query(
+                        config_id, mc, full_key, c, login_rtt_ms=login_rtt_ms,
+                        ping_deadline=ping_deadline,
+                    ),
+                )
+            except Exception as e:
+                telem_res, telem_not_sent = ({"state": "no_answer", "sent": True,
+                                              "readings": [], "battery_v": None,
+                                              "mcu_temp_c": None, "error": str(e),
+                                              "note": "no answer"}, None)
         if telem_not_sent:
             telem_res = {"state": "not_sent", "sent": False, "readings": [],
                          "battery_v": None, "mcu_temp_c": None,
@@ -11075,18 +11690,25 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
             result["telemetry_wait_s"] = telem_res.get("wait_s")
             _mc_ping_watch_late(late_replies, telem_res, "telemetry")
 
-        try:
-            nb_res, nb_not_sent = await _step_with_contact(
-                "neighbours",
-                lambda c: _mc_ping_neighbours_query(
-                    config_id, mc, full_key, c, contacts, ctype,
-                    login_rtt_ms=login_rtt_ms, ping_deadline=ping_deadline,
-                ),
-            )
-        except Exception as e:
-            nb_res, nb_not_sent = ({"state": "no_answer", "sent": False, "count": 0,
-                                    "results_count": 0, "list": [], "error": str(e),
-                                    "note": "no answer"}, None)
+        if _mc_ping_time_up(ping_deadline):
+            nb_res, nb_not_sent = ({
+                "state": "not_sent", "sent": False, "count": 0,
+                "results_count": 0, "list": [],
+                "error": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP,
+            }, None)
+        else:
+            try:
+                nb_res, nb_not_sent = await _step_with_contact(
+                    "neighbours",
+                    lambda c: _mc_ping_neighbours_query(
+                        config_id, mc, full_key, c, contacts, ctype,
+                        login_rtt_ms=login_rtt_ms, ping_deadline=ping_deadline,
+                    ),
+                )
+            except Exception as e:
+                nb_res, nb_not_sent = ({"state": "no_answer", "sent": False, "count": 0,
+                                        "results_count": 0, "list": [], "error": str(e),
+                                        "note": "no answer"}, None)
         if nb_not_sent:
             nb_res = {"state": "not_sent", "sent": False, "count": 0,
                       "results_count": 0, "list": [],
@@ -11109,19 +11731,26 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
         # Anonymous OWNER cannot go direct when the route is still flood, so
         # use the logged-in REQ_TYPE_GET_OWNER_INFO (0x07) instead.
         if not route_direct:
-            try:
-                oi_step, oi_not_sent = await _step_with_contact(
-                    "owner info",
-                    lambda c: _mc_ping_owner_info_query(
-                        config_id, mc, full_key, c, timeout=_MC_PING_ANON_TIMEOUT_S,
-                        login_rtt_ms=login_rtt_ms, ping_deadline=ping_deadline,
-                    ),
-                )
-            except Exception as e:
-                oi_step, oi_not_sent = ({"state": "no_answer", "sent": False,
-                                         "name": "", "owner": "", "firmware": "",
-                                         "error": str(e), "note": "no answer",
-                                         "rtt_ms": None}, None)
+            if _mc_ping_time_up(ping_deadline):
+                oi_step, oi_not_sent = ({
+                    "state": "not_sent", "sent": False, "name": "", "owner": "",
+                    "firmware": "", "error": _MC_PING_TIME_UP,
+                    "note": _MC_PING_TIME_UP, "rtt_ms": None,
+                }, None)
+            else:
+                try:
+                    oi_step, oi_not_sent = await _step_with_contact(
+                        "owner info",
+                        lambda c: _mc_ping_owner_info_query(
+                            config_id, mc, full_key, c, timeout=_MC_PING_ANON_TIMEOUT_S,
+                            login_rtt_ms=login_rtt_ms, ping_deadline=ping_deadline,
+                        ),
+                    )
+                except Exception as e:
+                    oi_step, oi_not_sent = ({"state": "no_answer", "sent": False,
+                                             "name": "", "owner": "", "firmware": "",
+                                             "error": str(e), "note": "no answer",
+                                             "rtt_ms": None}, None)
             if oi_not_sent:
                 oi_res = {"state": "not_sent", "sent": False, "name": "", "owner": "",
                           "firmware": "", "error": oi_not_sent, "note": oi_not_sent,
@@ -11178,7 +11807,24 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
         login, result.get("status")
     )
 
-    if not route_direct:
+    if _mc_ping_time_up(ping_deadline):
+        # S556-V (nit 1): no anonymous request may be sent once the Ping
+        # budget is spent (it would spend the repeater's 4/180 s slot for a
+        # reply that cannot be waited for).
+        owner_section = {
+            "state": "skipped", "note": _MC_PING_TIME_UP,
+            "error": _MC_PING_TIME_UP,
+        }
+        clock_section = {
+            "state": "skipped", "clock": None, "delta_s": None,
+            "wrong": False, "clock_wrong": False, "source": "none",
+            "error": None, "note": _MC_PING_TIME_UP,
+        }
+        regions_section = {
+            "state": "skipped", "names": [], "error": None,
+            "note": _MC_PING_TIME_UP,
+        }
+    elif not route_direct:
         # A repeater silently drops anonymous OWNER/clock/REGIONS on flood
         # (onAnonDataRecv packet->isRouteDirect()), so do not spend the 4/180 s
         # budget on a request that cannot be answered.
@@ -11240,7 +11886,12 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
             result["reply"] = owner_reply
             result["rtt_ms"] = owner_res.get("rtt_ms")
         owner_data = None
-        if owner_res.get("rate_limited"):
+        if owner_res.get("time_up"):
+            owner_section = {
+                "state": "skipped", "note": _MC_PING_TIME_UP,
+                "error": _MC_PING_TIME_UP,
+            }
+        elif owner_res.get("rate_limited"):
             owner_section = {
                 "state": "limited", "retry_after_s": owner_res.get("retry_after_s"),
                 "error": owner_res.get("error"),
@@ -11301,7 +11952,13 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
                 tx["anon_clock"] = 1
             if not clock_res.get("ok"):
                 _mc_ping_watch_late(late_replies, clock_res, "anonymous clock")
-            if clock_res.get("ok"):
+            if clock_res.get("state") == "skipped":
+                clock_section = {
+                    "state": "skipped", "clock": None, "delta_s": None,
+                    "wrong": False, "clock_wrong": False, "source": "none",
+                    "error": None, "note": _MC_PING_TIME_UP,
+                }
+            elif clock_res.get("ok"):
                 any_answered = True
                 clock_section = _mc_ping_clock_info(
                     clock_res.get("clock"), source="basic",
@@ -11342,7 +11999,12 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
             tx["anon_regions"] = 1
         if regions_res.get("state") != "ok":
             _mc_ping_watch_late(late_replies, regions_res, "anonymous regions")
-        if regions_res.get("state") == "ok":
+        if regions_res.get("state") == "skipped":
+            regions_section = {
+                "state": "skipped", "names": [], "error": None,
+                "note": _MC_PING_TIME_UP,
+            }
+        elif regions_res.get("state") == "ok":
             any_answered = True
             regions_section = {
                 "state": "ok", "names": regions_res.get("names") or [],
@@ -11387,33 +12049,44 @@ async def _ping_mc_node_impl_async(config_id, pubkey_prefix, password,
     result["retry_after_s"] = anon["retry_after_s"]
 
     # ---- 4) TRACE (d; when a route is known — often learned by step 1) -----
-    try:
-        async def _trace_budget(c):
-            try:
-                return await _mc_ping_trace_query(
-                    config_id, mc, full_key, c, contacts, node_info,
-                    ping_deadline=ping_deadline,
-                )
-            except TypeError as te:
-                # Monkeypatched older fake without the budget kwarg.
-                if "ping_deadline" not in str(te):
-                    raise
-                return await _mc_ping_trace_query(
-                    config_id, mc, full_key, c, contacts, node_info
-                )
-
-        trace_step, trace_not_sent = await _step_with_contact(
-            "trace",
-            _trace_budget,
-        )
-    except Exception as e:
-        log.warning(f"[MC:{config_id}] ping trace to {full_key[:12]} failed: {_redact(str(e))}")
+    if _mc_ping_time_up(ping_deadline):
         trace_step, trace_not_sent = ({
-            "state": "no_answer", "sent": False, "error": _redact(str(e)),
-            "note": f"no answer ({_redact(str(e))})", "path": [], "relays": [],
+            "state": "skipped", "sent": False, "skipped": True,
+            "reason": _MC_PING_TIME_UP, "note": _MC_PING_TIME_UP,
+            "error": None, "path": [], "relays": [], "entries": 0,
             "it_hears_us_snr": None, "we_hear_it_snr": None,
-            "target_index": None,
+            "target_index": None, "relayed": False, "direct_neighbour": None,
+            "hops": [], "hop_text": "", "via_text": "",
+            "first_hop_snr": None, "final_snr": None,
         }, None)
+    else:
+        try:
+            async def _trace_budget(c):
+                try:
+                    return await _mc_ping_trace_query(
+                        config_id, mc, full_key, c, contacts, node_info,
+                        ping_deadline=ping_deadline,
+                    )
+                except TypeError as te:
+                    # Monkeypatched older fake without the budget kwarg.
+                    if "ping_deadline" not in str(te):
+                        raise
+                    return await _mc_ping_trace_query(
+                        config_id, mc, full_key, c, contacts, node_info
+                    )
+
+            trace_step, trace_not_sent = await _step_with_contact(
+                "trace",
+                _trace_budget,
+            )
+        except Exception as e:
+            log.warning(f"[MC:{config_id}] ping trace to {full_key[:12]} failed: {_redact(str(e))}")
+            trace_step, trace_not_sent = ({
+                "state": "no_answer", "sent": False, "error": _redact(str(e)),
+                "note": f"no answer ({_redact(str(e))})", "path": [], "relays": [],
+                "it_hears_us_snr": None, "we_hear_it_snr": None,
+                "target_index": None,
+            }, None)
     if trace_not_sent:
         trace_res = {
             "state": "not_sent", "sent": False, "error": trace_not_sent,
@@ -11581,6 +12254,12 @@ def req_node_status(config_id, pubkey_prefix, timeout=30, prime_trace=False):
 
 def remote_repeater_read(config_id, pubkey_prefix, password=None, login=False, login_only=False, timeout=75):
     _ensure_mc_tx_allowed("MC remote repeater read")
+    # S556-V (finding 8): RPTR Manage's own run_mc budget caps the login wait
+    # (suggested_timeout / 800) so a long suggested timeout cannot outlive it.
+    try:
+        read_deadline = time.monotonic() + max(0.5, float(timeout) - 2.0)
+    except (TypeError, ValueError):
+        read_deadline = time.monotonic() + 73.0
     return run_mc(
         _remote_read_async(
             config_id,
@@ -11588,6 +12267,7 @@ def remote_repeater_read(config_id, pubkey_prefix, password=None, login=False, l
             password=password,
             do_login=login,
             login_only=login_only,
+            deadline_mono=read_deadline,
         ),
         timeout=timeout,
     )

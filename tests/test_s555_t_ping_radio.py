@@ -546,6 +546,12 @@ class S555T4PingRadioContactTests(unittest.TestCase):
         mc = _FakeRadioMC(on_radio=True,
                           login_plan=["DIRECT_TIMEOUT", "FLOOD_TIMEOUT"])
         self._seed(mc, _contact(out_path_len=1, out_path="bb"), live=True)
+        # The radio's own full record (this fake's update_contact always
+        # answers ERR_CODE_FILE_IO, i.e. the radio refuses the write).
+        mc.radio_contact = dict(_contact(out_path_len=-1, out_path=""),
+                                adv_name="Radio's own name", flags=0,
+                                last_advert=1, adv_lat=46.0, adv_lon=14.0,
+                                out_path_hash_mode=0)
         out = asyncio.run(mesh_mc._remote_read_async(
             RADIO, KEY[:12], password="", do_login=True, login_only=True))
         self.assertEqual(mc.reset_calls, [KEY])
@@ -553,8 +559,21 @@ class S555T4PingRadioContactTests(unittest.TestCase):
                          "the flood fallback is attempted ONCE, never more")
         self.assertFalse(out["login"]["ok"])
         self.assertIn("Login timed out", out["login"]["error"])
-        self.assertEqual(mc.update_calls, [])
+        # S556-V (finding 1) + Claude's review: the flood retry also got no
+        # reply, so the stored route is written back with update_contact
+        # (local CMD_ADD_UPDATE_CONTACT, zero RF), built from the RADIO's own
+        # record. This radio refuses the write, so OM keeps showing the reset
+        # (OM's view follows the radio, never the other way round).
+        self.assertEqual(len(mc.update_calls), 1,
+                         "a silent flood retry must try to restore the stored route")
+        self.assertEqual(mc.update_calls[0]["out_path_len"], 1)
+        self.assertEqual(mc.update_calls[0]["out_path"], "bb")
+        self.assertEqual(mc.update_calls[0]["adv_name"], "Radio's own name")
         self.assertEqual(mc.add_calls, [])
+        with mc_connections_lock:
+            self.assertEqual(mc_connections[RADIO]["contacts"][KEY]["out_path_len"], -1)
+            self.assertEqual(mc_connections[RADIO]["contacts"][KEY]["out_path"], "")
+            self.assertEqual(mc_connections[RADIO]["live_contacts"][KEY]["out_path"], "")
 
     def test_stale_direct_path_detected_from_contact_when_sent_flag_absent(self):
         mc = _FakeRadioMC(on_radio=True,

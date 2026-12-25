@@ -1,5 +1,21 @@
 # OverMesh Release Notes
 
+## 2026.12.25.1
+
+### Added
+
+- **Enter a repeater password from Ping.** Most repeaters let anyone log in as a guest, but some have a guest password. When a Ping's login gets no answer, the Ping panel now asks for the password (Password...), then pings again with it. It is saved for that repeater, in the same place as RPTR Manage's password, only after the repeater accepts it and only with Remember ticked. Leave it empty to clear it. OM Lite has the same.
+
+### Fixed
+
+- **Traces through a relay are explained properly.** Each hop is listed with its SNR. "It hears us / we hear it" is shown only when the repeater is a direct neighbour, because through a relay those numbers belong to the relay.
+- **Route back** no longer says "direct" or "0 hops" for a reply that came over a stored route: a direct reply does not show its hops, so Ping names the stored route instead.
+- **Fewer "no answer" sections on longer routes.** Ping now waits as long as the radio says the route needs (and at least 1.5x the measured login time), still within one 95 s Ping. A reply that arrives very quickly is no longer missed, and a reply that comes after the wait is noted in the log.
+- **The login line** names the role the repeater gave (guest, read-only, read-write, admin), so a blank login on a repeater that knows you as admin no longer reads "blank guest login · admin".
+- **Regions** show one chip per region.
+- **"Not on the radio's contact list"** is no longer shown when OM's own list was just out of date: OM asks the radio first.
+- **RPTR Manage's Read status** no longer claims it works without a password: it sends no login, so a repeater that wants one will not answer.
+
 ## 2026.12.23.1
 
 ### Fixed
